@@ -74,7 +74,7 @@ fn main() {
     let env = Env::discover();
     let golden_dir = std::env::var("MRN_GOLDEN_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("golden"));
+        .unwrap_or_else(|_| oracle_harness::env::harness_dir().join("golden"));
     let cfg = RunConfig {
         mode,
         backend: backend.clone(),

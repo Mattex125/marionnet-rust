@@ -112,3 +112,21 @@ impl Env {
         self.helper_dir.join(name)
     }
 }
+
+/// The directory of this crate (goldens, fixtures, stubs), found at run time so that a moved
+/// or freshly cloned checkout works without rebuilding: `MRN_HARNESS_DIR`, else the checkout the
+/// running binary belongs to (`<repo>/target/<profile>/<bin>`), else the build-time path.
+pub fn harness_dir() -> PathBuf {
+    if let Some(d) = var("MRN_HARNESS_DIR") {
+        return PathBuf::from(d);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors() {
+            let cand = anc.join("crates/oracle-harness");
+            if cand.join("golden").is_dir() {
+                return cand;
+            }
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
