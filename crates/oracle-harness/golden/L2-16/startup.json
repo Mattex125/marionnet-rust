@@ -29,15 +29,15 @@
   ],
   "trace": [
     [
+      "rm",
+      "-f",
+      "<TMP>/.marionnet-sparse-probe.<TMPF#1>"
+    ],
+    [
       "sudo",
       "-n",
       "marionnet-tap.sh",
       "probe"
-    ],
-    [
-      "rm",
-      "-f",
-      "<TMP>/.marionnet-sparse-probe.8GIkKo"
     ]
   ]
 }

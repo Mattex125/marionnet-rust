@@ -33,7 +33,10 @@ fn rules() -> &'static Vec<Rule> {
         vec![
             r("SESSION", r"/tmp/mrn-harness/s[0-9]+-[0-9]+", false),
             r("PWD", r"marionnet-[0-9]+\.dir", false),
-            r("SOCK", r"((?:hublet-[0-9]+-|switch-|hub-|gateway-|bridge-|world_bridge-|nat_bridge-|lan_bridge-|cloud-)?(?:mgmt-)?socket-)[A-Za-z0-9_]+", true),
+            // VDE socket names: "<prefix>-socket-<digits>" and "<prefix>-socket-mgmt-<digits>"
+            r("SOCK", r"(socket-(?:mgmt-)?)[0-9]+\b", true),
+            // mktemp-style suffixes of the oracle and of the bash library of its scripts
+            r("TMPF", r"(\.marionnet-sparse-probe\.|bashbricks_[a-z_]+\.|\btmp\.)[A-Za-z0-9]+", true),
             r("SWAP", r"sparse-swap-[0-9A-Za-z]+", false),
             r("RC", r"\brc_config\.[0-9]+\b", false),
             r("COW", r"\b[0-9]+-[0-9]+-[0-9]+\.cow\b", false),
@@ -41,6 +44,8 @@ fn rules() -> &'static Vec<Rule> {
             r("MAC", r"(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", false),
             r("IP6LL", r"(?i)\bfe80::[0-9a-f:]+\b", false),
             r("TAP", r"\bmtap[0-9]+-[0-9]+\b", false),
+            // NAT bridges are named after the owner pid and an instance number
+            r("BRIDGE", r"\bmnbr[0-9]+(?:-[0-9]+)?\b", false),
             r("UMID", r"\buml-[0-9]+\b", false),
             r("NONCE", r"\bid=[0-9A-Za-z._-]+", false),
             r("BLINK", r"\.marionnet-blinker-server-socket-[A-Za-z0-9]+", false),
@@ -67,6 +72,9 @@ const VOLATILE_KEYS: &[&str] = &[
 
 #[derive(Default)]
 pub struct Normalizer {
+    /// Mask mode: every token of a class becomes `<CLASS>` (no numbering). Used to compute
+    /// the order-independent SHAPE of a record before the real renaming.
+    pub mask: bool,
     maps: HashMap<&'static str, HashMap<String, usize>>,
     /// Extra literal substitutions applied first (e.g. a session's work dir → "<WORK>").
     pub literals: Vec<(String, String)>,
@@ -85,7 +93,14 @@ impl Normalizer {
         self
     }
 
+    pub fn masking() -> Self {
+        Normalizer { mask: true, ..Default::default() }
+    }
+
     fn token(&mut self, class: &'static str, value: &str) -> String {
+        if self.mask {
+            return format!("<{class}>");
+        }
         let m = self.maps.entry(class).or_default();
         let n = m.len() + 1;
         let i = *m.entry(value.to_ascii_lowercase()).or_insert(n);
@@ -145,7 +160,7 @@ mod tests {
     #[test]
     fn alpha_renames_consistently() {
         let mut n = Normalizer::new();
-        let a = n.string("eth0=daemon,02:04:06:aa:bb:cc,unix,/x/hublet-0-socket-Ab12/ctl eth42=tuntap,mtap77-1,42:42:01:02:03:04,172.23.0.254");
+        let a = n.string("eth0=daemon,02:04:06:aa:bb:cc,unix,/x/hublet-0-socket-1234/ctl eth42=tuntap,mtap77-1,42:42:01:02:03:04,172.23.0.254");
         let b = n.string("again 02:04:06:AA:BB:CC and 02:04:06:00:00:01 mtap77-1");
         assert_eq!(a, "eth0=daemon,<MAC#1>,unix,/x/hublet-0-socket-<SOCK#1>/ctl eth42=tuntap,<TAP#1>,<MAC42#1>,172.23.0.254");
         assert_eq!(b, "again <MAC#1> and <MAC#2> <TAP#1>");

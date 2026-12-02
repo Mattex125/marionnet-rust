@@ -25,6 +25,14 @@
     [
       "mconsole",
       "m2",
+      "halt",
+      524,
+      true,
+      2
+    ],
+    [
+      "mconsole",
+      "m2",
       "sysrq e",
       524,
       true,
@@ -34,14 +42,6 @@
       "mconsole",
       "m2",
       "sysrq i",
-      524,
-      true,
-      2
-    ],
-    [
-      "mconsole",
-      "m2",
-      "halt",
       524,
       true,
       2

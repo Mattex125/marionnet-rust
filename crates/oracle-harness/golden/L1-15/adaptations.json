@@ -7,7 +7,7 @@
     "notifications": [
       {
         "seq": 1,
-        "time": 1796205421.967,
+        "time": "<time>",
         "kind": "recap",
         "title": "3 automatic adjustment(s) were applied",
         "body": "To make this old project loadable on the current system, Marionnet adapted it as shown below.\nClick an item to see the details.",
@@ -105,7 +105,7 @@
     "notifications": [
       {
         "seq": 1,
-        "time": 1796205421.967,
+        "time": "<time>",
         "kind": "recap",
         "title": "3 automatic adjustment(s) were applied",
         "body": "To make this old project loadable on the current system, Marionnet adapted it as shown below.\nClick an item to see the details.",

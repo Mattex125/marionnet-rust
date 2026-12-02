@@ -7,7 +7,7 @@
       "notifications": [
         {
           "seq": 1,
-          "time": 1796205413.586,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: unexpected format \\\"marionnet/other\\\" (expecting \\\"marionnet/xforest\\\")\")",
@@ -26,7 +26,7 @@
       "notifications": [
         {
           "seq": 2,
-          "time": 1796205413.918,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: unsupported version 4 (this binary understands 3)\")",
@@ -45,7 +45,7 @@
       "notifications": [
         {
           "seq": 3,
-          "time": 1796205414.231,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: \\\"version\\\" should be an integer, found a string\")",
@@ -64,7 +64,7 @@
       "notifications": [
         {
           "seq": 4,
-          "time": 1796205414.538,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: expected an object, found an array\")",
@@ -83,7 +83,7 @@
       "notifications": [
         {
           "seq": 5,
-          "time": 1796205414.876,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: not a well-formed JSON text: Line 2, bytes -1-0:\\nUnexpected end of input\")",
@@ -102,7 +102,7 @@
       "notifications": [
         {
           "seq": 6,
-          "time": 1796205415.238,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: missing member \\\"roots\\\" in the toplevel object\")",

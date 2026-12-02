@@ -60,8 +60,21 @@ impl Client {
     }
 
     /// Send one request; transport errors are `Err`, refusals are `Ok(Reply{ok:false})`.
+    ///
+    /// A request that carries no `--timeout=` gets `--timeout=30` appended: the oracle's
+    /// default (5 s for its GTK thread to answer) is a latency budget meant for a person, and
+    /// a loaded test machine exceeds it now and then ("the GTK main thread did not answer
+    /// within 5.0s"). The option is generic in the oracle (`reserved_options`, parsed out of
+    /// free tails too), so the request means the same thing. Not for the verbs whose
+    /// `--timeout` has a meaning of its own (exec, report, wait, wait-all).
     pub fn request(&self, line: &str) -> Result<Reply, String> {
-        self.request_with_timeout(line, transport_timeout_for(line))
+        let verb = line.split_whitespace().next().unwrap_or("");
+        let line = if line.contains("--timeout=") || ["exec", "report", "wait", "wait-all"].contains(&verb) || verb.is_empty() {
+            line.to_string()
+        } else {
+            format!("{line} --timeout=30")
+        };
+        self.request_with_timeout(&line, transport_timeout_for(&line))
     }
 
     pub fn request_with_timeout(&self, line: &str, timeout: Duration) -> Result<Reply, String> {

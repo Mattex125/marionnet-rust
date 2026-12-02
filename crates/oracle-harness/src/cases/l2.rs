@@ -98,13 +98,47 @@ fn summarize(calls: &[Call]) -> Vec<Value> {
 }
 
 /// Normalized summary of everything recorded after `t`; `extra_noise` drops more tools.
+///
+/// The result is a CANONICAL MULTISET: records are sorted by their shape (tokens masked)
+/// before the alpha-renaming, because the global order of a trace is not deterministic —
+/// processes forked 1 ms apart may log in either order, and some come from different threads
+/// of the oracle (e.g. `xhost' from the machine's thread, the cable's wirefilter from
+/// another). Orders that DO matter are asserted explicitly by the cases.
 fn trace_since(s: &Session, t: u128, extra_noise: &[&str]) -> Value {
-    let calls: Vec<Call> = since(s, t)
+    let calls: Vec<Call> = since(s, t).into_iter().filter(|c| !extra_noise.contains(&c.tool.as_str())).collect();
+    canonical(s, summarize(&calls))
+}
+
+fn canonical(s: &Session, records: Vec<Value>) -> Value {
+    // The owner pid passed to the bridge scripts is the session's pid.
+    let records: Vec<Value> = records
         .into_iter()
-        .filter(|c| !extra_noise.contains(&c.tool.as_str()))
+        .map(|r| match r {
+            Value::Array(a) => {
+                let mut out = Vec::with_capacity(a.len());
+                let mut after_owner = false;
+                for x in a {
+                    out.push(if after_owner { json!("<pid>") } else { x.clone() });
+                    after_owner = x == "--owner-pid";
+                }
+                Value::Array(out)
+            }
+            other => other,
+        })
         .collect();
+    let mut keyed: Vec<(String, Value)> = records
+        .into_iter()
+        .map(|r| {
+            let mut m = crate::norm::Normalizer::masking();
+            for (f, t) in normalizer(s).literals.iter() {
+                m = m.with_literal(f.clone(), t.clone());
+            }
+            (m.json(&r).to_string(), r)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
     let mut n = normalizer(s);
-    n.json(&Value::Array(summarize(&calls)))
+    Value::Array(keyed.into_iter().map(|(_, r)| n.json(&r)).collect())
 }
 
 fn wait_state(s: &Session, name: &str, state: &str, secs: u32) -> R {
@@ -947,6 +981,28 @@ fn l2_19(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+/// What a live vde_switch reports that depends on timing: packet counters (BPDUs, ARP),
+/// MAC ages, endpoint ids (order of connection) and the pids in endpoint descriptions.
+fn scrub_switch_info(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, x)| {
+                    let x = if ["in_pkts", "in_bytes", "out_pkts", "out_bytes", "age", "id"].contains(&k.as_str()) && x.is_number() {
+                        json!("<volatile>")
+                    } else {
+                        scrub_switch_info(x)
+                    };
+                    (k.clone(), x)
+                })
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(scrub_switch_info).collect()),
+        Value::String(t) => Value::String(regex::Regex::new(r"pid=[0-9]+").unwrap().replace_all(t, "pid=<pid>").to_string()),
+        x => x.clone(),
+    }
+}
+
 // L2-20 — switch-info against a real vde_switch (management socket).
 fn l2_20(ctx: &mut Ctx) -> R {
     let s = launch_l2(ctx)?;
@@ -971,7 +1027,7 @@ fn l2_20(ctx: &mut Ctx) -> R {
         "switch-info s1 bogus",
         "switch-info h1",
     ] {
-        out.push(n.json(&json!({"request": line, "reply": s.ctl(line)?.json})));
+        out.push(n.json(&json!({"request": line, "reply": scrub_switch_info(&s.ctl(line)?.json)})));
     }
     ctx.golden("switch-info", &Value::Array(out))?;
     Ok(())

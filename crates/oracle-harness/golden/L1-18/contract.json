@@ -438,7 +438,7 @@
       "ok": true,
       "file": "<WORK>/c.mar",
       "created": true,
-      "waited": 0.053,
+      "waited": "<waited>",
       "notifications": []
     }
   },
@@ -2069,7 +2069,7 @@
       "ok": true,
       "component": "m2",
       "state": "off",
-      "waited": 0.05
+      "waited": "<waited>"
     }
   },
   {
@@ -2078,7 +2078,7 @@
       "ok": true,
       "state": "off",
       "count": 8,
-      "waited": 0.05
+      "waited": "<waited>"
     }
   },
   {
