@@ -1,0 +1,37 @@
+{
+  "save": [
+    [
+      "du",
+      "-sk",
+      "<TMP>/<PWD#1>"
+    ],
+    [
+      "tar",
+      "-cSvzf",
+      "<WORK>/tarred.mar",
+      "-C",
+      "<TMP>/<PWD#1>",
+      "--exclude",
+      "tmp",
+      "--exclude",
+      "states/<COW#1>",
+      "tarred"
+    ]
+  ],
+  "open": [
+    [
+      "tar",
+      "-xSvzf",
+      "<WORK>/tarred.mar",
+      "-C",
+      "<TMP>/<PWD#1>"
+    ]
+  ],
+  "close": [
+    [
+      "rm",
+      "-rf",
+      "<TMP>/<PWD#1>"
+    ]
+  ]
+}

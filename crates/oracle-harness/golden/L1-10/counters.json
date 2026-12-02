@@ -1,0 +1,7 @@
+{
+  "format": "marionnet/ifconfig-counters",
+  "version": 3,
+  "obsolete_mac_address_as_int": "<random>",
+  "next_ipv4_address_as_int": 1,
+  "next_ipv6_address_as_int": "1"
+}

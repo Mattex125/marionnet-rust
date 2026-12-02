@@ -1,0 +1,152 @@
+{
+  "E_SUDO_DENIED": {
+    "start": {
+      "ok": true,
+      "component": "nb1",
+      "action": "start",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "ls": {
+      "ok": true,
+      "count": 1,
+      "nodes": [
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "on"
+        }
+      ]
+    },
+    "notifications": [
+      {
+        "seq": 1,
+        "time": "<time>",
+        "kind": "warning",
+        "title": "NAT bridge \"nb1\": no private network",
+        "body": "Marionnet could not build the private bridge of \"nb1\", which therefore has no network at all: the virtual machines connected to it will reach nothing.\n\n<tt><small>E_SUDO_DENIED: the host command refused</small></tt>\n\nThe administrator rights needed by the NAT bridge are not granted on this host: the sudoers rule is missing, or it was written by an older version of Marionnet and no longer covers every command. To grant them, run in a terminal:\n\n    marionnet-sudoers.sh install --only --enable-natbridge",
+        "items": []
+      }
+    ]
+  },
+  "E_SUBNET_IN_USE": {
+    "start": {
+      "ok": true,
+      "component": "nb1",
+      "action": "start",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "ls": {
+      "ok": true,
+      "count": 1,
+      "nodes": [
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "on"
+        }
+      ]
+    },
+    "notifications": [
+      {
+        "seq": 1,
+        "time": "<time>",
+        "kind": "warning",
+        "title": "NAT bridge \"nb1\": no private network",
+        "body": "Marionnet could not build the private bridge of \"nb1\", which therefore has no network at all: the virtual machines connected to it will reach nothing.\n\n<tt><small>E_SUBNET_IN_USE: the host command refused</small></tt>\n\nThe network of this component is already used by the host itself (or by another NAT bridge). Stop the component and choose another IPv4 address in its dialog.",
+        "items": []
+      }
+    ]
+  },
+  "E_NO_DNSMASQ": {
+    "start": {
+      "ok": true,
+      "component": "nb1",
+      "action": "start",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "ls": {
+      "ok": true,
+      "count": 1,
+      "nodes": [
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "on"
+        }
+      ]
+    },
+    "notifications": [
+      {
+        "seq": 1,
+        "time": "<time>",
+        "kind": "warning",
+        "title": "NAT bridge \"nb1\": no private network",
+        "body": "Marionnet could not build the private bridge of \"nb1\", which therefore has no network at all: the virtual machines connected to it will reach nothing.\n\n<tt><small>E_NO_DNSMASQ: the host command refused</small></tt>\n\nThe command `dnsmasq' is missing on this host: install the package that provides it (the installation page of Marionnet lists what Marionnet needs).",
+        "items": []
+      }
+    ]
+  },
+  "E_NO_IPROUTE2": {
+    "start": {
+      "ok": true,
+      "component": "nb1",
+      "action": "start",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "ls": {
+      "ok": true,
+      "count": 1,
+      "nodes": [
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "on"
+        }
+      ]
+    },
+    "notifications": [
+      {
+        "seq": 1,
+        "time": "<time>",
+        "kind": "warning",
+        "title": "NAT bridge \"nb1\": no private network",
+        "body": "Marionnet could not build the private bridge of \"nb1\", which therefore has no network at all: the virtual machines connected to it will reach nothing.\n\n<tt><small>E_NO_IPROUTE2: the host command refused</small></tt>\n\nThe command `ip' is missing on this host: install the package that provides it (the installation page of Marionnet lists what Marionnet needs).",
+        "items": []
+      }
+    ]
+  },
+  "E_SOMETHING_UNKNOWN": {
+    "start": {
+      "ok": true,
+      "component": "nb1",
+      "action": "start",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "ls": {
+      "ok": true,
+      "count": 1,
+      "nodes": [
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "on"
+        }
+      ]
+    },
+    "notifications": [
+      {
+        "seq": 1,
+        "time": "<time>",
+        "kind": "warning",
+        "title": "NAT bridge \"nb1\": no private network",
+        "body": "Marionnet could not build the private bridge of \"nb1\", which therefore has no network at all: the virtual machines connected to it will reach nothing.\n\n<tt><small>E_SOMETHING_UNKNOWN: the host command refused</small></tt>",
+        "items": []
+      }
+    ]
+  }
+}

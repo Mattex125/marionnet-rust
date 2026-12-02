@@ -64,6 +64,11 @@ dune build 2>&1 | tail -20
 make install-for-testing WITH_SUDOERS=no
 make install-privileged-gates USER="$ORACLE_USER" || true
 /usr/local/bin/marionnet-sudoers.sh install "$ORACLE_USER"
+# (b) the NAT bridge grant, used by L2-14 and L3-10 (the LAN bridge grant is never given:
+# it would enslave the host NIC of the test machine).
+/usr/local/bin/marionnet-sudoers.sh install --enable-natbridge "$ORACLE_USER"
+# 32-bit UML kernels (router image guignol): opt-in in the oracle Makefile, needed by L3.
+dpkg --add-architecture i386 && apt-get update -q && apt-get install -y -q libc6:i386
 /usr/local/bin/marionnet-sudoers.sh check --explain || true
 
 log "permissions for $ORACLE_USER"

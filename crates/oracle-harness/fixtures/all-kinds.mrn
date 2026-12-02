@@ -1,0 +1,30 @@
+# Every kind of component, every cable situation, non-default fields.
+# Played by L1-05, L1-09, L1-11, L1-14, L1-16 (with `new` issued by the case).
+add machine m1 --ports=2 --memory=128 --label=first
+add machine m2
+add router r1 --ports=4
+add switch s1 --ports=8
+add hub h1 --ports=4
+add cloud cl1
+add world_gateway g1
+add world_bridge wb1
+add nat_bridge nb1
+connect c1 m1:eth0 s1:port1
+connect c2 m2:eth0 h1:port1
+connect c3 r1:port0 s1:port2
+connect c4 h1:port2 s1:port3 --crossover
+connect c5 m1:eth1 cl1:port0
+connect c6 cl1:port1 g1:port1
+connect c7 r1:port1 nb1:port1
+connect c8 r1:port2 wb1:port1
+set s1 activate_fstp true
+set s1 auto_mdix true
+set s1 show_vde_terminal true
+set g1 dhcp_enabled false
+set g1 network_address 10.0.9.0
+set nb1 ipv6_enabled true
+set nb1 radvd_enabled false
+set nb1 network_address 192.168.150.0
+set m2 console_no 2
+set m1 label Primo nodo è ☃
+set r1 show_unix_terminal true

@@ -1,0 +1,46 @@
+{
+  "start": [
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
+    ],
+    [
+      "spawn:wirefilter",
+      "-l",
+      "LR0.000000",
+      "-D",
+      "LR0.000000",
+      "--noise",
+      "LR0",
+      "-d",
+      "LR0.000000+0.000000",
+      "-l",
+      "RL20.000000",
+      "-D",
+      "RL0.000000",
+      "--noise",
+      "RL0",
+      "-d",
+      "RL0.000000+0.000000",
+      "-v",
+      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
+    ]
+  ],
+  "stop": []
+}

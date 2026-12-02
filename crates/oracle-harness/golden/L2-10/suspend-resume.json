@@ -1,0 +1,54 @@
+{
+  "can_s1": {
+    "ok": true,
+    "name": "s1",
+    "kind": "switch",
+    "state": "on",
+    "can": [
+      "stop",
+      "suspend",
+      "poweroff",
+      "restart"
+    ],
+    "beyond_gui": [
+      "poweroff",
+      "restart"
+    ]
+  },
+  "steps": [
+    {
+      "machine": {
+        "suspended": "T",
+        "resumed": "running"
+      }
+    }
+  ],
+  "cable_suspend": [],
+  "cable_resume": [
+    [
+      "spawn:wirefilter",
+      "--blink",
+      "/tmp/.marionnet-blinker-server-socket-<SOCK#1>",
+      "--blinkid",
+      "((id: -1; port: -1)(id: 2; port: 0))",
+      "-l",
+      "LR0.000000",
+      "-D",
+      "LR0.000000",
+      "--noise",
+      "LR0",
+      "-d",
+      "LR0.000000+0.000000",
+      "-l",
+      "RL0.000000",
+      "-D",
+      "RL0.000000",
+      "--noise",
+      "RL0",
+      "-d",
+      "RL0.000000+0.000000",
+      "-v",
+      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#3>"
+    ]
+  ]
+}

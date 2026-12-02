@@ -1,0 +1,132 @@
+{
+  "open": {
+    "ok": true,
+    "file": "<WORK>/adapt.mar",
+    "nodes": 9,
+    "runnable": true,
+    "notifications": [
+      {
+        "seq": 1,
+        "time": 1796205421.967,
+        "kind": "recap",
+        "title": "3 automatic adjustment(s) were applied",
+        "body": "To make this old project loadable on the current system, Marionnet adapted it as shown below.\nClick an item to see the details.",
+        "items": [
+          {
+            "summary": "machine \"m1\": kernel \"2.6.18-ghost\" → \"6.12.95\"",
+            "detail": "The kernel \"2.6.18-ghost\" is unusable on this host; switched to \"6.12.95\".",
+            "severity": "info"
+          },
+          {
+            "summary": "machine \"m2\": filesystem \"debian-lenny-2009\" → \"debian-wheezy-08367\"",
+            "detail": "The filesystem \"debian-lenny-2009\" is not installed; switched to \"debian-wheezy-08367\". This is safe because the project carries no saved disk state for this component.",
+            "severity": "info"
+          },
+          {
+            "summary": "router \"r1\": variant \"no-such-variant\" removed",
+            "detail": "The variant \"no-such-variant\" is not available for the filesystem \"guignol-18474\"; the component boots the pristine filesystem.",
+            "severity": "info"
+          }
+        ]
+      }
+    ]
+  },
+  "m1": {
+    "name": "m1",
+    "label": "Primo nodo è ☃",
+    "memory": "128",
+    "distrib": "debian-trixie-16341",
+    "variant": "",
+    "kernel": "6.12.95",
+    "rc_config_active": "false",
+    "rc_config_file": "<RC#1>",
+    "console_no": "1",
+    "terminal": "X HOST",
+    "port_no": "2"
+  },
+  "m2": {
+    "name": "m2",
+    "label": "",
+    "memory": "192",
+    "distrib": "debian-wheezy-08367",
+    "variant": "",
+    "kernel": "6.12.95",
+    "rc_config_active": "false",
+    "rc_config_file": "<RC#2>",
+    "console_no": "2",
+    "terminal": "X HOST",
+    "port_no": "1"
+  },
+  "r1": {
+    "name": "r1",
+    "label": "",
+    "distrib": "guignol-18474",
+    "variant": "",
+    "kernel": "6.12.95-i386",
+    "show_unix_terminal": "true",
+    "rc_config_unix_active": "false",
+    "rc_config_unix_file": "<RC#3>",
+    "terminal": "X HOST",
+    "port_no": "4",
+    "quagga_zebra_selected": "true",
+    "quagga_zebra_terminal": "false",
+    "quagga_zebra_active": "false",
+    "quagga_zebra_file": "<RC#4>",
+    "quagga_rip_selected": "true",
+    "quagga_rip_terminal": "false",
+    "quagga_rip_active": "false",
+    "quagga_rip_file": "<RC#5>",
+    "quagga_ripng_selected": "true",
+    "quagga_ripng_terminal": "false",
+    "quagga_ripng_active": "false",
+    "quagga_ripng_file": "<RC#6>",
+    "quagga_ospf_selected": "true",
+    "quagga_ospf_terminal": "false",
+    "quagga_ospf_active": "false",
+    "quagga_ospf_file": "<RC#7>",
+    "quagga_bgp_selected": "true",
+    "quagga_bgp_terminal": "false",
+    "quagga_bgp_active": "false",
+    "quagga_bgp_file": "<RC#8>",
+    "quagga_ospf6_selected": "true",
+    "quagga_ospf6_terminal": "false",
+    "quagga_ospf6_active": "false",
+    "quagga_ospf6_file": "<RC#9>",
+    "quagga_isis_selected": "true",
+    "quagga_isis_terminal": "false",
+    "quagga_isis_active": "false",
+    "quagga_isis_file": "<RC#10>"
+  },
+  "notifications": {
+    "ok": true,
+    "enabled": true,
+    "count": 1,
+    "last_seq": 1,
+    "notifications": [
+      {
+        "seq": 1,
+        "time": 1796205421.967,
+        "kind": "recap",
+        "title": "3 automatic adjustment(s) were applied",
+        "body": "To make this old project loadable on the current system, Marionnet adapted it as shown below.\nClick an item to see the details.",
+        "items": [
+          {
+            "summary": "machine \"m1\": kernel \"2.6.18-ghost\" → \"6.12.95\"",
+            "detail": "The kernel \"2.6.18-ghost\" is unusable on this host; switched to \"6.12.95\".",
+            "severity": "info"
+          },
+          {
+            "summary": "machine \"m2\": filesystem \"debian-lenny-2009\" → \"debian-wheezy-08367\"",
+            "detail": "The filesystem \"debian-lenny-2009\" is not installed; switched to \"debian-wheezy-08367\". This is safe because the project carries no saved disk state for this component.",
+            "severity": "info"
+          },
+          {
+            "summary": "router \"r1\": variant \"no-such-variant\" removed",
+            "detail": "The variant \"no-such-variant\" is not available for the filesystem \"guignol-18474\"; the component boots the pristine filesystem.",
+            "severity": "info"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,164 @@
+// mrn-suite — runs the differential suite against a backend.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+//   mrn-suite record                       oracle plays every case, goldens are (re)written
+//   mrn-suite check [--backend oracle|rust] compare a backend with the goldens
+//   options: --level L1,L2,L3  --filter SUBSTR  --jobs N  --repeat N  --list
+//
+// Must run as root (it starts sessions as the unprivileged run user, MRN_RUN_USER=mrn).
+
+use oracle_harness::cases;
+use oracle_harness::env::Env;
+use oracle_harness::session::Backend;
+use oracle_harness::suite::{run, Level, Mode, Result_, RunConfig};
+use std::path::PathBuf;
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let mut mode = Mode::Check;
+    let mut backend = Backend::Oracle;
+    let mut levels: Vec<Level> = vec![Level::L1, Level::L2, Level::L3];
+    let mut filters: Vec<String> = vec![];
+    let mut jobs = 4usize;
+    let mut repeat = 1usize;
+    let mut list = false;
+    let mut out_dir = PathBuf::from("results");
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "record" => mode = Mode::Record,
+            "check" => mode = Mode::Check,
+            "--backend" => {
+                backend =
+                    Backend::from_name(&args.next().unwrap_or_default()).unwrap_or_else(|e| die(&e))
+            }
+            "--level" => {
+                levels = args
+                    .next()
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter_map(Level::parse)
+                    .collect();
+            }
+            "--filter" => filters.push(args.next().unwrap_or_default()),
+            "--jobs" => jobs = args.next().and_then(|s| s.parse().ok()).unwrap_or(4),
+            "--repeat" => repeat = args.next().and_then(|s| s.parse().ok()).unwrap_or(1),
+            "--out" => out_dir = PathBuf::from(args.next().unwrap_or_default()),
+            "--list" => list = true,
+            "-h" | "--help" => {
+                println!("usage: mrn-suite [record|check] [--backend oracle|rust] [--level L1,L2,L3] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR]");
+                return;
+            }
+            other => die(&format!("unknown argument `{other}`")),
+        }
+    }
+    if mode == Mode::Record && backend != Backend::Oracle {
+        die("goldens are recorded from the oracle only");
+    }
+    let selected: Vec<_> = cases::all()
+        .into_iter()
+        .filter(|c| levels.contains(&c.level))
+        .filter(|c| {
+            filters.is_empty()
+                || filters
+                    .iter()
+                    .any(|f| c.id.contains(f.as_str()) || c.title.contains(f.as_str()))
+        })
+        .collect();
+    if list {
+        for c in &selected {
+            println!("{:<8} {:?}  {}", c.id, c.level, c.title);
+        }
+        return;
+    }
+    let env = Env::discover();
+    let golden_dir = std::env::var("MRN_GOLDEN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("golden"));
+    let cfg = RunConfig {
+        mode,
+        backend: backend.clone(),
+        jobs,
+        golden_dir,
+    };
+    let mut all: Vec<Vec<Result_>> = vec![];
+    for round in 1..=repeat {
+        eprintln!(
+            "=== round {round}/{repeat}: {} case(s), mode {:?}, backend {}",
+            selected.len(),
+            mode,
+            backend.name()
+        );
+        let printer = |r: &Result_| {
+            let first = r.detail.lines().next().unwrap_or("");
+            eprintln!(
+                "{:<5} {:<7} {:>6.1}s  {}{}",
+                r.outcome,
+                r.id,
+                r.seconds,
+                r.title,
+                if first.is_empty() {
+                    String::new()
+                } else {
+                    format!("  — {first}")
+                }
+            );
+        };
+        let res = run(&env, &cfg, selected.clone(), &printer);
+        all.push(res);
+    }
+    let _ = std::fs::create_dir_all(&out_dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let file = out_dir.join(format!("{stamp}-{}-{:?}.json", backend.name(), mode).to_lowercase());
+    let _ = std::fs::write(&file, serde_json::to_string_pretty(&all).unwrap());
+    // Summary
+    let mut failed = false;
+    for (i, res) in all.iter().enumerate() {
+        let count = |o: &str| res.iter().filter(|r| r.outcome == o).count();
+        eprintln!(
+            "round {}: PASS {}  FAIL {}  SKIP {}",
+            i + 1,
+            count("PASS"),
+            count("FAIL"),
+            count("SKIP")
+        );
+        failed |= count("FAIL") > 0;
+    }
+    if repeat > 1 {
+        let ids: Vec<&str> = all[0].iter().map(|r| r.id.as_str()).collect();
+        let flaky: Vec<&str> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                let outs: std::collections::BTreeSet<&str> = all
+                    .iter()
+                    .filter_map(|res| res.iter().find(|r| r.id == *id))
+                    .map(|r| r.outcome.as_str())
+                    .collect();
+                outs.len() > 1
+            })
+            .collect();
+        eprintln!(
+            "unstable across rounds: {}",
+            if flaky.is_empty() {
+                "none".to_string()
+            } else {
+                flaky.join(", ")
+            }
+        );
+        failed |= !flaky.is_empty();
+    }
+    for r in all.last().unwrap().iter().filter(|r| r.outcome == "FAIL") {
+        eprintln!("\n--- FAIL {} {}\n{}", r.id, r.title, r.detail);
+    }
+    eprintln!("report: {}", file.display());
+    std::process::exit(if failed { 1 } else { 0 });
+}
+
+fn die(msg: &str) -> ! {
+    eprintln!("mrn-suite: {msg}");
+    std::process::exit(2);
+}

@@ -1,0 +1,211 @@
+[
+  {
+    "request": "ifconfig-set m1 eth0 ipv4-address 10.0.0.1/24",
+    "reply": {
+      "ok": true,
+      "node": "m1",
+      "port": "eth0",
+      "field": "IPv4 address",
+      "old": "",
+      "new": "10.0.0.1/24",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "ifconfig-set m1 eth0 ipv4-gateway 10.0.0.254",
+    "reply": {
+      "ok": true,
+      "node": "m1",
+      "port": "eth0",
+      "field": "IPv4 gateway",
+      "old": "",
+      "new": "10.0.0.254",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "ifconfig-set m1 eth0 mtu 1400",
+    "reply": {
+      "ok": true,
+      "node": "m1",
+      "port": "eth0",
+      "field": "MTU",
+      "old": "1500",
+      "new": "1400",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "ifconfig-set m1 eth1 ipv6-address fc00::1/64",
+    "reply": {
+      "ok": true,
+      "node": "m1",
+      "port": "eth1",
+      "field": "IPv6 address",
+      "old": "",
+      "new": "fc00::1/64",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "ifconfig-set m1 eth1 ipv6-gateway fc00::ff",
+    "reply": {
+      "ok": true,
+      "node": "m1",
+      "port": "eth1",
+      "field": "IPv6 gateway",
+      "old": "",
+      "new": "fc00::ff",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "ifconfig-set m1 eth0 mac-address <MAC#1>",
+    "reply": {
+      "ok": true,
+      "node": "m1",
+      "port": "eth0",
+      "field": "MAC address",
+      "old": "<MAC#2>",
+      "new": "<MAC#1>",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "ifconfig-set r1 port1 ipv4-address 172.16.0.1/16",
+    "reply": {
+      "ok": true,
+      "node": "r1",
+      "port": "port1",
+      "field": "IPv4 address",
+      "old": "",
+      "new": "172.16.0.1/16",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "ifconfig-set m1 eth0 ipv4-address 300.1.1.1/24",
+    "reply": {
+      "ok": false,
+      "error": "constraint_violated",
+      "detail": "the column \"IPv4 address\" does not accept \"300.1.1.1/24\""
+    }
+  },
+  {
+    "request": "ifconfig-set m1 eth0 mtu 99999",
+    "reply": {
+      "ok": false,
+      "error": "constraint_violated",
+      "detail": "the column \"MTU\" does not accept \"99999\""
+    }
+  },
+  {
+    "request": "defects-set m1 eth0 inward loss 12.5",
+    "reply": {
+      "ok": true,
+      "target": "m1",
+      "port": "eth0",
+      "direction": "inward",
+      "field": "Loss %",
+      "old": "0",
+      "new": "12.5",
+      "changed": true,
+      "adjusted": null,
+      "warning": null,
+      "restarted": false
+    }
+  },
+  {
+    "request": "defects-set m1 eth0 outward maximum-delay-ms 40",
+    "reply": {
+      "ok": true,
+      "target": "m1",
+      "port": "eth0",
+      "direction": "outward",
+      "field": "Maximum delay (ms)",
+      "old": "0",
+      "new": "40",
+      "changed": true,
+      "adjusted": null,
+      "warning": null,
+      "restarted": false
+    }
+  },
+  {
+    "request": "defects-set s1 port2 inward duplication 3",
+    "reply": {
+      "ok": true,
+      "target": "s1",
+      "port": "port2",
+      "direction": "inward",
+      "field": "Duplication %",
+      "old": "0",
+      "new": "3",
+      "changed": true,
+      "adjusted": null,
+      "warning": null,
+      "restarted": false
+    }
+  },
+  {
+    "request": "defects-set c1 leftward flipped-bits 0.5",
+    "reply": {
+      "ok": true,
+      "target": "c1",
+      "port": null,
+      "direction": "leftward",
+      "field": "Flipped bits %",
+      "old": "0",
+      "new": "0.5",
+      "changed": true,
+      "adjusted": null,
+      "warning": null,
+      "reconnected": true
+    }
+  },
+  {
+    "request": "defects-set c1 rightward minimum-delay-ms 10",
+    "reply": {
+      "ok": true,
+      "target": "c1",
+      "port": null,
+      "direction": "rightward",
+      "field": "Minimum delay (ms)",
+      "old": "0",
+      "new": "10",
+      "changed": true,
+      "adjusted": {
+        "field": "maximum-delay-ms",
+        "new": "10."
+      },
+      "warning": null,
+      "reconnected": false
+    }
+  },
+  {
+    "request": "defects-set c1 rightward loss 150",
+    "reply": {
+      "ok": false,
+      "error": "constraint_violated",
+      "detail": "the column \"Loss %\" does not accept \"150\""
+    }
+  },
+  {
+    "request": "history-set <COW#1> comment a comment with spaces",
+    "reply": {
+      "ok": true,
+      "state": "<COW#1>",
+      "field": "Comment",
+      "old": "machine-debian-trixie-16341",
+      "new": "a comment with spaces",
+      "changed": true
+    }
+  }
+]

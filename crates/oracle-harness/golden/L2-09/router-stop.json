@@ -1,0 +1,22 @@
+[
+  [
+    "mconsole",
+    "r1",
+    "cad",
+    524,
+    true,
+    2
+  ],
+  [
+    "rm",
+    "-f",
+    "<TMP>/<PWD#1>/<SWAP#1>"
+  ],
+  [
+    "sudo",
+    "-n",
+    "marionnet-tap.sh",
+    "delete",
+    "<TAP#1>"
+  ]
+]

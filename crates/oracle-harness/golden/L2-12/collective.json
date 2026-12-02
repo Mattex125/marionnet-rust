@@ -1,0 +1,28 @@
+{
+  "start_all_spawn_counts": {
+    "vde_switch": 22,
+    "wirefilter": 21,
+    "linux-6.12.95": 2,
+    "slirpvde": 1
+  },
+  "shutdown_all": [
+    "[\"mconsole\",\"m1\",\"cad\",524,true,2]",
+    "[\"mconsole\",\"m2\",\"cad\",524,true,2]",
+    "[\"rm\",\"-f\",\"<TMP>/<PWD#1>/<SWAP#1>\"]",
+    "[\"rm\",\"-f\",\"<TMP>/<PWD#1>/<SWAP#2>\"]",
+    "[\"sudo\",\"-n\",\"marionnet-tap.sh\",\"delete\",\"<TAP#1>\"]",
+    "[\"sudo\",\"-n\",\"marionnet-tap.sh\",\"delete\",\"<TAP#2>\"]"
+  ],
+  "poweroff_all": [
+    "[\"mconsole\",\"m1\",\"halt\",524,true,2]",
+    "[\"mconsole\",\"m1\",\"sysrq e\",524,true,2]",
+    "[\"mconsole\",\"m1\",\"sysrq i\",524,true,2]",
+    "[\"mconsole\",\"m2\",\"halt\",524,true,2]",
+    "[\"mconsole\",\"m2\",\"sysrq e\",524,true,2]",
+    "[\"mconsole\",\"m2\",\"sysrq i\",524,true,2]",
+    "[\"rm\",\"-f\",\"<TMP>/<PWD#1>/<SWAP#1>\"]",
+    "[\"rm\",\"-f\",\"<TMP>/<PWD#1>/<SWAP#2>\"]",
+    "[\"sudo\",\"-n\",\"marionnet-tap.sh\",\"delete\",\"<TAP#1>\"]",
+    "[\"sudo\",\"-n\",\"marionnet-tap.sh\",\"delete\",\"<TAP#2>\"]"
+  ]
+}

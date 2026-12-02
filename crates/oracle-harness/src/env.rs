@@ -1,0 +1,114 @@
+// Where things are: the oracle, the images, the run user, the harness's own helper binaries.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Every path can be overridden from the environment, so that the same suite runs on this
+// machine, in the Docker image (oracle/Dockerfile) and, in Phase 3, against the Rust backend.
+
+use std::ffi::CString;
+use std::path::{Path, PathBuf};
+
+fn var(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|s| !s.is_empty())
+}
+
+#[derive(Debug, Clone)]
+pub struct Env {
+    /// The oracle executable (`marionnet.native`).
+    pub oracle_bin: PathBuf,
+    /// Directories prepended to PATH for the oracle (its companions: marionnet_uml_*, gates…).
+    pub oracle_path: Vec<PathBuf>,
+    /// Root of the installed UML resources: `<images>/{kernels,filesystems}`.
+    pub images: PathBuf,
+    /// Unprivileged account the sessions run as (the sudoers socle names it).
+    pub run_user: String,
+    pub run_uid: u32,
+    pub run_gid: u32,
+    /// Where the harness's own binaries are (mrn-spy, mrn-fake-uml).
+    pub helper_dir: PathBuf,
+    /// Scratch root of the sessions.
+    pub scratch: PathBuf,
+    /// The read-only source tree of the oracle (fixtures such as doc-src/labs).
+    pub oracle_src: PathBuf,
+}
+
+pub fn lookup_user(name: &str) -> Option<(u32, u32)> {
+    let c = CString::new(name).ok()?;
+    unsafe {
+        let pw = libc::getpwnam(c.as_ptr());
+        if pw.is_null() {
+            None
+        } else {
+            Some(((*pw).pw_uid, (*pw).pw_gid))
+        }
+    }
+}
+
+impl Env {
+    pub fn discover() -> Env {
+        let opam_prefix = var("MARIONNET_ORACLE_PREFIX")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/opt/oracle/opam/5.4.1"));
+        let oracle_bin = var("MARIONNET_ORACLE_BIN")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| opam_prefix.join("bin/marionnet.native"));
+        let run_user = var("MRN_RUN_USER").unwrap_or_else(|| "mrn".into());
+        let (run_uid, run_gid) = lookup_user(&run_user)
+            .unwrap_or((unsafe { libc::getuid() }, unsafe { libc::getgid() }));
+        let helper_dir = var("MRN_HELPER_DIR").map(PathBuf::from).unwrap_or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+                .map(|d| {
+                    if d.ends_with("deps") || d.ends_with("examples") {
+                        d.parent().unwrap().to_path_buf()
+                    } else {
+                        d
+                    }
+                })
+                .unwrap_or_else(|| PathBuf::from("."))
+        });
+        Env {
+            oracle_bin,
+            oracle_path: vec![opam_prefix.join("bin"), PathBuf::from("/usr/local/bin")],
+            images: var("MRN_IMAGES")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/opt/oracle/images/share/marionnet")),
+            run_user,
+            run_uid,
+            run_gid,
+            helper_dir,
+            scratch: var("MRN_SCRATCH")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/tmp/mrn-harness")),
+            oracle_src: var("MARIONNET_ORACLE_SRC")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/home/user/marionnet")),
+        }
+    }
+
+    pub fn kernels_dir(&self) -> PathBuf {
+        self.images.join("kernels")
+    }
+    pub fn filesystems_dir(&self) -> PathBuf {
+        self.images.join("filesystems")
+    }
+    pub fn have_images(&self) -> bool {
+        self.kernels_dir().join("linux-6.12.95").exists()
+            && std::fs::read_dir(self.filesystems_dir())
+                .map(|d| {
+                    d.flatten().any(|e| {
+                        e.file_name()
+                            .to_string_lossy()
+                            .starts_with("machine-debian-trixie")
+                    })
+                })
+                .unwrap_or(false)
+    }
+    pub fn have_net_admin(&self) -> bool {
+        Path::new("/dev/net/tun").exists() && Path::new("/usr/local/bin/marionnet-tap.sh").exists()
+    }
+    pub fn helper(&self, name: &str) -> PathBuf {
+        self.helper_dir.join(name)
+    }
+}

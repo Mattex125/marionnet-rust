@@ -1,0 +1,1357 @@
+// Level 1 — the .mar format and the control-channel contract (docs/FASE1-REPORT.md § 5.1).
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// No process is started at this level: what is compared is what a backend WRITES (archives),
+// what it ACCEPTS (archives written by someone else, including hand-edited ones) and what it
+// ANSWERS on the control channel. Decisions of Phase 1 applied here: v3 only (v0–v2 out of
+// scope), semantic JSON equivalence after normalization, full bidirectional interoperability.
+
+use super::common::*;
+use crate::ensure;
+use crate::mar::xforest;
+use crate::session::Session;
+use crate::suite::{fail, Case, Ctx, Fault, Level, R};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const ALL_KINDS: &str = include_str!("../../fixtures/all-kinds.mrn");
+
+/// A session with the all-kinds project built and saved; returns (session, path).
+fn all_kinds(ctx: &Ctx, name: &str) -> Result<(Session, PathBuf), Fault> {
+    let s = ctx.launch_default()?;
+    let p = new_project(&s, name)?;
+    play(&s, ALL_KINDS)?;
+    save(&s)?;
+    Ok((s, p))
+}
+
+/// Open `path` in `s` and require success.
+fn open_ok(s: &Session, path: &Path) -> Result<crate::ctl::Reply, Fault> {
+    let r = s.ctl(&format!("open {} --timeout=60", path.display()))?;
+    if !r.ok() {
+        return fail(format!("open {} refused: {}", path.display(), r.raw));
+    }
+    Ok(r)
+}
+
+/// Reply with its volatile parts normalized for a golden.
+fn nreply(s: &Session, line: &str) -> Result<Value, Fault> {
+    let r = s.ctl(line)?;
+    Ok(normalizer(s).json(&json!({"request": line, "reply": r.json})))
+}
+
+// --------------------------------------------------------------------------------------
+// L1-01 — the JSON envelope: format, version, well-formedness.
+fn l1_01(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("close --no-save")?;
+    let variants: Vec<(&str, Box<dyn Fn(&Path) -> Result<(), Fault>>)> = vec![
+        (
+            "network-wrong-format",
+            Box::new(|r: &Path| {
+                edit_json(&r.join("netmodel/network.json"), |v| {
+                    v["format"] = json!("marionnet/other")
+                })
+            }),
+        ),
+        (
+            "network-version-4",
+            Box::new(|r: &Path| {
+                edit_json(&r.join("netmodel/network.json"), |v| {
+                    v["version"] = json!(4)
+                })
+            }),
+        ),
+        (
+            "network-version-string",
+            Box::new(|r: &Path| {
+                edit_json(&r.join("netmodel/network.json"), |v| {
+                    v["version"] = json!("3")
+                })
+            }),
+        ),
+        (
+            "network-not-object",
+            Box::new(|r: &Path| {
+                Ok(std::fs::write(
+                    r.join("netmodel/network.json"),
+                    "[1,2,3]\n",
+                )?)
+            }),
+        ),
+        (
+            "network-malformed",
+            Box::new(|r: &Path| {
+                Ok(std::fs::write(
+                    r.join("netmodel/network.json"),
+                    "{\"format\": \"marionnet/xforest\", \n",
+                )?)
+            }),
+        ),
+        (
+            "network-no-roots",
+            Box::new(|r: &Path| {
+                edit_json(&r.join("netmodel/network.json"), |v| {
+                    v.as_object_mut().unwrap().remove("roots");
+                })
+            }),
+        ),
+        (
+            "ifconfig-wrong-format",
+            Box::new(|r: &Path| {
+                edit_json(&r.join("states/ifconfig.json"), |v| {
+                    v["format"] = json!("marionnet/xforest")
+                })
+            }),
+        ),
+        (
+            "defects-malformed",
+            Box::new(|r: &Path| Ok(std::fs::write(r.join("states/defects.json"), "not json")?)),
+        ),
+        (
+            "dotoptions-version-2",
+            Box::new(|r: &Path| {
+                edit_json(&r.join("netmodel/dotoptions.json"), |v| {
+                    v["version"] = json!(2)
+                })
+            }),
+        ),
+    ];
+    let mut observed = serde_json::Map::new();
+    for (name, edit) in variants {
+        let p = mar_path(&s, &format!("{name}.mar"));
+        rewrite_mar(&s, &base, &p, |r| edit(r))?;
+        let r = s.ctl(&format!("open {} --timeout=60", p.display()))?;
+        let st = s.ok("status")?;
+        let ls = s.ctl("ls")?;
+        let mut n = normalizer(&s);
+        observed.insert(
+            name.into(),
+            n.json(&json!({"open": r.json, "status_active": st.json["active"], "nodes": ls.json.get("count")})),
+        );
+        let _ = s.ctl("close --no-save");
+    }
+    ctx.golden("envelope-variants", &Value::Object(observed.clone()))?;
+    // Invariant: a broken network.json never leaves a half-loaded project.
+    for k in [
+        "network-wrong-format",
+        "network-version-4",
+        "network-not-object",
+        "network-malformed",
+    ] {
+        let o = &observed[k];
+        ensure!(
+            o["status_active"] == json!(false)
+                || o["nodes"] == Value::Null
+                || o["nodes"] == json!(0),
+            "{k}: a refused network file left components loaded: {o}"
+        );
+    }
+    Ok(())
+}
+
+// L1-02 — xforest codec: attribute order and duplicate keys (sequential interpretation).
+fn l1_02(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("close --no-save")?;
+    let p = mar_path(&s, "dup.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        edit_json(&root.join("netmodel/network.json"), |v| {
+            let m = component_mut(v, "m2").unwrap();
+            let attrs = m["attrs"].as_array_mut().unwrap();
+            attrs.reverse(); // order changed: name is now last
+            attrs.push(json!(["label", "first-label"]));
+            attrs.push(json!(["label", "second-label"])); // duplicate key: last one wins
+            attrs.push(json!(["memory", "64"]));
+            attrs.push(json!(["memory", "96"]));
+        })
+    })?;
+    open_ok(&s, &p)?;
+    let got = s.ok("get m2")?;
+    ensure!(
+        got.json["fields"]["label"] == "second-label",
+        "duplicate attribute: expected the last one, got {}",
+        got.raw
+    );
+    ensure!(
+        got.json["fields"]["memory"] == "96",
+        "duplicate attribute: expected memory 96, got {}",
+        got.raw
+    );
+    save(&s)?;
+    let m = read_mar(&p)?;
+    let mut n = normalizer(&s);
+    let doc = n.json(&m.json("netmodel/network.json")?);
+    ctx.golden("get-m2", &n.json(&got.json))?;
+    ctx.golden("network-after-resave", &doc)?;
+    // Canonical order restored on save, keys unique.
+    let tree = &xforest(&doc).map_err(Fault::Fail)?[0];
+    let m2 = tree.find("m2").ok_or(Fault::Fail("m2 lost".into()))?;
+    let keys: Vec<&str> = m2.attrs.iter().map(|(k, _)| k.as_str()).collect();
+    ensure!(
+        keys.first() == Some(&"name"),
+        "attributes not rewritten in canonical order: {keys:?}"
+    );
+    let mut uniq = keys.clone();
+    uniq.sort();
+    uniq.dedup();
+    ensure!(
+        uniq.len() == keys.len(),
+        "duplicate keys written back: {keys:?}"
+    );
+    Ok(())
+}
+
+// L1-03 — byte-safe strings: UTF-8 kept as text, non-UTF-8 as {"b64": ...}, both round-trip.
+fn l1_03(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    // UTF-8 written through the channel (fixture sets m1's label to "Primo nodo è ☃").
+    let m = read_mar(&base)?;
+    let net = m.json("netmodel/network.json")?;
+    let t = &xforest(&net).map_err(Fault::Fail)?[0];
+    ensure!(
+        t.find("m1").and_then(|c| c.attr("label")) == Some("Primo nodo è ☃"),
+        "UTF-8 label not stored as text"
+    );
+    ensure!(
+        !String::from_utf8_lossy(m.file("netmodel/network.json").unwrap()).contains("b64"),
+        "valid UTF-8 was base64-encoded"
+    );
+    s.ok("close --no-save")?;
+    // Invalid UTF-8 injected as b64 (bytes ff fe 41) and a b64 tag-free valid string.
+    let p = mar_path(&s, "b64.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        edit_json(&root.join("netmodel/network.json"), |v| {
+            let m = component_mut(v, "m2").unwrap();
+            for a in m["attrs"].as_array_mut().unwrap() {
+                if a[0] == "label" {
+                    a[1] = json!({"b64": "//5B"});
+                }
+            }
+            let h = component_mut(v, "h1").unwrap();
+            for a in h["attrs"].as_array_mut().unwrap() {
+                if a[0] == "label" {
+                    a[1] = json!({"b64": "aHViIMOp"}); // "hub é": valid UTF-8 given as b64
+                }
+            }
+        })
+    })?;
+    open_ok(&s, &p)?;
+    let h1 = s.ok("get h1 label")?;
+    ensure!(
+        h1.json["fields"]["label"] == "hub é",
+        "b64 of valid UTF-8 not decoded: {}",
+        h1.raw
+    );
+    save(&s)?;
+    let raw =
+        String::from_utf8_lossy(read_mar(&p)?.file("netmodel/network.json").unwrap()).to_string();
+    ensure!(
+        raw.contains("\"b64\": \"//5B\""),
+        "invalid UTF-8 not written back as b64"
+    );
+    ensure!(
+        raw.contains("\"hub é\""),
+        "valid UTF-8 given as b64 not normalized to text"
+    );
+    let mut n = normalizer(&s);
+    ctx.golden(
+        "m2-and-h1",
+        &n.json(&json!({"m2": s.ok("get m2")?.json, "h1": h1.json})),
+    )?;
+    Ok(())
+}
+
+// L1-04 — formatting: byte-stable self round-trip; foreign formatting accepted (interop).
+fn l1_04(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    let before = read_mar(&base)?;
+    save(&s)?; // save again, no change
+    let after = read_mar(&base)?;
+    for f in [
+        "netmodel/network.json",
+        "netmodel/dotoptions.json",
+        "states/ifconfig.json",
+        "states/defects.json",
+        "states/states-forest.json",
+        "states/texts.json",
+    ] {
+        ensure!(
+            same_data_file(&before, &after, f)?,
+            "{f}: not byte-identical after a no-op save"
+        );
+    }
+    s.ok("close --no-save")?;
+    // Minified, reordered-object-keys rewrite of every JSON file: must be accepted, and the
+    // model must be the same.
+    let snap_ref = {
+        open_ok(&s, &base)?;
+        let v = norm_snapshot(&s)?;
+        s.ok("close --no-save")?;
+        v
+    };
+    let p = mar_path(&s, "minified.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        for f in [
+            "netmodel/network.json",
+            "netmodel/dotoptions.json",
+            "states/ifconfig.json",
+            "states/defects.json",
+            "states/states-forest.json",
+            "states/texts.json",
+            "states/ifconfig-counters.json",
+        ] {
+            let path = root.join(f);
+            let v: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+            let v = reorder_keys(&v);
+            std::fs::write(&path, serde_json::to_string(&v)?)?; // no newline, no indentation
+        }
+        Ok(())
+    })?;
+    open_ok(&s, &p)?;
+    let snap = norm_snapshot(&s)?;
+    if snap != snap_ref {
+        return fail(format!(
+            "minified project differs:\n{}",
+            crate::suite::first_diff(
+                &serde_json::to_string_pretty(&snap_ref).unwrap(),
+                &serde_json::to_string_pretty(&snap).unwrap()
+            )
+        ));
+    }
+    ctx.golden("snapshot", &snap)?;
+    Ok(())
+}
+
+/// Object members in reverse order (JSON objects are unordered: a reader must not care).
+fn reorder_keys(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut o = serde_json::Map::new();
+            for (k, x) in m.iter().rev() {
+                o.insert(k.clone(), reorder_keys(x));
+            }
+            Value::Object(o)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(reorder_keys).collect()),
+        x => x.clone(),
+    }
+}
+
+// L1-05 — every kind of component: attributes written, defaults, unknown attributes.
+fn l1_05(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    let m = read_mar(&base)?;
+    let mut n = normalizer(&s);
+    ctx.golden("network", &n.json(&m.json("netmodel/network.json")?))?;
+    ctx.golden("model", &norm_snapshot(&s)?)?;
+    s.ok("close --no-save")?;
+    // Defaults: optional attributes removed.
+    let p = mar_path(&s, "defaults.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        edit_json(&root.join("netmodel/network.json"), |v| {
+            for (name, drop) in [
+                (
+                    "s1",
+                    vec!["auto_mdix", "activate_fstp", "show_vde_terminal"],
+                ),
+                ("m2", vec!["label", "console_no", "terminal"]),
+                ("g1", vec!["dhcp_enabled"]),
+                ("nb1", vec!["ipv6_enabled", "radvd_enabled", "ipv6_address"]),
+            ] {
+                let c = component_mut(v, name).unwrap();
+                c["attrs"]
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|a| !drop.iter().any(|d| a[0] == *d));
+            }
+        })
+    })?;
+    let r = open_ok(&s, &p)?;
+    let mut n = normalizer(&s);
+    ctx.golden(
+        "defaults",
+        &n.json(&json!({"open": r.json, "model": model_snapshot(&s)?})),
+    )?;
+    s.ok("close --no-save")?;
+    // Unknown attribute: ignored on a machine (forward compatibility)...
+    let p = mar_path(&s, "unknown-machine-attr.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        edit_json(&root.join("netmodel/network.json"), |v| {
+            component_mut(v, "m2").unwrap()["attrs"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(["future_field", "x"]));
+        })
+    })?;
+    let r1 = s.ctl(&format!("open {} --timeout=60", p.display()))?;
+    ensure!(
+        r1.ok(),
+        "unknown machine attribute should be ignored: {}",
+        r1.raw
+    );
+    let nodes1 = s.ok("ls")?.json["count"].clone();
+    let _ = s.ctl("close --no-save");
+    // ... a cable is stricter.
+    let p = mar_path(&s, "unknown-cable-attr.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        edit_json(&root.join("netmodel/network.json"), |v| {
+            component_mut(v, "c1").unwrap()["attrs"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(["future_field", "x"]));
+        })
+    })?;
+    let r2 = s.ctl(&format!("open {} --timeout=60", p.display()))?;
+    let after = s.ctl("ls")?;
+    let mut n = normalizer(&s);
+    ctx.golden("unknown-attributes", &n.json(&json!({"machine": {"open": r1.json, "nodes": nodes1}, "cable": {"open": r2.json, "ls": after.json}})))?;
+    Ok(())
+}
+
+// L1-06 — router: Quagga services (selected / terminal / active / file content).
+fn l1_06(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let p = new_project(&s, "router.mar")?;
+    play(&s, "add router r1 --ports=4\nadd router r2 --ports=6")?;
+    let cmds = [
+        "rc-set r1 --field=quagga_ospf --unselect",
+        "rc-set r1 --field=quagga_rip --terminal",
+        "rc-set r1 router rip --field=quagga_rip --enable",
+        "rc-set r1 --field=quagga_bgp --unselect",
+        "rc-set r1 echo hello from unix rc --enable",
+        "rc-set r2 --field=quagga_zebra --no-terminal",
+    ];
+    let mut replies = vec![];
+    for c in cmds {
+        replies.push(nreply(&s, c)?);
+    }
+    save(&s)?;
+    let m = read_mar(&p)?;
+    let mut n = normalizer(&s);
+    let net = m.json("netmodel/network.json")?;
+    // rc files referenced by the routers, with their content
+    let mut rc = serde_json::Map::new();
+    for t in xforest(&net).map_err(Fault::Fail)?[0].children.iter() {
+        for (k, v) in &t.attrs {
+            if k.ends_with("_file") {
+                rc.insert(
+                    format!("{}/{}", t.attr("name").unwrap_or("?"), k),
+                    json!(m.text(&format!("states/{v}"))),
+                );
+            }
+        }
+    }
+    let mut rget = vec![];
+    for f in ["quagga_rip", "quagga_ospf", "quagga_zebra"] {
+        rget.push(s.ok(&format!("rc-get r1 --field={f}"))?.json);
+    }
+    let rget_unix = s.ok("rc-get r1")?.json;
+    ctx.golden("replies", &Value::Array(replies))?;
+    ctx.golden(
+        "router-model",
+        &n.json(&json!({"network": net, "rc_files": rc, "rc_get": rget, "rc_get_unix": rget_unix})),
+    )?;
+    Ok(())
+}
+
+// L1-07 — rc files of components: naming, content, orphan sweep after `del`.
+fn l1_07(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let p = new_project(&s, "rc.mar")?;
+    play(&s, "add machine m1\nadd machine m2\nadd switch s1")?;
+    s.ok("rc-set m1 ip addr add 10.0.0.1/24 dev eth0 --enable")?;
+    s.ok("rc-set m2 echo two --disable")?;
+    s.ok("rc-set s1 port/create 5 --enable")?;
+    save(&s)?;
+    let before = read_mar(&p)?;
+    let rc_before: Vec<String> = before
+        .listing()
+        .into_iter()
+        .filter(|f| f.starts_with("states/rc_config."))
+        .collect();
+    s.ok("del m2")?;
+    save(&s)?;
+    let after = read_mar(&p)?;
+    let rc_after: Vec<String> = after
+        .listing()
+        .into_iter()
+        .filter(|f| f.starts_with("states/rc_config."))
+        .collect();
+    let mut n = normalizer(&s);
+    let contents = |m: &crate::mar::Mar, l: &Vec<String>| -> Value {
+        Value::Array(l.iter().map(|f| json!([f, m.text(f)])).collect())
+    };
+    let obs = json!({
+        "before": contents(&before, &rc_before),
+        "after": contents(&after, &rc_after),
+        "rc_get_m1": s.ok("rc-get m1")?.json,
+        "rc_get_s1": s.ok("rc-get s1")?.json,
+    });
+    ensure!(
+        rc_after.len() + 1 == rc_before.len(),
+        "deleting m2 should sweep exactly its rc file: {rc_before:?} -> {rc_after:?}"
+    );
+    ctx.golden("rc-files", &n.json(&obs))?;
+    Ok(())
+}
+
+// L1-08 — dotoptions: values written by a foreign tool are honoured and re-serialized.
+fn l1_08(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("close --no-save")?;
+    let p = mar_path(&s, "dot.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        edit_json(&root.join("netmodel/dotoptions.json"), |v| {
+            let attrs = v["roots"][0]["attrs"].as_array_mut().unwrap();
+            for a in attrs.iter_mut() {
+                let k = a[0].as_str().unwrap().to_string();
+                a[1] = match k.as_str() {
+                    "iconsize" => json!("small"),
+                    "rankdir" => json!("LR"),
+                    "curved_lines" => json!("true"),
+                    "nodesep" => json!("1."),
+                    "labeldistance" => json!("2.25"),
+                    "extrasize" => json!("12.5"),
+                    "inverted_cable_names" => json!("c1 c3"),
+                    _ => a[1].clone(),
+                };
+            }
+        })
+    })?;
+    open_ok(&s, &p)?;
+    save(&s)?;
+    let m = read_mar(&p)?;
+    let doc = m.json("netmodel/dotoptions.json")?;
+    let t = &xforest(&doc).map_err(Fault::Fail)?[0];
+    for (k, want) in [
+        ("iconsize", "small"),
+        ("rankdir", "LR"),
+        ("curved_lines", "true"),
+        ("inverted_cable_names", "c1 c3"),
+    ] {
+        ensure!(
+            t.attr(k) == Some(want),
+            "dotoptions {k}: expected {want}, got {:?}",
+            t.attr(k)
+        );
+    }
+    let mut doc = doc;
+    mask_dotoptions(&mut doc);
+    ctx.golden("dotoptions", &doc)?;
+    Ok(())
+}
+
+// L1-09 — treeviews: ifconfig, defects, history written through the channel, round trip.
+fn l1_09(ctx: &mut Ctx) -> R {
+    let (s, p) = all_kinds(ctx, "tv.mar")?;
+    let cmds = [
+        "ifconfig-set m1 eth0 ipv4-address 10.0.0.1/24",
+        "ifconfig-set m1 eth0 ipv4-gateway 10.0.0.254",
+        "ifconfig-set m1 eth0 mtu 1400",
+        "ifconfig-set m1 eth1 ipv6-address fc00::1/64",
+        "ifconfig-set m1 eth1 ipv6-gateway fc00::ff",
+        "ifconfig-set m1 eth0 mac-address 02:04:06:11:22:33",
+        "ifconfig-set r1 port1 ipv4-address 172.16.0.1/16",
+        "ifconfig-set m1 eth0 ipv4-address 300.1.1.1/24",
+        "ifconfig-set m1 eth0 mtu 99999",
+        "defects-set m1 eth0 inward loss 12.5",
+        "defects-set m1 eth0 outward maximum-delay-ms 40",
+        "defects-set s1 port2 inward duplication 3",
+        "defects-set c1 leftward flipped-bits 0.5",
+        "defects-set c1 rightward minimum-delay-ms 10",
+        "defects-set c1 rightward loss 150",
+    ];
+    let mut replies = vec![];
+    for c in cmds {
+        replies.push(nreply(&s, c)?);
+    }
+    let hist = s.ok("history m1")?;
+    let cow = hist.json["rows"][0]["fields"]["File name"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    replies.push(nreply(
+        &s,
+        &format!("history-set {cow} comment a comment with spaces"),
+    )?);
+    save(&s)?;
+    let snap = norm_snapshot(&s)?;
+    ctx.golden("replies", &Value::Array(replies))?;
+    ctx.golden("snapshot", &snap)?;
+    let m = read_mar(&p)?;
+    let mut n = normalizer(&s);
+    ctx.golden("documents", &mar_documents(&m, &mut n)?)?;
+    // `s` stays alive: its work directory holds the archive the second session opens.
+    let (s2, r) = open_fresh(ctx, &p)?;
+    ensure!(r.ok(), "reopen failed: {}", r.raw);
+    let snap2 = norm_snapshot(&s2)?;
+    if snap2 != snap {
+        return fail(format!(
+            "treeviews not preserved by save/open:\n{}",
+            crate::suite::first_diff(
+                &serde_json::to_string_pretty(&snap).unwrap(),
+                &serde_json::to_string_pretty(&snap2).unwrap()
+            )
+        ));
+    }
+    Ok(())
+}
+
+// L1-10 — ifconfig counters: the persistent part, and the random field that must be ignored.
+fn l1_10(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let p = new_project(&s, "cnt.mar")?;
+    play(
+        &s,
+        "add machine m1 --ports=3\nadd router r1 --ports=4\nadd machine m2",
+    )?;
+    save(&s)?;
+    let c1 = read_mar(&p)?.json("states/ifconfig-counters.json")?;
+    save(&s)?;
+    let c2 = read_mar(&p)?.json("states/ifconfig-counters.json")?;
+    for k in [
+        "format",
+        "version",
+        "next_ipv4_address_as_int",
+        "next_ipv6_address_as_int",
+    ] {
+        ensure!(
+            c1.get(k) == c2.get(k),
+            "counter {k} changed between two saves: {c1} vs {c2}"
+        );
+    }
+    ensure!(
+        c1["obsolete_mac_address_as_int"].is_i64(),
+        "obsolete field is not an integer: {c1}"
+    );
+    let mut c = c1.clone();
+    strip_counters_random(&mut c);
+    ctx.golden("counters", &c)?;
+    // MACs are unique across the whole network.
+    let mut macs: Vec<String> = vec![];
+    for row in s.ok("ifconfig")?.json["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+    {
+        for ch in row["children"].as_array().cloned().unwrap_or_default() {
+            macs.push(
+                ch["fields"]["MAC address"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string(),
+            );
+        }
+    }
+    let total = macs.len();
+    macs.sort();
+    macs.dedup();
+    ensure!(
+        macs.len() == total && total == 8,
+        "MACs not unique or missing: {total} ports, {} distinct",
+        macs.len()
+    );
+    ensure!(
+        macs.iter().all(|m| m.starts_with("02:04:06:")),
+        "unexpected MAC prefix: {macs:?}"
+    );
+    Ok(())
+}
+
+// L1-11 — the tar container: single root, root name sanitization, entries, exclusions.
+fn l1_11(ctx: &mut Ctx) -> R {
+    let (s, _p) = all_kinds(ctx, "base.mar")?;
+    let mut obs = serde_json::Map::new();
+    for name in [
+        "plain.mar",
+        "My Lab (v1).é.mar",
+        "dots.in.name.mar",
+        "noext",
+    ] {
+        let target = mar_path(&s, name);
+        s.ok(&format!("save-as {}", target.display()))?;
+        let m = read_mar(&target)?;
+        ensure!(
+            m.version().as_deref() == Some("v3"),
+            "{name}: version is {:?}",
+            m.version()
+        );
+        ensure!(
+            !m.listing()
+                .iter()
+                .any(|f| f == "tmp" || f.starts_with("tmp/")),
+            "{name}: tmp/ archived"
+        );
+        let mut n = normalizer(&s);
+        let listing: Vec<Value> = m
+            .entries
+            .values()
+            .map(|e| {
+                json!([
+                    n.string(
+                        e.path
+                            .strip_prefix(&format!("{}/", m.root))
+                            .unwrap_or(&e.path)
+                    ),
+                    e.kind.to_string(),
+                    format!("{:o}", e.mode)
+                ])
+            })
+            .collect();
+        obs.insert(name.into(), json!({"root": m.root, "entries": listing}));
+    }
+    ctx.golden("containers", &Value::Object(obs))?;
+    Ok(())
+}
+
+// L1-12 — refusals at opening: structure of the archive and the version tag.
+fn l1_12(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("close --no-save")?;
+    let scratch = s.dir.join("l112");
+    std::fs::create_dir_all(&scratch)?;
+    let mut obs = serde_json::Map::new();
+    let mk = |name: &str, script: &str| -> Result<PathBuf, Fault> {
+        let p = mar_path(&s, name);
+        let d = scratch.join(name.trim_end_matches(".mar"));
+        std::fs::create_dir_all(&d)?;
+        sh(&format!(
+            "cd '{}' && tar -xzf '{}' && {script} && tar -czf '{}' $(ls -A)",
+            d.display(),
+            base.display(),
+            p.display()
+        ))?;
+        crate::session::chown_tree(&p, s.env());
+        Ok(p)
+    };
+    let cases: Vec<(&str, PathBuf)> = vec![
+        ("no-root", mk("no-root.mar", "mv base/* . && rmdir base")?),
+        (
+            "two-roots",
+            mk("two-roots.mar", "mkdir other && echo x > other/f")?,
+        ),
+        (
+            "unexpected-entry",
+            mk("unexpected-entry.mar", "mkdir base/surprise")?,
+        ),
+        (
+            "version-v4",
+            mk("version-v4.mar", "printf v4 > base/version")?,
+        ),
+        (
+            "version-garbage",
+            mk("version-garbage.mar", "printf hello > base/version")?,
+        ),
+        (
+            "version-absent",
+            mk("version-absent.mar", "rm base/version")?,
+        ),
+        (
+            "version-with-newline",
+            mk("version-with-newline.mar", "printf 'v3\\n' > base/version")?,
+        ),
+    ];
+    let not_tar = mar_path(&s, "not-a-tar.mar");
+    std::fs::write(&not_tar, b"this is not an archive")?;
+    crate::session::chown_tree(&not_tar, s.env());
+    let missing = mar_path(&s, "missing.mar");
+    let mut all = cases;
+    all.push(("not-a-tar", not_tar));
+    all.push(("missing-file", missing));
+    for (name, p) in all {
+        let r = s.ctl(&format!("open {} --timeout=60", p.display()))?;
+        let st = s.ok("status")?;
+        let mut n = normalizer(&s);
+        obs.insert(name.into(), n.json(&json!({"open": r.json, "active_after": st.json["active"], "nodes_after": st.json["nodes"]})));
+        let _ = s.ctl("close --no-save");
+        ensure!(s.is_alive(), "{name}: the session died");
+    }
+    ctx.golden("refusals", &Value::Object(obs))?;
+    Ok(())
+}
+
+// L1-13 — version detection with stray legacy files; legacy files removed on save.
+fn l1_13(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("close --no-save")?;
+    let p = mar_path(&s, "stray.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        // v2 names next to the v3 files: garbage content (never Marshal-decoded in v3).
+        std::fs::write(root.join("netmodel/network.xml"), b"legacy")?;
+        std::fs::write(root.join("netmodel/dotoptions.marshal"), b"legacy")?;
+        std::fs::write(root.join("states/ifconfig"), b"legacy")?;
+        std::fs::write(root.join("states/ports"), b"legacy")?;
+        Ok(())
+    })?;
+    let r = open_ok(&s, &p)?;
+    let snap = norm_snapshot(&s)?;
+    save(&s)?;
+    let m = read_mar(&p)?;
+    let leftovers: Vec<String> = m
+        .listing()
+        .into_iter()
+        .filter(|f| {
+            [
+                "netmodel/network.xml",
+                "netmodel/dotoptions.marshal",
+                "states/ifconfig",
+                "states/ports",
+            ]
+            .contains(&f.as_str())
+        })
+        .collect();
+    ensure!(
+        leftovers.is_empty(),
+        "legacy files not removed on save: {leftovers:?}"
+    );
+    let mut n = normalizer(&s);
+    ctx.golden("open", &n.json(&r.json))?;
+    ctx.golden("snapshot", &snap)?;
+    Ok(())
+}
+
+// L1-14 — idempotence: open + save without change rewrites the same archive.
+fn l1_14(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("ifconfig-set m1 eth0 ipv4-address 10.1.1.1/24")?;
+    save(&s)?;
+    let a = read_mar(&base)?;
+    s.ok("close --no-save")?;
+    let (s2, r) = open_fresh(ctx, &base)?;
+    ensure!(r.ok(), "reopen failed: {}", r.raw);
+    save(&s2)?;
+    let b = read_mar(&base)?;
+    ensure!(
+        a.listing() == b.listing(),
+        "archive listing changed: {:?} vs {:?}",
+        a.listing(),
+        b.listing()
+    );
+    for f in a.listing() {
+        if !same_data_file(&a, &b, &f)? {
+            return fail(format!(
+                "{f}: not identical after open+save (volatile fields masked)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+// L1-15 — adaptations at import: obsolete kernel, absent distrib, absent variant.
+fn l1_15(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("close --no-save")?;
+    let p = mar_path(&s, "adapt.mar");
+    rewrite_mar(&s, &base, &p, |root| {
+        edit_json(&root.join("netmodel/network.json"), |v| {
+            let set = |c: &mut Value, k: &str, val: &str| {
+                for a in c["attrs"].as_array_mut().unwrap() {
+                    if a[0] == k {
+                        a[1] = json!(val);
+                    }
+                }
+            };
+            set(component_mut(v, "m1").unwrap(), "kernel", "2.6.18-ghost");
+            set(
+                component_mut(v, "m2").unwrap(),
+                "distrib",
+                "debian-lenny-2009",
+            );
+            set(
+                component_mut(v, "r1").unwrap(),
+                "variant",
+                "no-such-variant",
+            );
+            // a component without any kernel attribute at all
+            component_mut(v, "m2").unwrap()["attrs"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|a| a[0] != "kernel");
+        })
+    })?;
+    let r = open_ok(&s, &p)?;
+    let mut n = normalizer(&s);
+    let obs = json!({
+        "open": r.json,
+        "m1": s.ok("get m1")?.json["fields"],
+        "m2": s.ok("get m2")?.json["fields"],
+        "r1": s.ok("get r1")?.json["fields"],
+        "notifications": s.ok("notifications")?.json,
+    });
+    ctx.golden("adaptations", &n.json(&obs))?;
+    Ok(())
+}
+
+// L1-16 — interoperability (Phase 1 decision 3): an archive written by one backend opens in
+// the other with the same model, and survives a round trip there. Run against the oracle
+// alone, producer and consumer are both the oracle; with `--backend rust` the producer is the
+// Rust port and the consumer the oracle (and the reverse direction is L1-09/L1-14 + goldens).
+fn l1_16(ctx: &mut Ctx) -> R {
+    let (s, p) = all_kinds(ctx, "interop.mar")?;
+    play(
+        &s,
+        "ifconfig-set m1 eth0 ipv4-address 10.2.0.1/24\ndefects-set c2 leftward loss 7",
+    )?;
+    save(&s)?;
+    let produced = norm_snapshot(&s)?;
+    s.ok("close --no-save")?;
+    // Consumer: ALWAYS the oracle.
+    let oracle_ctx = Ctx {
+        env: ctx.env.clone(),
+        backend: crate::session::Backend::Oracle,
+        mode: ctx.mode,
+        case_id: ctx.case_id,
+        golden_dir: ctx.golden_dir.clone(),
+        notes: vec![],
+        goldens_checked: 0,
+    };
+    let (o, r) = open_fresh(&oracle_ctx, &p)?;
+    ensure!(r.ok(), "the oracle refused the archive: {}", r.raw);
+    let consumed = norm_snapshot(&o)?;
+    if consumed != produced {
+        return fail(format!(
+            "model differs once opened by the oracle:\n{}",
+            crate::suite::first_diff(
+                &serde_json::to_string_pretty(&produced).unwrap(),
+                &serde_json::to_string_pretty(&consumed).unwrap()
+            )
+        ));
+    }
+    save(&o)?;
+    let roundtrip = norm_snapshot(&o)?;
+    ensure!(roundtrip == produced, "model changed by the oracle's save");
+    ctx.golden("model", &produced)?;
+    Ok(())
+}
+
+// L1-17 — property: random topologies (seeded) survive build → save → reopen.
+fn l1_17(ctx: &mut Ctx) -> R {
+    let seeds: Vec<u64> = (1..=12).collect();
+    let s = ctx.launch_default()?;
+    let mut goldens = serde_json::Map::new();
+    for seed in seeds {
+        let script = random_topology(seed);
+        let p = new_project(&s, &format!("rand-{seed}.mar"))?;
+        play(&s, &script)?;
+        save(&s)?;
+        let built = norm_snapshot(&s)?;
+        s.ok("close --no-save")?;
+        let r = s.ctl(&format!("open {} --timeout=60", p.display()))?;
+        ensure!(r.ok(), "seed {seed}: reopen failed: {}", r.raw);
+        let reopened = norm_snapshot(&s)?;
+        if built != reopened {
+            return fail(format!(
+                "seed {seed}: model changed by save/open:\n{}",
+                crate::suite::first_diff(
+                    &serde_json::to_string_pretty(&built).unwrap(),
+                    &serde_json::to_string_pretty(&reopened).unwrap()
+                )
+            ));
+        }
+        let m = read_mar(&p)?;
+        let mut n = normalizer(&s);
+        goldens.insert(
+            format!("seed-{seed}"),
+            json!({"script": script, "network": n.json(&m.json("netmodel/network.json")?)}),
+        );
+        s.ok("close --no-save")?;
+    }
+    ctx.golden("topologies", &Value::Object(goldens))?;
+    Ok(())
+}
+
+/// Deterministic random topology (xorshift): nodes of every kind, then cables between free
+/// ports, then a few field changes. Only legal commands are produced.
+pub fn random_topology(seed: u64) -> String {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut rnd = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % n
+    };
+    let mut lines = vec![];
+    // (name, ports as user names)
+    let mut ports: Vec<(String, Vec<String>)> = vec![];
+    let n_nodes = 3 + rnd(6);
+    for i in 0..n_nodes {
+        match rnd(6) {
+            0 => {
+                let p = 1 + rnd(4);
+                lines.push(format!("add machine m{i} --ports={p}"));
+                ports.push((format!("m{i}"), (0..p).map(|k| format!("eth{k}")).collect()));
+            }
+            1 => {
+                let p = 4 + rnd(3);
+                lines.push(format!("add router r{i} --ports={p}"));
+                ports.push((
+                    format!("r{i}"),
+                    (0..p).map(|k| format!("port{k}")).collect(),
+                ));
+            }
+            2 => {
+                let p = 4 + rnd(5);
+                lines.push(format!("add switch s{i} --ports={p}"));
+                ports.push((
+                    format!("s{i}"),
+                    (1..=p).map(|k| format!("port{k}")).collect(),
+                ));
+            }
+            3 => {
+                let p = 4 + rnd(4);
+                lines.push(format!("add hub h{i} --ports={p}"));
+                ports.push((
+                    format!("h{i}"),
+                    (1..=p).map(|k| format!("port{k}")).collect(),
+                ));
+            }
+            4 => {
+                lines.push(format!("add cloud k{i}"));
+                ports.push((format!("k{i}"), vec!["port0".into(), "port1".into()]));
+            }
+            _ => {
+                lines.push(format!("add world_gateway g{i}"));
+                ports.push((
+                    format!("g{i}"),
+                    (1..=4).map(|k| format!("port{k}")).collect(),
+                ));
+            }
+        }
+    }
+    let n_cables = rnd(2 * n_nodes);
+    for c in 0..n_cables {
+        let a = rnd(ports.len() as u64) as usize;
+        let b = rnd(ports.len() as u64) as usize;
+        if a == b || ports[a].1.is_empty() || ports[b].1.is_empty() {
+            continue;
+        }
+        let ia = rnd(ports[a].1.len() as u64) as usize;
+        let pa = ports[a].1.remove(ia);
+        let ib = rnd(ports[b].1.len() as u64) as usize;
+        let pb = ports[b].1.remove(ib);
+        let cross = if rnd(3) == 0 { " --crossover" } else { "" };
+        lines.push(format!(
+            "connect c{c} {}:{pa} {}:{pb}{cross}",
+            ports[a].0, ports[b].0
+        ));
+    }
+    for (name, _) in ports.iter() {
+        if rnd(3) == 0 {
+            lines.push(format!("set {name} label L{}", rnd(1000)));
+        }
+    }
+    lines.join("\n")
+}
+
+// L1-18 — the control-channel contract without processes: vocabulary, listings, refusals.
+fn l1_18(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let base = s.work().display().to_string();
+    let reqs: Vec<String> = vec![
+        "help",
+        "help add",
+        "help nosuchverb",
+        "status",
+        "ls",
+        "can",
+        "frobnicate",
+        "add machine m0",
+        "new relative.mar",
+        "new @W@/c.mar",
+        "status",
+        "add machine m1 --ports=2 --memory=256 --label=Hello",
+        "add machine m1",
+        "add machine m9 --ports=0",
+        "add machine m9 --ports=9",
+        "add router r9 --ports=3",
+        "add router r1 --ports=17",
+        "add router r1",
+        "add switch s1 --ports=3",
+        "add switch s1 --ports=17",
+        "add switch s1",
+        "add hub h1 --ports=8",
+        "add hub h9 --ports=2",
+        "add cloud cl --ports=3",
+        "add cloud cl",
+        "add world_gateway g1",
+        "add world_bridge wb1",
+        "add nat_bridge nb1",
+        "add bogus x1",
+        "add machine bad/name",
+        "add machine",
+        "add cable c1",
+        "add machine m2 --memory=4096",
+        "add machine m3 --distrib=nosuch",
+        "connect c1 m1:eth0 h1:port1",
+        "connect c2 m1:eth0 h1:port2",
+        "connect c3 m1:eth9 h1:port2",
+        "connect c4 m1:eth1 m1:eth1",
+        "connect c5 m1:eth1 h1:port2 --crossover",
+        "connect c1 r1:port0 s1:port1",
+        "connect c6 r1:port0 nosuch:port1",
+        "connect c7 r1:port0",
+        "connect c8 r1:port0 s1:port1",
+        "connect c9 s1:port2 h1:port3",
+        "connect c10 s1:port3 h1:port4 --crossover",
+        "get m1",
+        "get m1 label",
+        "get m1 nosuchfield",
+        "get nosuch",
+        "get c5",
+        "set m1 memory abc",
+        "set m1 memory 4096",
+        "set m1 memory 512",
+        "set m1 label Bonjour è ☃",
+        "set m1 port_no 1",
+        "set m1 port_no 3",
+        "set s1 auto_mdix maybe",
+        "set s1 auto_mdix true",
+        "set c5 crossover false",
+        "set g1 network_address 10.9.9.0",
+        "set g1 network_address nonsense",
+        "set nb1 ipv6_address fd00:1::1/64",
+        "set nb1 ipv6_address nonsense",
+        "rename m1 m2",
+        "rename m2 h1",
+        "rename c5 c55",
+        "rename m2 bad/name",
+        "ls",
+        "ls --kind=machine",
+        "ls --kind=cable",
+        "ls --can=start",
+        "ls --can=suspend",
+        "can",
+        "can c55",
+        "can m2",
+        "ifconfig m2",
+        "ifconfig nosuch",
+        "defects r1",
+        "history",
+        "documents",
+        "ifconfig-set m2 eth0 ipv4-address 10.0.0.1/24",
+        "ifconfig-set m2 eth0 ipv4-address bogus",
+        "ifconfig-set m2 eth7 mtu 1400",
+        "ifconfig-set m2 eth0 nosuchfield 1",
+        "ifconfig-set m2 eth0 ipv4-address",
+        "defects-set m2 eth0 inward loss 10",
+        "defects-set m2 eth0 sideways loss 10",
+        "defects-set c55 leftward delay 3",
+        "defects-set c55 leftward loss 5",
+        "defects-set c55 eth0 inward loss 5",
+        "rc-get m2",
+        "rc-set m2 hello --enable",
+        "rc-get m2",
+        "rc-set h1 x",
+        "rc-set m2 --select",
+        "log m2",
+        "log m2 nosuchlog",
+        "switch-info s1",
+        "switch-info h1",
+        "start nosuch",
+        "stop m2",
+        "suspend m2",
+        "resume m2",
+        "poweroff m2",
+        "restart m2",
+        "wait m2",
+        "wait m2 --state=off --timeout=1",
+        "wait-all --state=off --timeout=1",
+        "notifications",
+        "notifications --clear",
+        "notifications",
+        "del nosuch",
+        "del c55",
+        "del h1",
+        "ls",
+        "save-as relative.mar",
+        "save-as @W@/sub/deeper/x.mar",
+        "save",
+        "close",
+        "status",
+        "close --no-save",
+        "status",
+        "open @W@/nosuch.mar",
+        "open @W@/c.mar",
+        "ls",
+        "status",
+        "close --no-save",
+    ]
+    .into_iter()
+    .map(|l| l.replace("@W@", &base))
+    .collect();
+    let mut out = vec![];
+    let mut n = normalizer(&s);
+    for r in &reqs {
+        let rep = s.ctl(r)?;
+        out.push(n.json(&json!({"request": r, "reply": rep.json})));
+    }
+    ensure!(s.is_alive(), "the session died during the contract run");
+    ctx.golden("contract", &Value::Array(out))?;
+    Ok(())
+}
+
+pub static CASES: &[Case] = &[
+    Case {
+        id: "L1-00",
+        level: Level::L1,
+        title: "smoke: a session answers status",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: smoke,
+    },
+    Case {
+        id: "L1-01",
+        level: Level::L1,
+        title: "JSON envelope: format, version, well-formedness",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l1_01,
+    },
+    Case {
+        id: "L1-02",
+        level: Level::L1,
+        title: "xforest: attribute order and duplicate keys",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_02,
+    },
+    Case {
+        id: "L1-03",
+        level: Level::L1,
+        title: "byte-safe strings: UTF-8 text and {b64} round trip",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_03,
+    },
+    Case {
+        id: "L1-04",
+        level: Level::L1,
+        title: "formatting: byte-stable self round trip, foreign formatting accepted",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_04,
+    },
+    Case {
+        id: "L1-05",
+        level: Level::L1,
+        title: "every component kind: attributes, defaults, unknown attributes",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l1_05,
+    },
+    Case {
+        id: "L1-06",
+        level: Level::L1,
+        title: "router: Quagga services and rc files",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_06,
+    },
+    Case {
+        id: "L1-07",
+        level: Level::L1,
+        title: "rc files: naming, content, orphan sweep",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_07,
+    },
+    Case {
+        id: "L1-08",
+        level: Level::L1,
+        title: "dotoptions: foreign values honoured and re-serialized",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_08,
+    },
+    Case {
+        id: "L1-09",
+        level: Level::L1,
+        title: "treeviews: ifconfig/defects/history through the channel, round trip",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l1_09,
+    },
+    Case {
+        id: "L1-10",
+        level: Level::L1,
+        title: "ifconfig counters and MAC allocation",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_10,
+    },
+    Case {
+        id: "L1-11",
+        level: Level::L1,
+        title: "tar container: root name, entries, exclusions",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_11,
+    },
+    Case {
+        id: "L1-12",
+        level: Level::L1,
+        title: "refusals at opening: archive structure and version tag",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l1_12,
+    },
+    Case {
+        id: "L1-13",
+        level: Level::L1,
+        title: "version detection with stray legacy files; legacy files dropped",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_13,
+    },
+    Case {
+        id: "L1-14",
+        level: Level::L1,
+        title: "idempotence: open + save rewrites the same archive",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l1_14,
+    },
+    Case {
+        id: "L1-15",
+        level: Level::L1,
+        title: "import adaptations: kernel, distrib, variant",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_15,
+    },
+    Case {
+        id: "L1-16",
+        level: Level::L1,
+        title: "interoperability: archive of the backend opened by the oracle",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l1_16,
+    },
+    Case {
+        id: "L1-17",
+        level: Level::L1,
+        title: "property: 12 seeded random topologies survive save/open",
+        needs: &[],
+        timeout: Duration::from_secs(600),
+        run: l1_17,
+    },
+    Case {
+        id: "L1-18",
+        level: Level::L1,
+        title: "control-channel contract without processes (~130 requests)",
+        needs: &[],
+        timeout: Duration::from_secs(400),
+        run: l1_18,
+    },
+];
+
+fn smoke(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let r = s.ok("status")?;
+    ensure!(r.get("pid").is_some(), "status has no pid: {}", r.raw);
+    ctx.golden("status", &normalizer(&s).json(&r.json))?;
+    Ok(())
+}

@@ -1,0 +1,48 @@
+{
+  "format": "marionnet/xforest",
+  "version": 3,
+  "roots": [
+    {
+      "tag": "dotoptions",
+      "attrs": [
+        [
+          "iconsize",
+          "small"
+        ],
+        [
+          "shuffler_indexes",
+          ""
+        ],
+        [
+          "rankdir",
+          "LR"
+        ],
+        [
+          "curved_lines",
+          "true"
+        ],
+        [
+          "nodesep",
+          "1."
+        ],
+        [
+          "labeldistance",
+          "2.25"
+        ],
+        [
+          "extrasize",
+          "12.5"
+        ],
+        [
+          "gui_callbacks_disable",
+          "<volatile>"
+        ],
+        [
+          "inverted_cable_names",
+          "c1 c3"
+        ]
+      ],
+      "children": []
+    }
+  ]
+}

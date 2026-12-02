@@ -1,0 +1,762 @@
+[
+  {
+    "request": "switch-info s1",
+    "reply": {
+      "ok": true,
+      "component": "s1",
+      "socket": "<TMP>/<PWD#1>/switch-s1-socket-<SOCK#1>-677144661",
+      "tables": [
+        {
+          "name": "ports",
+          "command": "port/print",
+          "ok": true,
+          "code": 1000,
+          "message": "Success",
+          "count": 6,
+          "entries": [
+            {
+              "port": 1,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 6,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13335"
+                }
+              ]
+            },
+            {
+              "port": 2,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 8,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13347"
+                }
+              ]
+            },
+            {
+              "port": 3,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 11,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13361"
+                }
+              ]
+            },
+            {
+              "port": 4,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 13,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13396"
+                }
+              ]
+            },
+            {
+              "port": 5,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 15,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13417"
+                }
+              ]
+            },
+            {
+              "port": 6,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 17,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13441"
+                }
+              ]
+            }
+          ],
+          "lines": [
+            "Port 0001 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0006 module unix prog   : vde_crosscable user=mrn pid=13335",
+            "Port 0002 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0008 module unix prog   : vde_crosscable user=mrn pid=13347",
+            "Port 0003 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0011 module unix prog   : vde_crosscable user=mrn pid=13361",
+            "Port 0004 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0013 module unix prog   : vde_crosscable user=mrn pid=13396",
+            "Port 0005 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0015 module unix prog   : vde_crosscable user=mrn pid=13417",
+            "Port 0006 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0017 module unix prog   : vde_crosscable user=mrn pid=13441"
+          ]
+        },
+        {
+          "name": "macs",
+          "command": "hash/print",
+          "ok": true,
+          "code": 1000,
+          "message": "Success",
+          "count": 0,
+          "entries": [],
+          "lines": []
+        },
+        {
+          "name": "vlans",
+          "command": "vlan/print",
+          "ok": true,
+          "code": 1000,
+          "message": "Success",
+          "count": 2,
+          "entries": [
+            {
+              "vlan": 0,
+              "ports": [
+                {
+                  "port": 1,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 2,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 3,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 4,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 5,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 6,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                }
+              ]
+            },
+            {
+              "vlan": 20,
+              "ports": []
+            }
+          ],
+          "lines": [
+            "VLAN 0000",
+            " -- Port 0001 tagged=0 active=1 status=Forwarding",
+            " -- Port 0002 tagged=0 active=1 status=Forwarding",
+            " -- Port 0003 tagged=0 active=1 status=Forwarding",
+            " -- Port 0004 tagged=0 active=1 status=Forwarding",
+            " -- Port 0005 tagged=0 active=1 status=Forwarding",
+            " -- Port 0006 tagged=0 active=1 status=Forwarding",
+            "VLAN 0020"
+          ]
+        },
+        {
+          "name": "fstp",
+          "command": "fstp/print",
+          "ok": true,
+          "code": 1000,
+          "message": "Success",
+          "count": 2,
+          "entries": [
+            {
+              "vlan": 0,
+              "rootswitch": true,
+              "fstp_enabled": true,
+              "root": "<MAC#1>:b3:6a",
+              "designated": "<MAC#2>:ff:ff",
+              "rootport": 0,
+              "cost": 0,
+              "age": 5,
+              "bonusport": 0,
+              "bonuscost": 0,
+              "ports": [
+                {
+                  "port": 1,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 2,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 3,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 4,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 5,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 6,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                }
+              ]
+            },
+            {
+              "vlan": 20,
+              "rootswitch": true,
+              "fstp_enabled": true,
+              "root": "<MAC#1>:b3:6a",
+              "designated": "<MAC#2>:ff:ff",
+              "rootport": 0,
+              "cost": 0,
+              "age": 5,
+              "bonusport": 0,
+              "bonuscost": 0,
+              "ports": []
+            }
+          ],
+          "lines": [
+            "FST DATA VLAN 0000 ROOTSWITCH ",
+            " ++ root <MAC#1>:b3:6a",
+            " ++ designated <MAC#2>:ff:ff",
+            " ++ rootport 0000 cost 0 age 5 bonusport 0000 bonuscost 0",
+            " -- Port 0001 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0002 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0003 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0004 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0005 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0006 tagged=0 portcost=20000000 role=Designated",
+            "FST DATA VLAN 0020 ROOTSWITCH ",
+            " ++ root <MAC#1>:b3:6a",
+            " ++ designated <MAC#2>:ff:ff",
+            " ++ rootport 0000 cost 0 age 5 bonusport 0000 bonuscost 0"
+          ]
+        }
+      ],
+      "available": [
+        "ports",
+        "macs",
+        "vlans",
+        "fstp"
+      ]
+    }
+  },
+  {
+    "request": "switch-info s1 ports",
+    "reply": {
+      "ok": true,
+      "component": "s1",
+      "socket": "<TMP>/<PWD#1>/switch-s1-socket-<SOCK#1>-677144661",
+      "tables": [
+        {
+          "name": "ports",
+          "command": "port/print",
+          "ok": true,
+          "code": 1000,
+          "message": "Success",
+          "count": 6,
+          "entries": [
+            {
+              "port": 1,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 6,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13335"
+                }
+              ]
+            },
+            {
+              "port": 2,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 8,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13347"
+                }
+              ]
+            },
+            {
+              "port": 3,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 11,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13361"
+                }
+              ]
+            },
+            {
+              "port": 4,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 13,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13396"
+                }
+              ]
+            },
+            {
+              "port": 5,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 15,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13417"
+                }
+              ]
+            },
+            {
+              "port": 6,
+              "active": true,
+              "untagged_vlan": 0,
+              "flags": [
+                "ACTIVE",
+                "Unnamed",
+                "Allocatable"
+              ],
+              "in_pkts": 0,
+              "in_bytes": 0,
+              "out_pkts": 2,
+              "out_bytes": 106,
+              "endpoints": [
+                {
+                  "id": 17,
+                  "module": "unix",
+                  "description": "vde_crosscable user=mrn pid=13441"
+                }
+              ]
+            }
+          ],
+          "lines": [
+            "Port 0001 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0006 module unix prog   : vde_crosscable user=mrn pid=13335",
+            "Port 0002 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0008 module unix prog   : vde_crosscable user=mrn pid=13347",
+            "Port 0003 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0011 module unix prog   : vde_crosscable user=mrn pid=13361",
+            "Port 0004 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0013 module unix prog   : vde_crosscable user=mrn pid=13396",
+            "Port 0005 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0015 module unix prog   : vde_crosscable user=mrn pid=13417",
+            "Port 0006 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
+            " Current User: mrn Access Control: (User: NONE - Group: NONE)",
+            " IN:  pkts          0          bytes                    0",
+            " OUT: pkts          2          bytes                  106",
+            "  -- endpoint ID 0017 module unix prog   : vde_crosscable user=mrn pid=13441"
+          ]
+        }
+      ],
+      "available": [
+        "ports",
+        "macs",
+        "vlans",
+        "fstp"
+      ]
+    }
+  },
+  {
+    "request": "switch-info s1 vlans",
+    "reply": {
+      "ok": true,
+      "component": "s1",
+      "socket": "<TMP>/<PWD#1>/switch-s1-socket-<SOCK#1>-677144661",
+      "tables": [
+        {
+          "name": "vlans",
+          "command": "vlan/print",
+          "ok": true,
+          "code": 1000,
+          "message": "Success",
+          "count": 2,
+          "entries": [
+            {
+              "vlan": 0,
+              "ports": [
+                {
+                  "port": 1,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 2,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 3,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 4,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 5,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                },
+                {
+                  "port": 6,
+                  "tagged": false,
+                  "active": true,
+                  "status": "Forwarding"
+                }
+              ]
+            },
+            {
+              "vlan": 20,
+              "ports": []
+            }
+          ],
+          "lines": [
+            "VLAN 0000",
+            " -- Port 0001 tagged=0 active=1 status=Forwarding",
+            " -- Port 0002 tagged=0 active=1 status=Forwarding",
+            " -- Port 0003 tagged=0 active=1 status=Forwarding",
+            " -- Port 0004 tagged=0 active=1 status=Forwarding",
+            " -- Port 0005 tagged=0 active=1 status=Forwarding",
+            " -- Port 0006 tagged=0 active=1 status=Forwarding",
+            "VLAN 0020"
+          ]
+        }
+      ],
+      "available": [
+        "ports",
+        "macs",
+        "vlans",
+        "fstp"
+      ]
+    }
+  },
+  {
+    "request": "switch-info s1 fstp",
+    "reply": {
+      "ok": true,
+      "component": "s1",
+      "socket": "<TMP>/<PWD#1>/switch-s1-socket-<SOCK#1>-677144661",
+      "tables": [
+        {
+          "name": "fstp",
+          "command": "fstp/print",
+          "ok": true,
+          "code": 1000,
+          "message": "Success",
+          "count": 2,
+          "entries": [
+            {
+              "vlan": 0,
+              "rootswitch": true,
+              "fstp_enabled": true,
+              "root": "<MAC#1>:b3:6a",
+              "designated": "<MAC#2>:ff:ff",
+              "rootport": 0,
+              "cost": 0,
+              "age": 6,
+              "bonusport": 0,
+              "bonuscost": 0,
+              "ports": [
+                {
+                  "port": 1,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 2,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 3,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 4,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 5,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                },
+                {
+                  "port": 6,
+                  "tagged": false,
+                  "portcost": 20000000,
+                  "role": "Designated"
+                }
+              ]
+            },
+            {
+              "vlan": 20,
+              "rootswitch": true,
+              "fstp_enabled": true,
+              "root": "<MAC#1>:b3:6a",
+              "designated": "<MAC#2>:ff:ff",
+              "rootport": 0,
+              "cost": 0,
+              "age": 6,
+              "bonusport": 0,
+              "bonuscost": 0,
+              "ports": []
+            }
+          ],
+          "lines": [
+            "FST DATA VLAN 0000 ROOTSWITCH ",
+            " ++ root <MAC#1>:b3:6a",
+            " ++ designated <MAC#2>:ff:ff",
+            " ++ rootport 0000 cost 0 age 6 bonusport 0000 bonuscost 0",
+            " -- Port 0001 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0002 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0003 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0004 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0005 tagged=0 portcost=20000000 role=Designated",
+            " -- Port 0006 tagged=0 portcost=20000000 role=Designated",
+            "FST DATA VLAN 0020 ROOTSWITCH ",
+            " ++ root <MAC#1>:b3:6a",
+            " ++ designated <MAC#2>:ff:ff",
+            " ++ rootport 0000 cost 0 age 6 bonusport 0000 bonuscost 0"
+          ]
+        }
+      ],
+      "available": [
+        "ports",
+        "macs",
+        "vlans",
+        "fstp"
+      ]
+    }
+  },
+  {
+    "request": "switch-info s1 macs",
+    "reply": {
+      "ok": true,
+      "component": "s1",
+      "socket": "<TMP>/<PWD#1>/switch-s1-socket-<SOCK#1>-677144661",
+      "tables": [
+        {
+          "name": "macs",
+          "command": "hash/print",
+          "ok": true,
+          "code": 1000,
+          "message": "Success",
+          "count": 0,
+          "entries": [],
+          "lines": []
+        }
+      ],
+      "available": [
+        "ports",
+        "macs",
+        "vlans",
+        "fstp"
+      ]
+    }
+  },
+  {
+    "request": "switch-info s1 bogus",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no table named \"bogus\"; a switch answers about ports, macs, vlans, fstp (help publishes them as \"switch_tables\")"
+    }
+  },
+  {
+    "request": "switch-info h1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"h1\" is a hub: switch-info applies to a switch, the only kind Marionnet gives a management socket — a hub runs the very same vde_switch without one, and a machine or a router answers by writing (see log)"
+    }
+  }
+]

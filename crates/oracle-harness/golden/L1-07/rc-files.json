@@ -1,0 +1,52 @@
+{
+  "before": [
+    [
+      "states/<RC#1>",
+      "ip addr add 10.0.0.1/24 dev eth0"
+    ],
+    [
+      "states/<RC#2>",
+      "echo two"
+    ],
+    [
+      "states/<RC#3>",
+      "port/create 5"
+    ]
+  ],
+  "after": [
+    [
+      "states/<RC#1>",
+      "ip addr add 10.0.0.1/24 dev eth0"
+    ],
+    [
+      "states/<RC#3>",
+      "port/create 5"
+    ]
+  ],
+  "rc_get_m1": {
+    "ok": true,
+    "component": "m1",
+    "kind": "machine",
+    "field": "rc_config",
+    "enabled": true,
+    "content": "ip addr add 10.0.0.1/24 dev eth0",
+    "bytes": 32,
+    "available": [
+      "rc_config"
+    ],
+    "hostfs": "<TMP>/<PWD#1>/rc/hostfs/m1"
+  },
+  "rc_get_s1": {
+    "ok": true,
+    "component": "s1",
+    "kind": "switch",
+    "field": "rc_config",
+    "enabled": true,
+    "content": "port/create 5",
+    "bytes": 13,
+    "available": [
+      "rc_config"
+    ],
+    "hostfs": null
+  }
+}

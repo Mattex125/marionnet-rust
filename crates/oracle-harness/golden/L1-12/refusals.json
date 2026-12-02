@@ -1,0 +1,131 @@
+{
+  "no-root": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/no-root.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 1,
+          "time": 1796205421.099,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "<tt><small><WORK>/no-root.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
+          "items": []
+        }
+      ]
+    },
+    "active_after": false,
+    "nodes_after": 0
+  },
+  "two-roots": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/two-roots.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 2,
+          "time": 1796205421.326,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "<tt><small><WORK>/two-roots.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
+          "items": []
+        }
+      ]
+    },
+    "active_after": false,
+    "nodes_after": 0
+  },
+  "unexpected-entry": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/unexpected-entry.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 3,
+          "time": 1796205421.536,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "<tt><small><WORK>/unexpected-entry.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
+          "items": []
+        }
+      ]
+    },
+    "active_after": false,
+    "nodes_after": 0
+  },
+  "version-v4": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/version-v4.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "active_after": true,
+    "nodes_after": 9
+  },
+  "version-garbage": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/version-garbage.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "active_after": true,
+    "nodes_after": 9
+  },
+  "version-absent": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/version-absent.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "active_after": true,
+    "nodes_after": 9
+  },
+  "version-with-newline": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/version-with-newline.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "active_after": true,
+    "nodes_after": 9
+  },
+  "not-a-tar": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "loading \"<WORK>/not-a-tar.mar\" did not complete: the project is flagged as unsaved right after opening (malformed file? see the log)",
+      "notifications": [
+        {
+          "seq": 4,
+          "time": 1796205423.452,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "<tt><small><WORK>/not-a-tar.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
+          "items": []
+        }
+      ]
+    },
+    "active_after": true,
+    "nodes_after": 0
+  },
+  "missing-file": {
+    "open": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no such file: \"<WORK>/missing.mar\""
+    },
+    "active_after": false,
+    "nodes_after": 0
+  }
+}

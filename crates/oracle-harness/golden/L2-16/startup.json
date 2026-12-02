@@ -1,0 +1,43 @@
+{
+  "probes": [
+    [
+      "sudo",
+      [
+        "-n",
+        "marionnet-tap.sh",
+        "probe"
+      ]
+    ],
+    [
+      "which",
+      [
+        "vde_switch"
+      ]
+    ],
+    [
+      "which",
+      [
+        "slirpvde"
+      ]
+    ],
+    [
+      "which",
+      [
+        "dot"
+      ]
+    ]
+  ],
+  "trace": [
+    [
+      "sudo",
+      "-n",
+      "marionnet-tap.sh",
+      "probe"
+    ],
+    [
+      "rm",
+      "-f",
+      "<TMP>/.marionnet-sparse-probe.8GIkKo"
+    ]
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "replies": [
+    {
+      "request": "exec m1 ip -br addr --timeout=20",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "command": "ip -br addr",
+        "status": 0,
+        "timed_out": false,
+        "output": "fake-uml m1: ip -br addr\n",
+        "lines": 1,
+        "total_lines": 1,
+        "dropped_lines": 0,
+        "truncated": false,
+        "seconds": "<seconds>",
+        "epoch": "<epoch>",
+        "waited": "<waited>",
+        "journal": "exec"
+      }
+    },
+    {
+      "request": "exec m1 echo two words --timeout=20",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "command": "echo two words",
+        "status": 0,
+        "timed_out": false,
+        "output": "fake-uml m1: echo two words\n",
+        "lines": 1,
+        "total_lines": 1,
+        "dropped_lines": 0,
+        "truncated": false,
+        "seconds": "<seconds>",
+        "epoch": "<epoch>",
+        "waited": "<waited>",
+        "journal": "exec"
+      }
+    },
+    {
+      "request": "report m1 --timeout=20",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m1\" did not answer the request for a report within 20.0s. Its guest may still be booting (see wait --ready) — the watcher is started at the very end of the boot, later than the marker --ready waits for, so a request may legitimately wait for it. Or it runs no watcher at all: a guest booted by an older Marionnet, or one whose boot never reached its relay, has none (see log m1 boot)"
+      }
+    },
+    {
+      "request": "log m1 exec",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" has written no exec journal yet (<TMP>/<PWD#1>/exec/hostfs/m1/exec.log): nothing has been run in this guest through the channel: this journal is written by exec, and by nothing else"
+      }
+    },
+    {
+      "request": "log m1 report",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "file": "report",
+        "path": "<TMP>/<PWD#1>/exec/hostfs/m1/report.md",
+        "content": "# fake report of m1\n",
+        "lines": 1,
+        "total_lines": 1,
+        "dropped_lines": 0,
+        "truncated": false,
+        "bytes": 20,
+        "file_bytes": 20,
+        "mtime": "<mtime>",
+        "available": [
+          "rc_config",
+          "boot",
+          "commands",
+          "report",
+          "exec",
+          "console",
+          "terminal"
+        ]
+      }
+    },
+    {
+      "request": "log m1 nosuchlog",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no journal named \"nosuchlog\"; this channel serves rc_config, boot, commands, console, terminal, report, exec — the files a guest writes in its hostfs directory (the first of which a switch has too), and the two Marionnet records host-side for a guest, its console and its terminal session (help publishes them as \"logs\")"
+      }
+    },
+    {
+      "request": "exec nosuch true",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"nosuch\""
+      }
+    }
+  ],
+  "guest_requests": [
+    [
+      "<NONCE#1> timeout=20",
+      "ip -br addr"
+    ],
+    [
+      "<NONCE#2> timeout=20",
+      "echo two words"
+    ]
+  ]
+}
