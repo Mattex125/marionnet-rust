@@ -1,0 +1,5 @@
+{
+  "hub_third_party_sees_traffic": true,
+  "switch_third_party_isolated": true,
+  "switch_learnt_at_least_two": true
+}

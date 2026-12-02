@@ -71,6 +71,13 @@ make install-privileged-gates USER="$ORACLE_USER" || true
 dpkg --add-architecture i386 && apt-get update -q && apt-get install -y -q libc6:i386
 /usr/local/bin/marionnet-sudoers.sh check --explain || true
 
+log "/dev/net/tun"
+# The standard mode on Debian/Ubuntu is 0666: an unprivileged process (vde_switch -tap, the
+# UML kernel's eth42=tuntap) attaches to a tap it OWNS through it. Some containers create the
+# node 0600, which silently leaves every tap without carrier.
+[[ -c /dev/net/tun ]] || /usr/local/bin/marionnet-tun-device.sh create
+chmod 0666 /dev/net/tun
+
 log "permissions for $ORACLE_USER"
 chmod -R a+rX "$ORACLE_ROOT"
 cat > "$ORACLE_ROOT/env.sh" <<EOF

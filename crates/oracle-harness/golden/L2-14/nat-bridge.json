@@ -156,7 +156,7 @@
       "--",
       "/usr/local/bin/marionnet-dnsmasq.sh",
       "start",
-      "mnbr30847-1",
+      "<BRIDGE#1>",
       "192.168.211"
     ],
     [
@@ -166,16 +166,8 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "addr-add",
-      "mnbr30847-1",
+      "<BRIDGE#1>",
       "192.168.211"
-    ],
-    [
-      "sudo",
-      "-n",
-      "--",
-      "/usr/local/bin/marionnet-natbridge.sh",
-      "priv",
-      "forward-on"
     ],
     [
       "sudo",
@@ -184,7 +176,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "fwd-in-add",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -193,7 +185,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "fwd-out-add",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -202,7 +194,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "link-add",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -211,7 +203,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "link-del",
-      "mnbr999999999"
+      "<BRIDGE#2>"
     ],
     [
       "sudo",
@@ -220,7 +212,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "link-up",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -229,7 +221,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "nat-add",
-      "mnbr30847-1",
+      "<BRIDGE#1>",
       "192.168.211"
     ],
     [
@@ -238,15 +230,15 @@
       "marionnet-tap.sh",
       "create-bridged",
       "<TAP#1>",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ]
   ],
   "stop": [
     [
       "rm",
       "-f",
-      "/run/marionnet-natbridge/30033/mnbr30847-1.pid",
-      "/run/marionnet-natbridge/30033/mnbr30847-1.leases"
+      "/run/marionnet-natbridge/30033/<BRIDGE#1>.pid",
+      "/run/marionnet-natbridge/30033/<BRIDGE#1>.leases"
     ],
     [
       "rm",
@@ -256,7 +248,7 @@
     [
       "rm",
       "-f",
-      "/tmp/marionnet-natbridge/mnbr30847-1"
+      "/tmp/marionnet-natbridge/<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -265,7 +257,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "addr-del",
-      "mnbr30847-1",
+      "<BRIDGE#1>",
       "192.168.211"
     ],
     [
@@ -274,16 +266,8 @@
       "--",
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
-      "forward-off"
-    ],
-    [
-      "sudo",
-      "-n",
-      "--",
-      "/usr/local/bin/marionnet-natbridge.sh",
-      "priv",
       "fwd-in-del",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -292,7 +276,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "fwd-out-del",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -301,7 +285,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "link-del",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -310,7 +294,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "link-down",
-      "mnbr30847-1"
+      "<BRIDGE#1>"
     ],
     [
       "sudo",
@@ -319,7 +303,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "nat-del",
-      "mnbr30847-1",
+      "<BRIDGE#1>",
       "192.168.211"
     ],
     [

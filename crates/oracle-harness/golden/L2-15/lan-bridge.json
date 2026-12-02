@@ -8,7 +8,7 @@
       "lanbridge",
       "up",
       "--owner-pid",
-      "554"
+      "<pid>"
     ],
     [
       "spawn:vde_switch",
@@ -163,13 +163,13 @@
       "lanbridge",
       "down",
       "--owner-pid",
-      "554"
+      "<pid>"
     ],
     [
       "lanbridge",
       "up",
       "--owner-pid",
-      "554"
+      "<pid>"
     ],
     [
       "sudo",

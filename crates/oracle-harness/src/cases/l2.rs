@@ -105,7 +105,10 @@ fn summarize(calls: &[Call]) -> Vec<Value> {
 /// of the oracle (e.g. `xhost' from the machine's thread, the cable's wirefilter from
 /// another). Orders that DO matter are asserted explicitly by the cases.
 fn trace_since(s: &Session, t: u128, extra_noise: &[&str]) -> Value {
-    let calls: Vec<Call> = since(s, t).into_iter().filter(|c| !extra_noise.contains(&c.tool.as_str())).collect();
+    let calls: Vec<Call> = since(s, t)
+        .into_iter()
+        .filter(|c| !extra_noise.contains(&c.tool.as_str()))
+        .collect();
     canonical(s, summarize(&calls))
 }
 
@@ -118,7 +121,11 @@ fn canonical(s: &Session, records: Vec<Value>) -> Value {
                 let mut out = Vec::with_capacity(a.len());
                 let mut after_owner = false;
                 for x in a {
-                    out.push(if after_owner { json!("<pid>") } else { x.clone() });
+                    out.push(if after_owner {
+                        json!("<pid>")
+                    } else {
+                        x.clone()
+                    });
                     after_owner = x == "--owner-pid";
                 }
                 Value::Array(out)
@@ -988,7 +995,10 @@ fn scrub_switch_info(v: &Value) -> Value {
         Value::Object(m) => Value::Object(
             m.iter()
                 .map(|(k, x)| {
-                    let x = if ["in_pkts", "in_bytes", "out_pkts", "out_bytes", "age", "id"].contains(&k.as_str()) && x.is_number() {
+                    let x = if ["in_pkts", "in_bytes", "out_pkts", "out_bytes", "age", "id"]
+                        .contains(&k.as_str())
+                        && x.is_number()
+                    {
                         json!("<volatile>")
                     } else {
                         scrub_switch_info(x)
@@ -998,7 +1008,19 @@ fn scrub_switch_info(v: &Value) -> Value {
                 .collect(),
         ),
         Value::Array(a) => Value::Array(a.iter().map(scrub_switch_info).collect()),
-        Value::String(t) => Value::String(regex::Regex::new(r"pid=[0-9]+").unwrap().replace_all(t, "pid=<pid>").to_string()),
+        Value::String(t) => {
+            // the raw lines of the tables repeat the volatile numbers
+            let t = regex::Regex::new(r"pid=[0-9]+")
+                .unwrap()
+                .replace_all(t, "pid=<pid>");
+            let t = regex::Regex::new(r"\bage [0-9]+")
+                .unwrap()
+                .replace_all(&t, "age <n>");
+            let t = regex::Regex::new(r"\b(pkts|bytes|endpoint ID)( +)[0-9]+")
+                .unwrap()
+                .replace_all(&t, "$1$2<n>");
+            Value::String(t.to_string())
+        }
         x => x.clone(),
     }
 }

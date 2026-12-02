@@ -1,0 +1,7 @@
+{
+  "exam": true,
+  "console_recorded": true,
+  "exec_journal": true,
+  "boot_journal": true,
+  "quit_refused": true
+}

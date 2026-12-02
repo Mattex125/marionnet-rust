@@ -1,0 +1,5 @@
+{
+  "loss_in_band": true,
+  "delay_in_band": true,
+  "duplicates_seen": true
+}
