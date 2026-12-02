@@ -7,36 +7,71 @@
   },
   "trace": [
     [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
-    ],
-    [
-      "sudo",
-      "-n",
-      "marionnet-tap.sh",
-      "create-ghost",
-      "<TAP#1>",
-      "172.23.0.1"
+      "cp",
+      "--sparse=always",
+      "<TMP>/<PWD#1>/hist/states/<COW#1>",
+      "<TMP>/<PWD#1>/hist/states/<COW#2>"
     ],
     [
       "date",
       "+%:z"
+    ],
+    [
+      "dd",
+      "if=/dev/zero",
+      "bs=1024",
+      "seek=1048576",
+      "count=1",
+      "of=<TMP>/<PWD#1>/<SWAP#1>"
+    ],
+    [
+      "mkswap",
+      "<TMP>/<PWD#1>/<SWAP#1>"
+    ],
+    [
+      "spawn:linux-6.12.95",
+      "console_no=1",
+      "numeric_TZ=+00:00",
+      "timezone=Etc/UTC",
+      "keyboard_layout=us",
+      "eth0=daemon,<MAC#1>,unix,<TMP>/<PWD#1>/hublet-1-socket-<SOCK#1>/ctl",
+      "ubda=<TMP>/<PWD#1>/hist/states/<COW#2>,<IMAGES>/filesystems/machine-debian-trixie-16341",
+      "ubdb=<TMP>/<PWD#1>/<SWAP#1>",
+      "umid=m1",
+      "mem=192M",
+      "root=98:0",
+      "hostfs=<TMP>/<PWD#1>/hist/hostfs/m1",
+      "hostname=m1",
+      "guestkind=machine",
+      "xterm=<TMP>/<PWD#1>/marionnet-uml-xterm,-T,-e",
+      "eth42=tuntap,<TAP#1>,<MAC42#1>,172.23.0.254",
+      "debug_mode=",
+      "ssl=pts",
+      "con=none",
+      "con0=xterm",
+      "console=tty0",
+      "systemd.mask=systemd-networkd-wait-online.service",
+      "systemd.mask=getty.target"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#1>"
     ],
     [
       "spawn:wirefilter",
@@ -57,54 +92,19 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
+      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>"
     ],
     [
-      "cp",
-      "--sparse=always",
-      "<TMP>/<PWD#1>/hist/states/<COW#1>",
-      "<TMP>/<PWD#1>/hist/states/<COW#2>"
+      "sudo",
+      "-n",
+      "marionnet-tap.sh",
+      "create-ghost",
+      "<TAP#1>",
+      "172.23.0.1"
     ],
     [
       "xhost",
       "+172.23.0.1"
-    ],
-    [
-      "dd",
-      "if=/dev/zero",
-      "bs=1024",
-      "seek=1048576",
-      "count=1",
-      "of=<TMP>/<PWD#1>/<SWAP#1>"
-    ],
-    [
-      "mkswap",
-      "<TMP>/<PWD#1>/<SWAP#1>"
-    ],
-    [
-      "spawn:linux-6.12.95",
-      "console_no=1",
-      "numeric_TZ=+00:00",
-      "timezone=Etc/UTC",
-      "keyboard_layout=us",
-      "eth0=daemon,<MAC#1>,unix,<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>/ctl",
-      "ubda=<TMP>/<PWD#1>/hist/states/<COW#2>,<IMAGES>/filesystems/machine-debian-trixie-16341",
-      "ubdb=<TMP>/<PWD#1>/<SWAP#1>",
-      "umid=m1",
-      "mem=192M",
-      "root=98:0",
-      "hostfs=<TMP>/<PWD#1>/hist/hostfs/m1",
-      "hostname=m1",
-      "guestkind=machine",
-      "xterm=<TMP>/<PWD#1>/marionnet-uml-xterm,-T,-e",
-      "eth42=tuntap,<TAP#1>,<MAC42#1>,172.23.0.254",
-      "debug_mode=",
-      "ssl=pts",
-      "con=none",
-      "con0=xterm",
-      "console=tty0",
-      "systemd.mask=systemd-networkd-wait-online.service",
-      "systemd.mask=getty.target"
     ],
     {
       "uml.boot_parameters": "x11_display_number='0.0'\nethernet_interfaces_no='1'\nmac_address_eth0='<MAC#1>'\nmtu_eth0='1500'\nipv4_gateway_eth0=''\nipv6_address_eth0=''\nipv6_gateway_eth0=''\nip42='172.23.0.1'\nhost_ipv4_address_eth42='172.23.0.1'\nhost_ipv6_address_eth42=''\nhostname='m1'\ninit_system='systemd'\nhost_display_ip='172.23.0.254'\n",

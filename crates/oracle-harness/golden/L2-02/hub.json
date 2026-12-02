@@ -111,7 +111,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h1-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-3-socket-<SOCK#4>"
+      "<TMP>/<PWD#1>/hub-h1-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-2-socket-<SOCK#3>"
     ],
     [
       "spawn:wirefilter",
@@ -132,7 +132,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h1-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-2-socket-<SOCK#3>"
+      "<TMP>/<PWD#1>/hub-h1-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-3-socket-<SOCK#4>"
     ]
   ],
   "h1-stop": [],
@@ -141,131 +141,131 @@
       "spawn:vde_switch",
       "-x",
       "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-2-socket-<SOCK#3>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-3-socket-<SOCK#4>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-4-socket-<SOCK#5>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-5-socket-<SOCK#6>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-6-socket-<SOCK#7>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-7-socket-<SOCK#8>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-8-socket-<SOCK#9>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-9-socket-<SOCK#10>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-10-socket-<SOCK#11>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-11-socket-<SOCK#12>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
       "13",
       "-mod",
       "777",
       "-unix",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#3>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-10-socket-<SOCK#4>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-11-socket-<SOCK#5>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-2-socket-<SOCK#6>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-3-socket-<SOCK#7>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-4-socket-<SOCK#8>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-5-socket-<SOCK#9>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-6-socket-<SOCK#10>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-7-socket-<SOCK#11>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-8-socket-<SOCK#12>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-9-socket-<SOCK#13>"
     ],
     [
       "spawn:wirefilter",
@@ -286,7 +286,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>"
     ],
     [
       "spawn:wirefilter",
@@ -307,7 +307,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-1-socket-<SOCK#3>"
     ],
     [
       "spawn:wirefilter",
@@ -328,7 +328,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-2-socket-<SOCK#3>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-10-socket-<SOCK#4>"
     ],
     [
       "spawn:wirefilter",
@@ -349,7 +349,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-3-socket-<SOCK#4>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-11-socket-<SOCK#5>"
     ],
     [
       "spawn:wirefilter",
@@ -370,7 +370,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-4-socket-<SOCK#5>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-2-socket-<SOCK#6>"
     ],
     [
       "spawn:wirefilter",
@@ -391,7 +391,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-5-socket-<SOCK#6>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-3-socket-<SOCK#7>"
     ],
     [
       "spawn:wirefilter",
@@ -412,7 +412,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-6-socket-<SOCK#7>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-4-socket-<SOCK#8>"
     ],
     [
       "spawn:wirefilter",
@@ -433,7 +433,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-7-socket-<SOCK#8>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-5-socket-<SOCK#9>"
     ],
     [
       "spawn:wirefilter",
@@ -454,7 +454,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-8-socket-<SOCK#9>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-6-socket-<SOCK#10>"
     ],
     [
       "spawn:wirefilter",
@@ -475,7 +475,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-9-socket-<SOCK#10>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-7-socket-<SOCK#11>"
     ],
     [
       "spawn:wirefilter",
@@ -496,7 +496,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-10-socket-<SOCK#11>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-8-socket-<SOCK#12>"
     ],
     [
       "spawn:wirefilter",
@@ -517,7 +517,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#13>:<TMP>/<PWD#1>/hublet-11-socket-<SOCK#12>"
+      "<TMP>/<PWD#1>/hub-h2-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-9-socket-<SOCK#13>"
     ]
   ],
   "h2-stop": []

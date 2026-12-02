@@ -480,13 +480,29 @@ fn l1_07(ctx: &mut Ctx) -> R {
         .into_iter()
         .filter(|f| f.starts_with("states/rc_config."))
         .collect();
-    let mut n = normalizer(&s);
-    let contents = |m: &crate::mar::Mar, l: &Vec<String>| -> Value {
-        Value::Array(l.iter().map(|f| json!([f, m.text(f)])).collect())
+    // Indexed by the component that owns the file (the tar listing order is the filesystem's).
+    let by_owner = |m: &crate::mar::Mar| -> Result<Value, Fault> {
+        let net = m.json("netmodel/network.json")?;
+        let mut o = serde_json::Map::new();
+        for c in xforest(&net).map_err(Fault::Fail)?[0].children.iter() {
+            for (k, v) in &c.attrs {
+                if k.ends_with("_file") {
+                    let present = m.listing().iter().any(|f| f == &format!("states/{v}"));
+                    o.insert(
+                        format!("{}/{}", c.attr("name").unwrap_or("?"), k),
+                        json!({"present": present, "content": m.text(&format!("states/{v}"))}),
+                    );
+                }
+            }
+        }
+        Ok(Value::Object(o))
     };
+    let mut n = normalizer(&s);
     let obs = json!({
-        "before": contents(&before, &rc_before),
-        "after": contents(&after, &rc_after),
+        "before": by_owner(&before)?,
+        "after": by_owner(&after)?,
+        "rc_files_before": rc_before.len(),
+        "rc_files_after": rc_after.len(),
         "rc_get_m1": s.ok("rc-get m1")?.json,
         "rc_get_s1": s.ok("rc-get s1")?.json,
     });

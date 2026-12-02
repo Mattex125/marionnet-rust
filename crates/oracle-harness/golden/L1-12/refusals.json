@@ -7,7 +7,7 @@
       "notifications": [
         {
           "seq": 1,
-          "time": 1796205421.099,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "<tt><small><WORK>/no-root.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
@@ -26,7 +26,7 @@
       "notifications": [
         {
           "seq": 2,
-          "time": 1796205421.326,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "<tt><small><WORK>/two-roots.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
@@ -45,7 +45,7 @@
       "notifications": [
         {
           "seq": 3,
-          "time": 1796205421.536,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "<tt><small><WORK>/unexpected-entry.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
@@ -108,7 +108,7 @@
       "notifications": [
         {
           "seq": 4,
-          "time": 1796205423.452,
+          "time": "<time>",
           "kind": "error",
           "title": "Failed loading the project",
           "body": "<tt><small><WORK>/not-a-tar.mar</small></tt>\n\nPlease ensure that the file be well-formed.",

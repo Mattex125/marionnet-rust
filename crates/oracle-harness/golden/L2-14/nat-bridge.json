@@ -1,86 +1,162 @@
 {
   "start": [
     [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-2-socket-<SOCK#3>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-3-socket-<SOCK#4>"
+      "rm",
+      "-f",
+      "/tmp/bashbricks_make_dot_aliases.<TMPF#1>"
     ],
     [
       "rm",
       "-f",
-      "/tmp/bashbricks_make_dot_aliases.EW8pel"
+      "/tmp/bashbricks_make_dot_aliases.<TMPF#2>"
+    ],
+    [
+      "rm",
+      "-f",
+      "/tmp/bashbricks_make_dot_aliases.<TMPF#3>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-tap",
+      "<TAP#1>",
+      "-n",
+      "6",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#1>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#3>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-2-socket-<SOCK#4>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-3-socket-<SOCK#5>"
+    ],
+    [
+      "spawn:wirefilter",
+      "-l",
+      "LR0.000000",
+      "-D",
+      "LR0.000000",
+      "--noise",
+      "LR0",
+      "-d",
+      "LR0.000000+0.000000",
+      "-l",
+      "RL0.000000",
+      "-D",
+      "RL0.000000",
+      "--noise",
+      "RL0",
+      "-d",
+      "RL0.000000+0.000000",
+      "-v",
+      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>"
+    ],
+    [
+      "spawn:wirefilter",
+      "-l",
+      "LR0.000000",
+      "-D",
+      "LR0.000000",
+      "--noise",
+      "LR0",
+      "-d",
+      "LR0.000000+0.000000",
+      "-l",
+      "RL0.000000",
+      "-D",
+      "RL0.000000",
+      "--noise",
+      "RL0",
+      "-d",
+      "RL0.000000+0.000000",
+      "-v",
+      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-1-socket-<SOCK#3>"
+    ],
+    [
+      "spawn:wirefilter",
+      "-l",
+      "LR0.000000",
+      "-D",
+      "LR0.000000",
+      "--noise",
+      "LR0",
+      "-d",
+      "LR0.000000+0.000000",
+      "-l",
+      "RL0.000000",
+      "-D",
+      "RL0.000000",
+      "--noise",
+      "RL0",
+      "-d",
+      "RL0.000000+0.000000",
+      "-v",
+      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-2-socket-<SOCK#4>"
+    ],
+    [
+      "spawn:wirefilter",
+      "-l",
+      "LR0.000000",
+      "-D",
+      "LR0.000000",
+      "--noise",
+      "LR0",
+      "-d",
+      "LR0.000000+0.000000",
+      "-l",
+      "RL0.000000",
+      "-D",
+      "RL0.000000",
+      "--noise",
+      "RL0",
+      "-d",
+      "RL0.000000+0.000000",
+      "-v",
+      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-3-socket-<SOCK#5>"
     ],
     [
       "sudo",
       "-n",
       "--",
-      "/usr/local/bin/marionnet-natbridge.sh",
-      "priv",
-      "link-del",
-      "mnbr999999999"
-    ],
-    [
-      "rm",
-      "-f",
-      "/tmp/bashbricks_make_dot_aliases.J9CCMV"
-    ],
-    [
-      "rm",
-      "-f",
-      "/tmp/bashbricks_make_dot_aliases.VXDlSX"
-    ],
-    [
-      "sudo",
-      "-n",
-      "--",
-      "/usr/local/bin/marionnet-natbridge.sh",
-      "priv",
-      "link-add",
-      "mnbr19120-1"
-    ],
-    [
-      "sudo",
-      "-n",
-      "--",
-      "/usr/local/bin/marionnet-natbridge.sh",
-      "priv",
-      "addr-add",
-      "mnbr19120-1",
+      "/usr/local/bin/marionnet-dnsmasq.sh",
+      "start",
+      "mnbr30847-1",
       "192.168.211"
     ],
     [
@@ -89,8 +165,9 @@
       "--",
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
-      "link-up",
-      "mnbr19120-1"
+      "addr-add",
+      "mnbr30847-1",
+      "192.168.211"
     ],
     [
       "sudo",
@@ -106,9 +183,8 @@
       "--",
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
-      "nat-add",
-      "mnbr19120-1",
-      "192.168.211"
+      "fwd-in-add",
+      "mnbr30847-1"
     ],
     [
       "sudo",
@@ -117,7 +193,7 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "fwd-out-add",
-      "mnbr19120-1"
+      "mnbr30847-1"
     ],
     [
       "sudo",
@@ -125,16 +201,35 @@
       "--",
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
-      "fwd-in-add",
-      "mnbr19120-1"
+      "link-add",
+      "mnbr30847-1"
     ],
     [
       "sudo",
       "-n",
       "--",
-      "/usr/local/bin/marionnet-dnsmasq.sh",
-      "start",
-      "mnbr19120-1",
+      "/usr/local/bin/marionnet-natbridge.sh",
+      "priv",
+      "link-del",
+      "mnbr999999999"
+    ],
+    [
+      "sudo",
+      "-n",
+      "--",
+      "/usr/local/bin/marionnet-natbridge.sh",
+      "priv",
+      "link-up",
+      "mnbr30847-1"
+    ],
+    [
+      "sudo",
+      "-n",
+      "--",
+      "/usr/local/bin/marionnet-natbridge.sh",
+      "priv",
+      "nat-add",
+      "mnbr30847-1",
       "192.168.211"
     ],
     [
@@ -143,130 +238,25 @@
       "marionnet-tap.sh",
       "create-bridged",
       "<TAP#1>",
-      "mnbr19120-1"
-    ],
-    [
-      "spawn:vde_switch",
-      "-tap",
-      "<TAP#1>",
-      "-n",
-      "6",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#5>"
-    ],
-    [
-      "spawn:wirefilter",
-      "-l",
-      "LR0.000000",
-      "-D",
-      "LR0.000000",
-      "--noise",
-      "LR0",
-      "-d",
-      "LR0.000000+0.000000",
-      "-l",
-      "RL0.000000",
-      "-D",
-      "RL0.000000",
-      "--noise",
-      "RL0",
-      "-d",
-      "RL0.000000+0.000000",
-      "-v",
-      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
-    ],
-    [
-      "spawn:wirefilter",
-      "-l",
-      "LR0.000000",
-      "-D",
-      "LR0.000000",
-      "--noise",
-      "LR0",
-      "-d",
-      "LR0.000000+0.000000",
-      "-l",
-      "RL0.000000",
-      "-D",
-      "RL0.000000",
-      "--noise",
-      "RL0",
-      "-d",
-      "RL0.000000+0.000000",
-      "-v",
-      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
-    ],
-    [
-      "spawn:wirefilter",
-      "-l",
-      "LR0.000000",
-      "-D",
-      "LR0.000000",
-      "--noise",
-      "LR0",
-      "-d",
-      "LR0.000000+0.000000",
-      "-l",
-      "RL0.000000",
-      "-D",
-      "RL0.000000",
-      "--noise",
-      "RL0",
-      "-d",
-      "RL0.000000+0.000000",
-      "-v",
-      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-2-socket-<SOCK#3>"
-    ],
-    [
-      "spawn:wirefilter",
-      "-l",
-      "LR0.000000",
-      "-D",
-      "LR0.000000",
-      "--noise",
-      "LR0",
-      "-d",
-      "LR0.000000+0.000000",
-      "-l",
-      "RL0.000000",
-      "-D",
-      "RL0.000000",
-      "--noise",
-      "RL0",
-      "-d",
-      "RL0.000000+0.000000",
-      "-v",
-      "<TMP>/<PWD#1>/nat_bridge_hub-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-3-socket-<SOCK#4>"
+      "mnbr30847-1"
     ]
   ],
   "stop": [
     [
-      "sudo",
-      "-n",
-      "marionnet-tap.sh",
-      "delete",
-      "<TAP#1>"
+      "rm",
+      "-f",
+      "/run/marionnet-natbridge/30033/mnbr30847-1.pid",
+      "/run/marionnet-natbridge/30033/mnbr30847-1.leases"
     ],
     [
       "rm",
       "-f",
-      "/tmp/bashbricks_make_dot_aliases.lt3lr9"
-    ],
-    [
-      "sudo",
-      "-n",
-      "--",
-      "/usr/local/bin/marionnet-natbridge.sh",
-      "priv",
-      "save4"
+      "/tmp/bashbricks_make_dot_aliases.<TMPF#1>"
     ],
     [
       "rm",
       "-f",
-      "/run/marionnet-natbridge/30033/mnbr19120-1.pid",
-      "/run/marionnet-natbridge/30033/mnbr19120-1.leases"
+      "/tmp/marionnet-natbridge/mnbr30847-1"
     ],
     [
       "sudo",
@@ -274,26 +264,8 @@
       "--",
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
-      "fwd-in-del",
-      "mnbr19120-1"
-    ],
-    [
-      "sudo",
-      "-n",
-      "--",
-      "/usr/local/bin/marionnet-natbridge.sh",
-      "priv",
-      "fwd-out-del",
-      "mnbr19120-1"
-    ],
-    [
-      "sudo",
-      "-n",
-      "--",
-      "/usr/local/bin/marionnet-natbridge.sh",
-      "priv",
-      "nat-del",
-      "mnbr19120-1",
+      "addr-del",
+      "mnbr30847-1",
       "192.168.211"
     ],
     [
@@ -310,8 +282,8 @@
       "--",
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
-      "link-down",
-      "mnbr19120-1"
+      "fwd-in-del",
+      "mnbr30847-1"
     ],
     [
       "sudo",
@@ -319,9 +291,8 @@
       "--",
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
-      "addr-del",
-      "mnbr19120-1",
-      "192.168.211"
+      "fwd-out-del",
+      "mnbr30847-1"
     ],
     [
       "sudo",
@@ -330,12 +301,41 @@
       "/usr/local/bin/marionnet-natbridge.sh",
       "priv",
       "link-del",
-      "mnbr19120-1"
+      "mnbr30847-1"
     ],
     [
-      "rm",
-      "-f",
-      "/tmp/marionnet-natbridge/mnbr19120-1"
+      "sudo",
+      "-n",
+      "--",
+      "/usr/local/bin/marionnet-natbridge.sh",
+      "priv",
+      "link-down",
+      "mnbr30847-1"
+    ],
+    [
+      "sudo",
+      "-n",
+      "--",
+      "/usr/local/bin/marionnet-natbridge.sh",
+      "priv",
+      "nat-del",
+      "mnbr30847-1",
+      "192.168.211"
+    ],
+    [
+      "sudo",
+      "-n",
+      "--",
+      "/usr/local/bin/marionnet-natbridge.sh",
+      "priv",
+      "save4"
+    ],
+    [
+      "sudo",
+      "-n",
+      "marionnet-tap.sh",
+      "delete",
+      "<TAP#1>"
     ]
   ]
 }

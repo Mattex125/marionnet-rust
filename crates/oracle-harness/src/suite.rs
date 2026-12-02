@@ -51,6 +51,10 @@ pub enum Need {
     I386,
     /// Outbound Internet from the guests.
     Internet,
+    /// The published x86_64 UML kernel (linux-6.12.95) can run guests here. It cannot on hosts
+    /// whose CPU has AMX (large XSAVE state): its guests panic at init with
+    /// "ptrace set fp regs failed, errno = 14" (measured on this machine, docs/ORACLE.md).
+    Uml64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +210,10 @@ fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
         Need::NetAdmin => (!env.have_net_admin()).then_some("no /dev/net/tun or privileged gates"),
         Need::I386 => (!Path::new("/lib/i386-linux-gnu/libc.so.6").exists())
             .then_some("libc6:i386 not installed"),
+        Need::Uml64 => std::fs::read_to_string("/proc/cpuinfo")
+            .map(|c| c.contains(" amx_tile"))
+            .unwrap_or(false)
+            .then_some("host CPU has AMX: the x86_64 UML kernel 6.12.95 cannot set guest FP registers (errno 14)"),
         Need::Internet => std::env::var("MRN_INTERNET")
             .map(|v| v != "1")
             .unwrap_or(true)

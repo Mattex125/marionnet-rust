@@ -1,28 +1,30 @@
 {
-  "before": [
-    [
-      "states/<RC#1>",
-      "ip addr add 10.0.0.1/24 dev eth0"
-    ],
-    [
-      "states/<RC#2>",
-      "echo two"
-    ],
-    [
-      "states/<RC#3>",
-      "port/create 5"
-    ]
-  ],
-  "after": [
-    [
-      "states/<RC#1>",
-      "ip addr add 10.0.0.1/24 dev eth0"
-    ],
-    [
-      "states/<RC#3>",
-      "port/create 5"
-    ]
-  ],
+  "before": {
+    "m1/rc_config_file": {
+      "present": true,
+      "content": "ip addr add 10.0.0.1/24 dev eth0"
+    },
+    "m2/rc_config_file": {
+      "present": true,
+      "content": "echo two"
+    },
+    "s1/rc_config_file": {
+      "present": true,
+      "content": "port/create 5"
+    }
+  },
+  "after": {
+    "m1/rc_config_file": {
+      "present": true,
+      "content": "ip addr add 10.0.0.1/24 dev eth0"
+    },
+    "s1/rc_config_file": {
+      "present": true,
+      "content": "port/create 5"
+    }
+  },
+  "rc_files_before": 3,
+  "rc_files_after": 2,
   "rc_get_m1": {
     "ok": true,
     "component": "m1",

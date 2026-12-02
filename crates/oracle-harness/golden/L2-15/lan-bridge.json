@@ -1,46 +1,6 @@
 {
   "start": [
     [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-2-socket-<SOCK#3>"
-    ],
-    [
-      "spawn:vde_switch",
-      "-x",
-      "-n",
-      "3",
-      "-mod",
-      "777",
-      "-unix",
-      "<TMP>/<PWD#1>/hublet-3-socket-<SOCK#4>"
-    ],
-    [
       "lanbridge",
       "check-privileges"
     ],
@@ -48,15 +8,7 @@
       "lanbridge",
       "up",
       "--owner-pid",
-      "9033"
-    ],
-    [
-      "sudo",
-      "-n",
-      "marionnet-tap.sh",
-      "create-bridged",
-      "<TAP#1>",
-      "<TESTBRIDGE>"
+      "554"
     ],
     [
       "spawn:vde_switch",
@@ -67,7 +19,47 @@
       "-mod",
       "777",
       "-unix",
-      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#5>"
+      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#1>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#3>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-2-socket-<SOCK#4>"
+    ],
+    [
+      "spawn:vde_switch",
+      "-x",
+      "-n",
+      "3",
+      "-mod",
+      "777",
+      "-unix",
+      "<TMP>/<PWD#1>/hublet-3-socket-<SOCK#5>"
     ],
     [
       "spawn:wirefilter",
@@ -88,7 +80,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#1>"
+      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>"
     ],
     [
       "spawn:wirefilter",
@@ -109,7 +101,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>"
+      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-1-socket-<SOCK#3>"
     ],
     [
       "spawn:wirefilter",
@@ -130,7 +122,7 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-2-socket-<SOCK#3>"
+      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-2-socket-<SOCK#4>"
     ],
     [
       "spawn:wirefilter",
@@ -151,7 +143,15 @@
       "-d",
       "RL0.000000+0.000000",
       "-v",
-      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#5>:<TMP>/<PWD#1>/hublet-3-socket-<SOCK#4>"
+      "<TMP>/<PWD#1>/world_bridge_hub-socket-<SOCK#1>:<TMP>/<PWD#1>/hublet-3-socket-<SOCK#5>"
+    ],
+    [
+      "sudo",
+      "-n",
+      "marionnet-tap.sh",
+      "create-bridged",
+      "<TAP#1>",
+      "<TESTBRIDGE>"
     ]
   ],
   "stop": [
@@ -161,9 +161,15 @@
     ],
     [
       "lanbridge",
+      "down",
+      "--owner-pid",
+      "554"
+    ],
+    [
+      "lanbridge",
       "up",
       "--owner-pid",
-      "9033"
+      "554"
     ],
     [
       "sudo",
@@ -171,12 +177,6 @@
       "marionnet-tap.sh",
       "delete",
       "<TAP#1>"
-    ],
-    [
-      "lanbridge",
-      "down",
-      "--owner-pid",
-      "9033"
     ]
   ]
 }
