@@ -631,13 +631,7 @@ pub fn is_valid_mac(s: &str) -> bool {
 
 /// `UnixExtra.date ~dot:" " ()`: the history's timestamp format.
 pub fn date_now() -> String {
-    let out = std::process::Command::new("date")
-        .arg("+%Y-%m-%d %H:%M:%S")
-        .output();
-    match out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        Err(_) => String::new(),
-    }
+    crate::history::date_now()
 }
 
 // ---- the defects side effects ----------------------------------------------------------

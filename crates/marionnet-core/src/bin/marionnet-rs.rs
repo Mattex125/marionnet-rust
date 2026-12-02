@@ -21,7 +21,7 @@ use std::sync::Arc;
 const MAX_SESSIONS: usize = 8;
 
 fn usage() -> ! {
-    eprintln!("usage: marionnet-rs --control-socket <path> [other options are ignored]");
+    eprintln!("usage: marionnet-rs --control-socket <path> [--exam] [--debug] [--console-log] [--terminal-log]");
     std::process::exit(2)
 }
 
@@ -162,6 +162,8 @@ fn startup_probes() {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    marionnet_core::config::set_options(marionnet_core::config::Options::from_args(&args));
     let path = socket_path();
     startup_probes();
     if let Err(d) = prepare(&path) {

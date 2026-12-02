@@ -14,7 +14,9 @@
 //! - [`control`]: the control channel (`--control-socket`), verb for verb the oracle's.
 //! - [`ocaml`], [`net`]: what the oracle's messages inherit from OCaml and `ocamlbricks`.
 
+pub mod config;
 pub mod control;
+pub mod history;
 pub mod inventory;
 pub mod life;
 pub mod model;
@@ -24,3 +26,5 @@ pub mod persist;
 pub mod project;
 pub mod sim;
 pub mod treeview;
+pub mod vm;
+pub mod uml;

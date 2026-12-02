@@ -29,6 +29,8 @@ pub type DeathTx = Sender<u32>;
 struct SpawnReq {
     program: String,
     args: Vec<String>,
+    env: Vec<(String, String)>,
+    stdout: Option<std::fs::File>,
     reply: Sender<std::io::Result<Process>>,
 }
 
@@ -117,10 +119,18 @@ impl Spawner {
                     } else {
                         Command::new(&r.program)
                     };
+                    let (out, err) = match &r.stdout {
+                        Some(f) => (
+                            f.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null()),
+                            f.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null()),
+                        ),
+                        None => (Stdio::null(), Stdio::null()),
+                    };
                     cmd.args(&r.args)
+                        .envs(r.env.iter().map(|(k, v)| (k, v)))
                         .stdin(stdin)
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null());
+                        .stdout(out)
+                        .stderr(err);
                     let reply = cmd.spawn().map(|mut child| {
                         let p = Process {
                             pid: child.id(),
@@ -148,16 +158,59 @@ impl Spawner {
     }
 
     pub fn spawn(&self, program: &str, args: &[String]) -> std::io::Result<Process> {
+        self.spawn_full(program, args, &[], None)
+    }
+
+    /// Spawn with extra environment variables and, optionally, stdout/stderr to a file.
+    pub fn spawn_full(
+        &self,
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+        stdout: Option<std::fs::File>,
+    ) -> std::io::Result<Process> {
         let (rtx, rrx) = channel();
         let tx = self.tx.lock().unwrap_or_else(|p| p.into_inner()).clone();
         tx.send(SpawnReq {
             program: program.into(),
             args: args.to_vec(),
+            env: env.to_vec(),
+            stdout,
             reply: rtx,
         })
         .map_err(|_| std::io::Error::other("the spawner is gone"))?;
-        rrx.recv()
-            .map_err(|_| std::io::Error::other("the spawner is gone"))?
+        let p = rrx
+            .recv()
+            .map_err(|_| std::io::Error::other("the spawner is gone"))??;
+        wait_exec(&p, program);
+        Ok(p)
+    }
+}
+
+/// How long a spawn waits for its child to run the program itself (see `wait_exec`).
+const EXEC_DEADLINE: Duration = Duration::from_secs(1);
+
+/// The child is forked as a copy of this process, then runs `setpriv`, which runs the
+/// program: wait (bounded) until it really runs the program, so that a device declared
+/// started has its processes started, and not still on their way (quirk Q-29).
+fn wait_exec(p: &Process, program: &str) {
+    let base = Path::new(program)
+        .file_name()
+        .map(|b| b.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // the kernel keeps the first 15 bytes of the name
+    let want: String = base.bytes().take(15).map(char::from).collect();
+    if want.is_empty() || !base.is_ascii() {
+        return;
+    }
+    let comm = format!("/proc/{}/comm", p.pid);
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < EXEC_DEADLINE {
+        match std::fs::read_to_string(&comm) {
+            Ok(c) if c.trim_end_matches('\n') != want => {}
+            _ => return,
+        }
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 

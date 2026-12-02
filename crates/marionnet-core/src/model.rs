@@ -399,7 +399,7 @@ impl Network {
         )
     }
 
-    fn fresh_cow_name(&mut self) -> String {
+    pub(crate) fn fresh_cow_name(&mut self) -> String {
         loop {
             let c = format!(
                 "{}-{}-{}.cow",

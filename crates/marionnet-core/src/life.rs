@@ -25,10 +25,50 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-pub type Task = Box<dyn FnOnce(&mut State) + Send>;
+/// The session state, shared by the control threads, the task runner and the death monitor.
+pub type Shared = std::sync::Arc<std::sync::Mutex<State>>;
+
+/// A task of the runner. It gets the shared state, so that a long operation (a guest that
+/// takes its time to shut down) can run without holding the lock.
+pub type Task = Box<dyn FnOnce(&Shared) + Send>;
+
+pub fn lock(sh: &Shared) -> std::sync::MutexGuard<'_, State> {
+    sh.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// A task that runs with the session locked.
+pub fn task(f: impl FnOnce(&mut State) + Send + 'static) -> Task {
+    Box::new(move |sh: &Shared| {
+        let mut st = lock(sh);
+        f(&mut st)
+    })
+}
+
+/// The task of `stop` / `poweroff` (and of `shutdown-all`, `poweroff-all`).
+pub fn stop_task(name: &str, graceful: bool) -> Task {
+    let name = name.to_string();
+    Box::new(move |sh: &Shared| {
+        let guest = {
+            let st = lock(sh);
+            st.net
+                .node_index(&name)
+                .map(|i| st.net.nodes[i].kind.is_vm())
+                .unwrap_or(false)
+        };
+        if guest {
+            crate::vm::shutdown_unlocked(sh, &name, graceful);
+        } else {
+            shutdown_node(&mut lock(sh), &name);
+        }
+    })
+}
 
 #[derive(Default)]
 pub struct NodeDevice {
+    /// The guest of a machine or a router.
+    pub uml: Option<crate::uml::Uml>,
+    /// The accessories a guest's device built and its start spawns (Quagga terminals).
+    pub pending_accessories: Vec<(String, Vec<String>)>,
     pub hublets: Vec<Process>,
     pub hublet_sockets: Vec<PathBuf>,
     pub main: Option<Process>,
@@ -51,7 +91,7 @@ pub struct SimState {
 pub fn supported(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Switch | Kind::Hub | Kind::Cloud | Kind::WorldGateway
+        Kind::Switch | Kind::Hub | Kind::Cloud | Kind::WorldGateway | Kind::Machine | Kind::Router
     )
 }
 
@@ -59,12 +99,14 @@ fn hublet_no(kind: Kind, port_no: i64) -> usize {
     match kind {
         Kind::Cloud => 2,
         Kind::WorldGateway => port_no as usize + 1,
+        Kind::Machine | Kind::Router => 2 * port_no as usize,
         _ => port_no as usize,
     }
 }
 
 fn device_type(kind: Kind) -> &'static str {
     match kind {
+        Kind::Machine => "computer",
         Kind::WorldGateway => "world_gateway",
         k => k.name(),
     }
@@ -95,7 +137,7 @@ fn defects_of_row(r: Option<&Row>) -> Defects {
 }
 
 /// The (inward, outward) defects of the port of index `i` of a node.
-fn port_defects(tv: &Treeview, node: &str, i: usize) -> (Defects, Defects) {
+pub(crate) fn port_defects(tv: &Treeview, node: &str, i: usize) -> (Defects, Defects) {
     let port = tv.root(node).and_then(|r| r.children.get(i));
     let dir = |d: &str| port.and_then(|p| p.children.iter().find(|c| c.icon("Type") == d));
     (
@@ -163,9 +205,15 @@ pub fn create_node(st: &mut State, name: &str) {
         }
         dev.hublet_sockets.push(socket);
     }
+    if kind.is_vm() {
+        crate::vm::prepare(st, name, &mut dev);
+    }
     if let Some(s) = sim_of(st) {
         s.nodes.insert(name.to_string(), dev);
     }
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
     st.net.nodes[i].state = DevState::Off;
     for c in st.net.cables_of(name) {
         increment_cable(st, &c);
@@ -201,6 +249,10 @@ fn spawn_node_processes(st: &mut State, name: &str) {
         return;
     };
     let n = st.net.nodes[i].clone();
+    if n.kind.is_vm() {
+        crate::vm::spawn(st, name);
+        return;
+    }
     let Some(sp) = spawner(st) else { return };
     let dir = wd(st);
     let Some(hublet_sockets) = st
@@ -351,6 +403,15 @@ fn spawn_node_processes(st: &mut State, name: &str) {
 
 /// `terminate_processes` of a node's device (the hublets stay).
 fn terminate_node_processes(st: &mut State, name: &str) {
+    if st
+        .net
+        .node_index(name)
+        .map(|i| st.net.nodes[i].kind.is_vm())
+        .unwrap_or(false)
+    {
+        crate::vm::poweroff_in_place(st, name);
+        return;
+    }
     let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
         return;
     };
@@ -373,6 +434,10 @@ pub fn shutdown_node(st: &mut State, name: &str) {
             resume_node(st, name);
             shutdown_node(st, name);
         }
+        DevState::On if st.net.nodes[i].kind.is_vm() => {
+            // a machine or a router loses its device at the end of a stop
+            crate::vm::shutdown_locked(st, name, true);
+        }
         DevState::On => {
             terminate_node_processes(st, name);
             if let Some(i) = st.net.node_index(name) {
@@ -391,6 +456,11 @@ pub fn suspend_node(st: &mut State, name: &str) {
         return;
     }
     let kind = st.net.nodes[i].kind;
+    if kind.is_vm() {
+        crate::vm::suspend(st, name);
+        st.net.nodes[i].state = DevState::Sleeping;
+        return;
+    }
     if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
         if kind == Kind::Cloud {
             terminate_all(std::mem::take(&mut d.internals));
@@ -415,6 +485,10 @@ pub fn resume_node(st: &mut State, name: &str) {
     }
     let kind = st.net.nodes[i].kind;
     st.net.nodes[i].state = DevState::On;
+    if kind.is_vm() {
+        crate::vm::resume(st, name);
+        return;
+    }
     if kind == Kind::Cloud {
         spawn_node_processes(st, name);
         return;
@@ -439,7 +513,15 @@ pub fn destroy_node(st: &mut State, name: &str) {
             if st.net.nodes[i].state == DevState::Sleeping {
                 resume_node(st, name);
             }
-            shutdown_node(st, name);
+            if st.net.nodes[i].kind.is_vm() {
+                // `poweroff_right_now`
+                crate::vm::poweroff_in_place(st, name);
+                if let Some(i) = st.net.node_index(name) {
+                    st.net.nodes[i].state = DevState::Off;
+                }
+            } else {
+                shutdown_node(st, name);
+            }
             destroy_node(st, name);
         }
         DevState::NoDevice => {}
@@ -602,15 +684,17 @@ pub fn enqueue_after(st: &State, seconds: f64, t: Task) {
 
 /// `gracefully_restart`: stop now, start again 7 s later.
 pub fn gracefully_restart(st: &State, name: &str) {
-    let (a, b) = (name.to_string(), name.to_string());
-    enqueue(st, Box::new(move |st| shutdown_node(st, &a)));
-    enqueue_after(
+    let b = name.to_string();
+    enqueue(st, stop_task(name, true));
+    // the "Restarting" task: 7 s, then a start (the runner waits, the session does not)
+    enqueue(
         st,
-        7.0,
-        Box::new(move |st| {
+        Box::new(move |sh: &Shared| {
+            std::thread::sleep(std::time::Duration::from_secs(7));
+            let mut st = lock(sh);
             if let Some(i) = st.net.node_index(&b) {
                 if st.net.nodes[i].state.can_startup() {
-                    startup_node(st, &b);
+                    startup_node(&mut st, &b);
                 }
             }
         }),
@@ -638,6 +722,7 @@ pub fn on_death(st: &mut State, pid: u32) {
     let owner = sim.nodes.iter().find_map(|(name, d)| {
         d.hublets
             .iter()
+            .chain(d.uml.iter().filter_map(|u| u.process.as_ref()))
             .chain(d.main.iter())
             .chain(d.internals.iter())
             .chain(d.accessories.iter())

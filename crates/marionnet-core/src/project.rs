@@ -142,7 +142,8 @@ impl State {
         self.filename = None;
         self.root_basename = None;
         if let Some(w) = self.working_dir.take() {
-            let _ = std::fs::remove_dir_all(w);
+            // `reset_and_remove_the_project_working_directory`
+            crate::uml::system(&format!("rm -rf '{}'", w.display()));
         }
         self.point_network_at_root();
     }
@@ -355,6 +356,8 @@ impl State {
             return Ok(());
         };
         let paths = mar::ProjectPaths::new(&pwd, &root);
+        // the progress bar of the oracle measures the project first
+        crate::uml::run(&format!("du -sk '{}'", pwd.display()));
         self.net.save_rc_files();
         let write = |p: PathBuf, text: String| std::fs::write(p, ocaml_text_bytes(&text));
         let _ = std::fs::create_dir_all(paths.root.join("netmodel"));
@@ -374,7 +377,7 @@ impl State {
             write(paths.ifconfig_counters(), counters::to_text(&c))?;
             write(
                 paths.states_forest(),
-                ptv::to_text(&self.net.history.to_document()),
+                ptv::to_text(&self.net.history_for_saving().to_document()),
             )?;
             write(
                 paths.defects(),
@@ -394,7 +397,8 @@ impl State {
             }
         }
         // `tar` failures are ignored by the oracle too (`Log.system_or_ignore`).
-        let _ = mar::create(&filename, &pwd, &root, &[]);
+        let excluded = self.net.history_files_not_saved();
+        let _ = mar::create(&filename, &pwd, &root, &excluded);
         self.dirty = false;
         Ok(())
     }

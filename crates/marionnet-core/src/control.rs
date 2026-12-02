@@ -8,7 +8,7 @@
 //! for `"`, `\`, the C0 controls only, every other byte as is, floats as `%.3f`.
 
 use crate::life::{self, SimState, Task};
-use crate::model::{Kind, Network, KNOWN_KINDS, RECONNECTION_DELAY};
+use crate::model::{DevState, Kind, Network, KNOWN_KINDS, RECONNECTION_DELAY};
 use crate::ocaml::{self, now, q, Exn};
 use crate::project::{Notification, State};
 use crate::treeview::{defects_edit_side_effects, slug_of_header, Item, Row, Treeview, Verdict};
@@ -360,6 +360,7 @@ pub fn parse_request(line: &str) -> Option<Result<Request, String>> {
 pub struct Server {
     pub state: Arc<Mutex<State>>,
     exec_counter: std::sync::atomic::AtomicU64,
+    guest_locks: Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>>,
 }
 
 pub enum After {
@@ -370,6 +371,8 @@ pub enum After {
 const DEFAULT_WAIT_TIMEOUT: f64 = 60.0;
 const DEFAULT_REPORT_TIMEOUT: f64 = 180.0;
 const DEFAULT_EXEC_TIMEOUT: f64 = 180.0;
+const EXEC_GRACE: f64 = 15.0;
+const MAX_EXEC_LINES: usize = 200;
 const MAX_JOURNAL_LINES: usize = 400;
 const MAX_JOURNAL_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_RC_BYTES: u64 = 1024 * 1024;
@@ -393,8 +396,7 @@ impl Server {
             .name("task-runner".into())
             .spawn(move || {
                 while let Ok(t) = task_rx.recv() {
-                    let mut g = st.lock().unwrap_or_else(|p| p.into_inner());
-                    t(&mut g);
+                    t(&st);
                 }
             })
             .expect("the task runner starts");
@@ -411,6 +413,7 @@ impl Server {
         Server {
             state,
             exec_counter: std::sync::atomic::AtomicU64::new(0),
+            guest_locks: Mutex::new(Default::default()),
         }
     }
 
@@ -594,7 +597,7 @@ impl Server {
             "runnable" => J::B(st.runnable()),
             "saved" => J::B(st.saved()),
             "nodes" => J::I(st.net.nodes.len() as i64),
-            "exam" => J::B(false),
+            "exam" => J::B(crate::config::options().exam),
             "pid" => J::I(std::process::id() as i64),
         ])
     }
@@ -1484,8 +1487,8 @@ impl Server {
                 {
                     st.net.cables[c].reconnect_at = Some(now() + RECONNECTION_DELAY);
                     let (a, b) = (target.clone(), target.clone());
-                    life::enqueue(&st, Box::new(move |st| life::disconnect_cable(st, &a)));
-                    life::enqueue(&st, Box::new(move |st| life::connect_cable(st, &b)));
+                    life::enqueue(&st, life::task(move |st| life::disconnect_cable(st, &a)));
+                    life::enqueue(&st, life::task(move |st| life::connect_cable(st, &b)));
                     true
                 }
                 _ => false,
@@ -1542,12 +1545,12 @@ impl Server {
     }
 
     fn cmd_history_start(&self, cow: &str) -> Reply {
-        let st = self.st();
-        let (_, name) = match self.history_row(&st, cow) {
+        let mut st = self.st();
+        let (id, name) = match self.history_row(&st, cow) {
             Ok(x) => x,
             Err(r) => return r,
         };
-        if st.net.node_index(&name).is_none() {
+        let Some(i) = st.net.node_index(&name) else {
             return err(
                 "unknown_node",
                 format!(
@@ -1555,8 +1558,37 @@ impl Server {
                     q(&name)
                 ),
             );
+        };
+        let s = st.net.nodes[i].state;
+        if !s.can_startup() {
+            return err(
+                "forbidden_transition",
+                format!(
+                    "{} is {}: the GUI greys out \"Start in this state\" here",
+                    q(&name),
+                    s.script_name()
+                ),
+            );
         }
-        not_simulated(&name)
+        // `startup_in_state`: this state becomes the most recent one while the device is
+        // created (its child gets the copy), then gets its own date back
+        let saved = st.net.history.field(&id, "Timestamp");
+        st.net
+            .history
+            .set_field(&id, "Timestamp", Item::Str(crate::history::date_now()));
+        let who = name.clone();
+        life::enqueue(&st, life::task(move |st| life::startup_node(st, &who)));
+        let rid = id.clone();
+        life::enqueue(
+            &st,
+            life::task(move |st| st.net.history.set_field(&rid, "Timestamp", Item::Str(saved))),
+        );
+        st.changed();
+        ok(fields![
+            "node" => js(&name),
+            "state" => js(cow),
+            "accepted" => J::B(true),
+        ])
     }
 
     fn cmd_history_del(&self, cow: &str, except: bool) -> Reply {
@@ -1910,7 +1942,7 @@ impl Server {
             }
             let who = name.to_string();
             let task: Task = match action {
-                "start" => Box::new(move |st| {
+                "start" => life::task(move |st| {
                     let ok = st
                         .net
                         .node_index(&who)
@@ -1919,9 +1951,10 @@ impl Server {
                         life::startup_node(st, &who)
                     }
                 }),
-                "stop" | "poweroff" => Box::new(move |st| life::shutdown_node(st, &who)),
-                "suspend" => Box::new(move |st| life::suspend_node(st, &who)),
-                "resume" => Box::new(move |st| life::resume_node(st, &who)),
+                "stop" => life::stop_task(&who, true),
+                "poweroff" => life::stop_task(&who, false),
+                "suspend" => life::task(move |st| life::suspend_node(st, &who)),
+                "resume" => life::task(move |st| life::resume_node(st, &who)),
                 _ => {
                     life::gracefully_restart(&st, name);
                     return accepted();
@@ -1945,9 +1978,9 @@ impl Server {
                     }
                     let who = name.to_string();
                     let task: Task = if action == "suspend" {
-                        Box::new(move |st| life::disconnect_cable(st, &who))
+                        life::task(move |st| life::disconnect_cable(st, &who))
                     } else {
-                        Box::new(move |st| life::connect_cable(st, &who))
+                        life::task(move |st| life::connect_cable(st, &who))
                     };
                     life::enqueue(&st, task);
                     accepted()
@@ -1983,9 +2016,9 @@ impl Server {
         for (name, _) in &selected {
             let who = name.clone();
             let task: Task = if action == "start-all" {
-                Box::new(move |st| life::startup_node(st, &who))
+                life::task(move |st| life::startup_node(st, &who))
             } else {
-                Box::new(move |st| life::shutdown_node(st, &who))
+                life::stop_task(&who, action == "shutdown-all")
             };
             life::enqueue(&st, task);
         }
@@ -2260,6 +2293,9 @@ impl Server {
             if !n.kind.is_vm() {
                 return Err((Some(n.kind.name().to_string()), String::new()));
             }
+            if n.state == DevState::On {
+                return Ok(st.net.hostfs_of(name));
+            }
             return Err((None, n.state.script_name().to_string()));
         }
         if st.net.cable_index(name).is_some() {
@@ -2268,43 +2304,199 @@ impl Server {
         Err((None, String::new()))
     }
 
-    fn cmd_report(&self, name: &str, _wait: f64) -> Reply {
+    fn guest_lock(&self, name: &str) -> Arc<Mutex<()>> {
+        let mut m = self.guest_locks.lock().unwrap_or_else(|p| p.into_inner());
+        m.entry(name.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    fn cmd_report(&self, name: &str, wait_timeout: f64) -> Reply {
         if name.is_empty() {
             return bad("report expects the name of a component");
         }
-        match self.guest_target(name) {
-            Ok(_) => not_simulated(name),
-            Err((Some(kind), _)) => bad(format!(
+        let dir = match self.guest_target(name) {
+            Ok(d) => d,
+            Err((Some(kind), _)) => return bad(format!(
                 "{} is a {kind}: report applies to a machine or a router, the only kinds which run a guest system able to describe itself{}",
                 q(name),
                 if kind == "switch" || kind == "hub" { " — what a switch knows is asked with switch-info" } else { "" }
             )),
-            Err((None, s)) if s.is_empty() => err("unknown_node", format!("no component named {}", q(name))),
-            Err((None, s)) => bad(format!("{} is {s}: a report is taken *inside* a running guest, so there is nobody to take it — start it (or resume it) and ask again. The report of its last session, if it had one, outlives it: see log {name} report", q(name))),
+            Err((None, s)) if s.is_empty() => return err("unknown_node", format!("no component named {}", q(name))),
+            Err((None, s)) => return bad(format!("{} is {s}: a report is taken *inside* a running guest, so there is nobody to take it — start it (or resume it) and ask again. The report of its last session, if it had one, outlives it: see log {name} report", q(name))),
+        };
+        let lock = self.guest_lock(name);
+        let _g = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let request = dir.join("report.request");
+        let answer = dir.join("report.done");
+        let report = dir.join("report.md");
+        let _ = std::fs::remove_file(&answer);
+        if let Err(e) = std::fs::write(&request, format!("{:.0}\n", now())) {
+            return err(
+                "internal",
+                format!(
+                    "could not ask {} for a report: writing {} failed ({})",
+                    q(name),
+                    request.display(),
+                    crate::sim::io_exn(&e)
+                ),
+            );
+        }
+        let t0 = now();
+        loop {
+            let elapsed = now() - t0;
+            if !dir.exists() {
+                return err(
+                    "internal",
+                    format!(
+                        "the hostfs directory of {} ({}) has disappeared",
+                        q(name),
+                        dir.display()
+                    ),
+                );
+            }
+            if let Some(line) = first_line_of(&answer) {
+                let f = |k: &str| done_field(&line, k);
+                if let (Some(st), Some(ep), Some(li)) = (f("status"), f("epoch"), f("lines")) {
+                    if let (Some(status), Some(epoch), Some(lines)) = (
+                        ocaml::int_of_string_opt(&st),
+                        ocaml::float_of_string_opt(&ep),
+                        ocaml::int_of_string_opt(&li),
+                    ) {
+                        if status != 0 {
+                            return err("internal", format!("the guest of {} answered, but its report producer failed (status {status}): {}", q(name), report.display()));
+                        }
+                        return ok(fields![
+                            "component" => js(name),
+                            "file" => js("report"),
+                            "path" => js(report.display().to_string()),
+                            "lines" => J::I(lines),
+                            "epoch" => J::F(epoch),
+                            "waited" => J::F(elapsed),
+                        ]);
+                    }
+                }
+            }
+            if elapsed >= wait_timeout {
+                return err("timeout", format!("{} did not answer the request for a report within {elapsed:.1}s. Its guest may still be booting (see wait --ready) — the watcher is started at the very end of the boot, later than the marker --ready waits for, so a request may legitimately wait for it. Or it runs no watcher at all: a guest booted by an older Marionnet, or one whose boot never reached its relay, has none (see log {name} boot)", q(name)));
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
 
-    fn cmd_exec(&self, name: &str, command: &str, _timeout: f64) -> Reply {
+    fn cmd_exec(&self, name: &str, command: &str, command_timeout: f64) -> Reply {
         if name.is_empty() {
             return bad("exec expects the name of a component");
         }
         if command.trim().is_empty() {
             return bad("exec expects something to run: exec <component> <command>");
         }
-        let _ = self
-            .exec_counter
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        match self.guest_target(name) {
-            Ok(_) => not_simulated(name),
-            Err((Some(kind), _)) => bad(format!(
+        let dir = match self.guest_target(name) {
+            Ok(d) => d,
+            Err((Some(kind), _)) => return bad(format!(
                 "{} is a {kind}: exec runs a command inside a guest system, which only a machine or a router has{}",
                 q(name),
                 if kind == "switch" || kind == "hub" { " — what a switch knows is asked with switch-info" } else { "" }
             )),
-            Err((None, s)) if s.is_empty() => err("unknown_node", format!("no component named {}", q(name))),
-            Err((None, s)) => bad(format!("{} is {s}: a command runs *inside* a running guest, so there is nobody to run it — start it (or resume it) and ask again", q(name))),
+            Err((None, s)) if s.is_empty() => return err("unknown_node", format!("no component named {}", q(name))),
+            Err((None, s)) => return bad(format!("{} is {s}: a command runs *inside* a running guest, so there is nobody to run it — start it (or resume it) and ask again", q(name))),
+        };
+        let lock = self.guest_lock(name);
+        let _g = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let n = self
+            .exec_counter
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let id = format!("{}.{:.0}.{n}", std::process::id(), now() * 1000.0);
+        let request = dir.join("exec.request");
+        let answer = dir.join("exec.done");
+        let output = dir.join("exec.out");
+        let _ = std::fs::remove_file(&answer);
+        if let Err(e) = std::fs::write(
+            &request,
+            format!("id={id} timeout={command_timeout:.0}\n{command}\n"),
+        ) {
+            return err(
+                "internal",
+                format!(
+                    "could not ask {} to run a command: writing {} failed ({})",
+                    q(name),
+                    request.display(),
+                    crate::sim::io_exn(&e)
+                ),
+            );
+        }
+        let wait_timeout = command_timeout + EXEC_GRACE;
+        let t0 = now();
+        loop {
+            let elapsed = now() - t0;
+            if !dir.exists() {
+                return err(
+                    "internal",
+                    format!(
+                        "the hostfs directory of {} ({}) has disappeared",
+                        q(name),
+                        dir.display()
+                    ),
+                );
+            }
+            if let Some(line) = first_line_of(&answer) {
+                let f = |k: &str| done_field(&line, k);
+                if f("id").as_deref() == Some(id.as_str()) {
+                    if let (Some(st), Some(ep), Some(se)) = (f("status"), f("epoch"), f("seconds")) {
+                        if let (Some(status), Some(epoch), Some(seconds)) = (
+                            ocaml::int_of_string_opt(&st),
+                            ocaml::float_of_string_opt(&ep),
+                            ocaml::int_of_string_opt(&se),
+                        ) {
+                            let r = read_journal_tail(&output, MAX_EXEC_LINES).ok();
+                            let (content, lines, total, dropped, truncated) = match r {
+                                Some(r) => (r.content, r.lines, r.total, r.dropped, r.truncated),
+                                None => (String::new(), 0, 0, 0, false),
+                            };
+                            return ok(fields![
+                                "component" => js(name),
+                                "command" => js(command),
+                                "status" => J::I(status),
+                                "timed_out" => J::B(status == 124),
+                                "output" => js(content),
+                                "lines" => J::I(lines as i64),
+                                "total_lines" => J::I(total as i64),
+                                "dropped_lines" => J::I(dropped as i64),
+                                "truncated" => J::B(truncated),
+                                "seconds" => J::I(seconds),
+                                "epoch" => J::F(epoch),
+                                "waited" => J::F(elapsed),
+                                "journal" => js("exec"),
+                            ]);
+                        }
+                    }
+                }
+            }
+            if elapsed >= wait_timeout {
+                return err("timeout", format!("{} did not answer the request to run a command within {elapsed:.1}s. The command itself was bounded by a shorter delay inside the guest, so it has been killed there if it was still running — log {name} exec says which. Its guest may also still be booting (see wait --ready): the watcher is started at the very end of the boot, later than the marker --ready waits for. Or it runs no watcher at all: a guest booted by an older Marionnet, or one whose boot never reached its relay, has none (see log {name} boot)", q(name)));
+            }
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
+}
+
+/// `first_line_of`: the first line of a file (at most 4096 bytes), trimmed; `None` when
+/// absent, empty or not UTF-8.
+fn first_line_of(path: &Path) -> Option<String> {
+    let b = std::fs::read(path).ok()?;
+    let b = &b[..b.len().min(4096)];
+    let line = b.split(|&c| c == b'\n').next().unwrap_or(b);
+    let line = std::str::from_utf8(line).ok()?.trim().to_string();
+    (!line.is_empty()).then_some(line)
+}
+
+/// `done_field`: the value of `key=` among the words of a line.
+fn done_field(line: &str, key: &str) -> Option<String> {
+    let prefix = format!("{key}=");
+    line.trim()
+        .split(' ')
+        .find(|w| w.len() > prefix.len() && w.starts_with(&prefix))
+        .map(|w| w[prefix.len()..].to_string())
 }
 
 // ---- helpers -------------------------------------------------------------------------
@@ -2325,13 +2517,13 @@ fn forbidden_unless_modifiable(st: &State, name: &str, participle: &str) -> Opti
     })
 }
 
-/// The simulation level (starting UML guests, VDE processes, …) is the next step of the
-/// port: until it lands, an action that would start something is refused explicitly.
+/// The NAT and LAN bridges are the next step of the port (3.6): until they land, an action
+/// that would start one is refused explicitly.
 fn not_simulated(name: &str) -> Reply {
     err(
         "internal",
         format!(
-            "{}: the simulation level is not available yet in marionnet-rs (nothing can be started)",
+            "{}: bridges (NAT and LAN) are not simulated yet by marionnet-rs, so this cannot be started",
             q(name)
         ),
     )

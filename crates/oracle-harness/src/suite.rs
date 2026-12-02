@@ -144,6 +144,12 @@ impl Ctx {
                 if want == text {
                     Ok(())
                 } else {
+                    // MRN_DUMP_DIR: keep the mismatching observation, for a full diff
+                    if let Ok(d) = std::env::var("MRN_DUMP_DIR") {
+                        let d = PathBuf::from(d).join(self.case_id);
+                        let _ = std::fs::create_dir_all(&d);
+                        let _ = std::fs::write(d.join(format!("{name}.json")), &text);
+                    }
                     fail(format!(
                         "golden mismatch {}:\n{}",
                         file.display(),

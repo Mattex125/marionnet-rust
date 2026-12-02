@@ -1,0 +1,828 @@
+// User-Mode Linux guests: command line, hostfs, taps, swap, mconsole, termination.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Ported from the oracle's `uml_process` (`simulation_level.ml`), `mconsole.ml` and
+//! `tap_provider.ml`. What a guest is given at boot — its argv, the `boot_parameters` file
+//! and the scripts of its hostfs directory — and what is said to it on its management
+//! console are part of the observable behaviour (L2-07, L2-09, L2-11, L2-18): the formats
+//! are the oracle's to the byte. The guest-side scripts are the oracle's own files,
+//! deposited verbatim.
+
+use crate::ocaml::Rng;
+use crate::sim::{Process, Spawner};
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+pub const GUEST_REPORT_DEADLINE: i64 = 45;
+pub const UML_HIERARCHY_KILL_DEADLINE: f64 = 75.0;
+/// How long a start waits for the kernel to serve its mconsole socket (see `Uml::spawn`).
+pub const MCONSOLE_READY_DEADLINE: f64 = 5.0;
+
+const RELAY_00: &str = include_str!("scripts/marionnet-relay.00-journal.sh");
+const RELAY_ZZ: &str = include_str!("scripts/marionnet-relay.zz-journal.sh");
+const REPORT: &str = include_str!("scripts/marionnet-report.sh");
+const WATCH: &str = include_str!("scripts/marionnet-watch.sh");
+const UML_XTERM: &str = include_str!("scripts/marionnet-uml-xterm.sh");
+const TERMINAL_RECORD: &str = include_str!("scripts/marionnet-terminal-record.sh");
+
+/// Run a command line through the shell, as the oracle's `Unix.system` calls do (the
+/// programs it names are those the harness observes).
+pub fn system(cmd: &str) -> bool {
+    Command::new("sh")
+        .arg("-c")
+        .arg(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Run a command line through the shell and capture its output.
+pub fn run(cmd: &str) -> (String, bool) {
+    match Command::new("sh")
+        .arg("-c")
+        .arg(cmd)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(o) => (String::from_utf8_lossy(&o.stdout).into_owned(), o.status.success()),
+        Err(_) => (String::new(), false),
+    }
+}
+
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+// ---- taps -------------------------------------------------------------------------------
+
+static TAP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn tap_script() -> String {
+    std::env::var("MARIONNET_TAP_SCRIPT").unwrap_or_else(|_| "marionnet-tap.sh".into())
+}
+
+/// `tap_command`: `sudo -n <gate> <args>`, through the shell, output captured.
+pub fn tap_command(args: &str) -> Result<String, String> {
+    let cmd = format!("sudo -n {} {args}", quote(&tap_script()));
+    let (out, ok) = run(&format!("LC_ALL=C LANGUAGE= {cmd} 2>&1"));
+    if ok {
+        Ok(out)
+    } else {
+        let d = out.trim();
+        Err(if d.is_empty() {
+            format!("`{cmd}' failed")
+        } else {
+            format!("`{cmd}' failed: {d}")
+        })
+    }
+}
+
+/// `fresh_tap_name`: `mtap<pid>-<seq>`.
+pub fn fresh_tap_name() -> String {
+    format!(
+        "mtap{}-{}",
+        std::process::id(),
+        TAP_SEQ.fetch_add(1, Ordering::SeqCst)
+    )
+}
+
+/// `make_eth42_tap`: the ghost tap that routes the guest's eth42 address.
+pub fn make_eth42_tap(ip42: &str) -> Result<String, String> {
+    if !ip42.starts_with("172.23.") {
+        return Err(format!(
+            "refusing to route {ip42}: outside the 172.23.0.0/16 ghost network"
+        ));
+    }
+    let tap = fresh_tap_name();
+    match tap_command(&format!("create-ghost {tap} {ip42}")) {
+        Ok(_) => Ok(tap),
+        Err(e) => {
+            let _ = tap_command(&format!("delete {tap}"));
+            // who routes the address already? (`colliding_session_of_address`)
+            let _ = run(&format!("LC_ALL=C LANGUAGE= ip -o route show {ip42}/32 2>&1"));
+            Err(e)
+        }
+    }
+}
+
+pub fn destroy_tap(tap: &str) {
+    if tap != "wrong-tap-name" {
+        let _ = tap_command(&format!("delete {tap}"));
+    }
+}
+
+/// The eth42 address of a component: `172.23.<id/255>.<id mod 254>` up to the 253rd
+/// component, as the oracle; beyond, the third octet scales so that no two components
+/// collide (Phase 3 decision 3).
+pub fn ip42_of_id(id: u64) -> String {
+    if id < 254 {
+        let t = id % 65535;
+        format!("172.23.{}.{}", t / 255, t % 254)
+    } else {
+        format!("172.23.{}.{}", id / 254, id % 254 + 1)
+    }
+}
+
+fn random_mac_42(rng: &mut Rng) -> String {
+    format!(
+        "42:42:{:02x}:{:02x}:{:02x}:{:02x}",
+        rng.int(256),
+        rng.int(256),
+        rng.int(256),
+        rng.int(256)
+    )
+}
+
+/// `get_ipv6_address_of`, else the link-local address predicted from the tap's MAC.
+pub fn ipv6_of_tap(tap: &str) -> String {
+    if let Ok(t) = std::fs::read_to_string("/proc/net/if_inet6") {
+        for l in t.lines() {
+            let w: Vec<&str> = l.split_whitespace().collect();
+            if w.len() >= 6 && w[5] == tap && w[0].len() == 32 {
+                let mut a = [0i64; 8];
+                for (i, x) in a.iter_mut().enumerate() {
+                    *x = i64::from_str_radix(&w[0][i * 4..i * 4 + 4], 16).unwrap_or(0);
+                }
+                return crate::net::ipv6_to_string(&a);
+            }
+        }
+    }
+    match std::fs::read_to_string(format!("/sys/class/net/{tap}/address")) {
+        Ok(mac) => link_local_of_mac(mac.trim()).unwrap_or_default(),
+        Err(_) => String::new(),
+    }
+}
+
+fn link_local_of_mac(mac: &str) -> Option<String> {
+    let b: Vec<&str> = mac.split(':').collect();
+    if b.len() != 6 || b[0].len() != 2 {
+        return None;
+    }
+    let y = u8::from_str_radix(&b[0][1..2], 16).ok()? ^ 2;
+    Some(format!(
+        "fe80::{}{:x}{}:{}ff:fe{}:{}{}",
+        &b[0][0..1],
+        y,
+        b[1],
+        b[2],
+        b[3],
+        b[4],
+        b[5]
+    ))
+    .map(|s| s.to_lowercase())
+}
+
+// ---- the guest's description ------------------------------------------------------------
+
+/// One network interface of a guest, from the ifconfig treeview.
+#[derive(Debug, Clone, Default)]
+pub struct Iface {
+    pub mac: String,
+    pub mtu: String,
+    pub ipv4: String,
+    pub ipv4_gateway: String,
+    pub ipv6: String,
+    pub ipv6_gateway: String,
+}
+
+/// Everything the oracle's `uml_process` constructor is given.
+#[derive(Debug, Clone)]
+pub struct Guest {
+    pub umid: String,
+    pub id: u64,
+    pub router: bool,
+    pub kernel_file: PathBuf,
+    pub kernel_console_arguments: Option<String>,
+    pub init_system: String,
+    pub ghostification: String,
+    pub relay_script: Option<PathBuf>,
+    pub rcfile_content: Option<String>,
+    pub filesystem_file: PathBuf,
+    pub cow_file: PathBuf,
+    pub hostfs: PathBuf,
+    pub working_dir: PathBuf,
+    pub ifaces: Vec<Iface>,
+    /// The inner hublets, one per interface.
+    pub hublet_sockets: Vec<PathBuf>,
+    pub memory: i64,
+    pub console_no: i64,
+    /// `xterm` for a machine, `none` for a router.
+    pub console: String,
+    pub show_unix_terminal: bool,
+}
+
+/// What the constructor computed: the processes are spawned later, by [`Uml::spawn`].
+#[derive(Debug)]
+pub struct Uml {
+    pub umid: String,
+    pub ip42: String,
+    pub tap: String,
+    pub swap: PathBuf,
+    pub kernel: PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub console_journal: Option<PathBuf>,
+    pub cow_copy: Option<(PathBuf, PathBuf)>,
+    pub process: Option<Process>,
+    pub debug: bool,
+}
+
+fn split_terminal(spec: &str) -> Option<(String, String, String)> {
+    let v: Vec<&str> = spec.split(',').collect();
+    (v.len() == 3).then(|| (v[0].to_string(), v[1].to_string(), v[2].to_string()))
+}
+
+fn deposit(dir: &Path, name: &str, content: &str) -> Option<PathBuf> {
+    let p = dir.join(name);
+    let ok = std::fs::write(&p, content).is_ok();
+    if ok {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755));
+    }
+    ok.then_some(p)
+}
+
+/// `numeric_TZ`: the output of `date +%:z`.
+fn numeric_tz() -> String {
+    match Command::new("date")
+        .arg("+%:z")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+/// `X.guest_display_dot_screen`, from `$DISPLAY`.
+pub fn guest_display_dot_screen() -> String {
+    let d = std::env::var("DISPLAY").unwrap_or_default();
+    let after = d.rsplit(':').next().unwrap_or("0");
+    let mut it = after.splitn(2, '.');
+    let display = it.next().filter(|s| !s.is_empty()).unwrap_or("0");
+    let screen = it.next().filter(|s| !s.is_empty()).unwrap_or("0");
+    format!("{display}.{screen}")
+}
+
+fn netmask_of_cidr(c: i64) -> String {
+    let m: u32 = if c <= 0 { 0 } else { u32::MAX << (32 - c.min(32)) };
+    format!(
+        "{}.{}.{}.{}",
+        m >> 24,
+        (m >> 16) & 255,
+        (m >> 8) & 255,
+        m & 255
+    )
+}
+
+fn iface_bindings(i: usize, f: &Iface) -> Vec<(String, String)> {
+    let mut v = vec![];
+    let x = &f.ipv4;
+    match (
+        crate::net::is_valid_ipv4(x),
+        crate::net::ipv4_config_of_string(x),
+    ) {
+        (true, None) => v.push((format!("ipv4_address_eth{i}"), x.clone())),
+        (false, Some(((a, b, c, d), cidr))) => {
+            v.push((format!("ipv4_address_eth{i}"), format!("{a}.{b}.{c}.{d}")));
+            v.push((format!("ipv4_netmask_eth{i}"), netmask_of_cidr(cidr)));
+        }
+        _ => {}
+    }
+    v.push((format!("mac_address_eth{i}"), f.mac.clone()));
+    v.push((format!("mtu_eth{i}"), f.mtu.clone()));
+    v.push((format!("ipv4_gateway_eth{i}"), f.ipv4_gateway.clone()));
+    v.push((format!("ipv6_address_eth{i}"), f.ipv6.clone()));
+    v.push((format!("ipv6_gateway_eth{i}"), f.ipv6_gateway.clone()));
+    v
+}
+
+impl Uml {
+    /// The oracle's `uml_process` constructor: swap name, tap, argv, console journal, and
+    /// the content of the hostfs directory (boot_parameters included).
+    pub fn prepare(g: &Guest, cow_source: Option<PathBuf>, rng: &mut Rng) -> Uml {
+        let o = crate::config::options();
+        let swap = crate::sim::reserve_socket_name(&g.working_dir, "sparse-swap-", rng);
+        let console = if o.debug || g.show_unix_terminal {
+            "xterm".to_string()
+        } else {
+            g.console.clone()
+        };
+        let terminal = crate::config::marionnet_terminal();
+        let mut env: Vec<(String, String)> = vec![];
+        let recording = if o.terminal_log && console == "xterm" {
+            split_terminal(&terminal).and_then(|(binary, t, e)| {
+                deposit(&g.working_dir, "marionnet-terminal-record", TERMINAL_RECORD).map(|r| {
+                    env.push(("MARIONNET_TERMINAL_RECORD_BINARY".into(), binary));
+                    env.push(("MARIONNET_TERMINAL_RECORD_EXEC_SWITCH".into(), e.clone()));
+                    env.push((
+                        "MARIONNET_TERMINAL_RECORD_LOG".into(),
+                        g.working_dir
+                            .join(format!("{}-terminal.log", g.umid))
+                            .display()
+                            .to_string(),
+                    ));
+                    (r, t, e)
+                })
+            })
+        } else {
+            None
+        };
+        let wrapping = if console == "xterm" {
+            split_terminal(&terminal).and_then(|(binary, t, e)| {
+                deposit(&g.working_dir, "marionnet-uml-xterm", UML_XTERM).map(|w| {
+                    let next = recording
+                        .as_ref()
+                        .map(|(r, _, _)| r.display().to_string())
+                        .unwrap_or(binary);
+                    env.push((
+                        "MARIONNET_UML_PORT_HELPER".into(),
+                        crate::config::companion_binary_path("marionnet_uml_port_helper"),
+                    ));
+                    env.push(("MARIONNET_UML_XTERM_NEXT".into(), next));
+                    (w, t, e)
+                })
+            })
+        } else {
+            None
+        };
+        let terminal_spec = match (&wrapping, &recording) {
+            (Some((w, t, e)), _) => format!("{},{t},{e}", w.display()),
+            (None, Some((r, t, e))) => format!("{},{t},{e}", r.display()),
+            (None, None) => terminal,
+        };
+        let ip42 = ip42_of_id(g.id);
+        let tap = make_eth42_tap(&ip42).unwrap_or_else(|_| "wrong-tap-name".into());
+        let mac42 = random_mac_42(rng);
+        let mut args: Vec<String> = g
+            .ifaces
+            .iter()
+            .zip(&g.hublet_sockets)
+            .enumerate()
+            .map(|(i, (f, h))| format!("eth{i}=daemon,{},unix,{}/ctl", f.mac, h.display()))
+            .collect();
+        args.extend([
+            format!("ubda={},{}", g.cow_file.display(), g.filesystem_file.display()),
+            format!("ubdb={}", swap.display()),
+            format!("umid={}", g.umid),
+            format!("mem={}M", g.memory),
+            "root=98:0".into(),
+            format!("hostfs={}", g.hostfs.display()),
+            format!("hostname={}", g.umid),
+            format!(
+                "guestkind={}",
+                if g.router { "router" } else { "machine" }
+            ),
+            format!("xterm={terminal_spec}"),
+            format!("eth42=tuntap,{tap},{mac42},172.23.0.254"),
+            format!("debug_mode={}", if o.debug { "true" } else { "" }),
+        ]);
+        let mut head: Vec<String> = vec![format!("console_no={}", g.console_no)];
+        head.push(format!("numeric_TZ={}", numeric_tz()));
+        if let Some(tz) = crate::config::timezone() {
+            head.push(format!("timezone={tz}"));
+        }
+        if let Some(k) = crate::config::keyboard_layout() {
+            head.push(format!("keyboard_layout={k}"));
+        }
+        if o.exam {
+            head.push("exam=1".into());
+        }
+        head.extend(args);
+        let mut args = head;
+        // the console
+        let kname = g
+            .kernel_file
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut console_args: Vec<String> = match &g.kernel_console_arguments {
+            Some(a) => vec![a.clone()],
+            None if kname.starts_with("linux-2.6.") => vec![
+                "con=none".into(),
+                format!("ssl={console}"),
+                "console=ttyS0".into(),
+            ],
+            None => {
+                let mut v = vec!["ssl=pts".to_string(), "con=none".into()];
+                for i in 0..g.console_no.max(1) {
+                    v.push(format!("con{i}={console}"));
+                }
+                v
+            }
+        };
+        let series = kname
+            .strip_prefix("linux-")
+            .map(|r| {
+                let mut p = r.split('.');
+                format!("{}.{}", p.next().unwrap_or(""), p.next().unwrap_or(""))
+            })
+            .unwrap_or_default();
+        let has_console = |v: &[String]| v.iter().any(|a| a.starts_with("console="));
+        if series == "6.12" && g.init_system == "systemd" && !has_console(&console_args) {
+            console_args.push("console=tty0".into());
+        }
+        let console_journal = o.console_log.then(|| {
+            g.working_dir
+                .join(format!("{}-console.log", g.umid))
+        });
+        if let Some(j) = &console_journal {
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(j);
+            if has_console(&console_args) {
+                let mut v = vec!["ssl0=null,fd:1".to_string(), "console=ttyS0".into()];
+                if g.init_system == "systemd" {
+                    v.push("systemd.mask=serial-getty@ttyS0.service".into());
+                }
+                v.extend(console_args);
+                console_args = v;
+            }
+        }
+        args.extend(console_args);
+        if g.init_system == "systemd" {
+            args.push("systemd.mask=systemd-networkd-wait-online.service".into());
+            args.push("systemd.mask=getty.target".into());
+        }
+        let uml = Uml {
+            umid: g.umid.clone(),
+            ip42: ip42.clone(),
+            tap: tap.clone(),
+            swap,
+            kernel: g.kernel_file.clone(),
+            args,
+            env,
+            console_journal,
+            cow_copy: cow_source.map(|s| (s, g.cow_file.clone())),
+            process: None,
+            debug: o.debug,
+        };
+        make_hostfs_content(g, &ip42, &tap);
+        uml
+    }
+
+    /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel.
+    pub fn spawn(&mut self, sp: &Spawner) -> std::io::Result<()> {
+        if let Some((src, dst)) = &self.cow_copy {
+            system(&format!(
+                "cp --sparse=always {} {}",
+                quote(&src.display().to_string()),
+                quote(&dst.display().to_string())
+            ));
+        }
+        let redirection = if self.debug { "" } else { " 1>/dev/null 2>/dev/null" };
+        system(&format!("xhost +{}{redirection}", self.ip42));
+        let swap = self.swap.display().to_string();
+        system(&format!(
+            "dd if=/dev/zero bs=1024 seek={} count=1 of={}",
+            1024 * 1024,
+            quote(&swap)
+        ));
+        system(&format!(
+            "export PATH=$PATH:/sbin:/usr/sbin:/usr/local/sbin; mkswap {}",
+            quote(&swap)
+        ));
+        let stdout = match &self.console_journal {
+            Some(j) => std::fs::OpenOptions::new().append(true).open(j).ok(),
+            None => None,
+        };
+        let p = sp.spawn_full(
+            &self.kernel.display().to_string(),
+            &self.args,
+            &self.env,
+            stdout,
+        )?;
+        // Not in the oracle, whose GUI thread is slow enough to hide it: the device is
+        // declared `on' only once the kernel serves its mconsole (early in the boot), so a
+        // `stop' right after a `start' reaches it at the first try (quirk Q-28).
+        let t0 = std::time::Instant::now();
+        while p.is_alive()
+            && mconsole_socket(&self.umid).is_none()
+            && t0.elapsed() < Duration::from_secs_f64(MCONSOLE_READY_DEADLINE)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.process = Some(p);
+        Ok(())
+    }
+
+    fn cleanup(&self) {
+        system(&format!("rm -f {}", quote(&self.swap.display().to_string())));
+        destroy_tap(&self.tap);
+    }
+
+    /// `gracefully_terminate`: arm the deferred hierarchy kill (75 s), then `cad` (5 tries,
+    /// 1 s apart), else `halt` (3 tries, 2 s apart), else kill; wait for the end; clean up.
+    /// Blocking: call it without holding the session lock.
+    pub fn gracefully_terminate(&mut self) {
+        let Some(p) = self.process.take() else { return };
+        let pid = p.pid;
+        let start = starttime(pid);
+        let descendants = descendants_of(pid);
+        {
+            let p2 = p.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs_f64(UML_HIERARCHY_KILL_DEADLINE));
+                if p2.is_alive() && starttime(pid) == start {
+                    kill_descendants_then(pid);
+                }
+                for (d, t) in descendants {
+                    if starttime(d).is_some() && starttime(d) == t {
+                        unsafe {
+                            libc::kill(d as i32, libc::SIGKILL);
+                        }
+                    }
+                }
+            });
+        }
+        p.stop_monitoring();
+        let ok = mconsole_retry(&self.umid, "cad", 5, 1.0, 2.0)
+            || mconsole_retry(&self.umid, "halt", 3, 2.0, 2.0);
+        if !ok {
+            kill_descendants_then(pid);
+        }
+        while p.is_alive() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.cleanup();
+    }
+
+    /// `terminate` (poweroff): `sysrq e`, `sysrq i`, `halt`, then signals.
+    pub fn terminate(&mut self) {
+        let Some(p) = self.process.take() else { return };
+        let pid = p.pid;
+        p.stop_monitoring();
+        let _ = mconsole_retry(&self.umid, "sysrq e", 1, 1.0, 2.0);
+        let _ = mconsole_retry(&self.umid, "sysrq i", 1, 1.0, 2.0);
+        if !mconsole_retry(&self.umid, "halt", 1, 1.0, 2.0) {
+            kill_descendants_then(pid);
+        }
+        let allow = |secs: f64| {
+            let t0 = Instant::now();
+            while p.is_alive() && t0.elapsed().as_secs_f64() < secs {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        allow(2.0);
+        while p.is_alive() {
+            allow(2.0);
+            unsafe {
+                libc::kill(pid as i32, libc::SIGINT);
+            }
+            allow(2.0);
+            for _ in 0..5 {
+                if !p.is_alive() {
+                    break;
+                }
+                unsafe {
+                    libc::kill(pid as i32, libc::SIGKILL);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        self.cleanup();
+    }
+}
+
+/// The hostfs directory of a guest, written when its device is created.
+fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
+    let h = &g.hostfs;
+    let _ = std::fs::create_dir_all(h);
+    if let Some(r) = &g.relay_script {
+        if let Some(b) = r.file_name() {
+            let _ = std::fs::copy(r, h.join(b));
+        }
+    }
+    let rc = g
+        .rcfile_content
+        .clone()
+        .unwrap_or_else(|| "# Nothing to do this time\n".into());
+    let _ = std::fs::write(
+        h.join("marionnet-relay.rcfile"),
+        crate::ocaml::bytes_of_str(&rc),
+    );
+    for (b, c) in [
+        ("marionnet-relay.00-journal", RELAY_00),
+        ("marionnet-relay.zz-journal", RELAY_ZZ),
+        ("marionnet-report", REPORT),
+        ("marionnet-watch", WATCH),
+    ] {
+        let _ = std::fs::write(h.join(b), c);
+    }
+    let _ = std::fs::write(h.join("report_deadline"), format!("{GUEST_REPORT_DEADLINE}\n"));
+    let mut bp = vec![("x11_display_number".to_string(), guest_display_dot_screen())];
+    bp.push(("ethernet_interfaces_no".into(), g.ifaces.len().to_string()));
+    for (i, f) in g.ifaces.iter().enumerate() {
+        bp.extend(iface_bindings(i, f));
+    }
+    bp.extend([
+        ("ip42".to_string(), ip42.to_string()),
+        ("host_ipv4_address_eth42".into(), ip42.to_string()),
+        ("host_ipv6_address_eth42".into(), ipv6_of_tap(tap)),
+        ("hostname".into(), g.umid.clone()),
+        ("init_system".into(), g.init_system.clone()),
+    ]);
+    if g.ghostification == "netns" {
+        bp.push(("host_display_ip".into(), "172.23.0.254".into()));
+    }
+    let text: String = bp.iter().map(|(k, v)| format!("{k}='{v}'\n")).collect();
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o777)
+        .open(h.join("boot_parameters"))
+    {
+        let _ = f.write_all(&crate::ocaml::bytes_of_str(&text));
+    }
+}
+
+// ---- processes ---------------------------------------------------------------------------
+
+/// The start time of a process (`/proc/<pid>/stat`, field 22): identifies it against pid
+/// recycling.
+pub fn starttime(pid: u32) -> Option<u64> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = s.rsplit_once(')')?.1;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+fn ppid_of(pid: u32) -> Option<u32> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = s.rsplit_once(')')?.1;
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Every descendant of a process, with its start time.
+pub fn descendants_of(root: u32) -> Vec<(u32, Option<u64>)> {
+    let pids: Vec<u32> = std::fs::read_dir("/proc")
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let parents: Vec<(u32, u32)> = pids
+        .iter()
+        .filter_map(|&p| ppid_of(p).map(|pp| (p, pp)))
+        .collect();
+    let mut out: Vec<u32> = vec![];
+    let mut frontier = vec![root];
+    while let Some(x) = frontier.pop() {
+        for (p, pp) in &parents {
+            if *pp == x && !out.contains(p) {
+                out.push(*p);
+                frontier.push(*p);
+            }
+        }
+    }
+    out.into_iter().map(|p| (p, starttime(p))).collect()
+}
+
+/// `kill_descendants_then_myself`.
+pub fn kill_descendants_then(pid: u32) {
+    for _ in 0..2 {
+        for (d, _) in descendants_of(pid) {
+            unsafe {
+                libc::kill(d as i32, libc::SIGKILL);
+            }
+        }
+    }
+    unsafe {
+        libc::kill(pid as i32, libc::SIGKILL);
+    }
+}
+
+// ---- mconsole ----------------------------------------------------------------------------
+
+const MAGIC: u32 = 0xcafe_babe;
+const VERSION: u32 = 2;
+const MAX_DATA: usize = 512;
+const HEADER: usize = 12;
+static BIND_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub enum McError {
+    NoSocket,
+    NoAnswer,
+    Refused(String),
+    System(String),
+}
+
+fn mconsole_socket(umid: &str) -> Option<PathBuf> {
+    let mut c = vec![];
+    if let Ok(d) = std::env::var("UML_DIR") {
+        c.push(PathBuf::from(d).join(umid).join("mconsole"));
+    }
+    if let Ok(h) = std::env::var("HOME") {
+        c.push(PathBuf::from(h).join(".uml").join(umid).join("mconsole"));
+    }
+    c.push(PathBuf::from("/tmp/uml").join(umid).join("mconsole"));
+    c.into_iter().find(|p| p.exists())
+}
+
+/// `Mconsole.command`: one request, one (possibly multi-part) answer.
+pub fn mconsole(umid: &str, cmd: &str, timeout: f64) -> Result<String, McError> {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixDatagram};
+    let Some(path) = mconsole_socket(umid) else {
+        return Err(McError::NoSocket);
+    };
+    let n = BIND_COUNTER.fetch_add(1, Ordering::SeqCst) + 1;
+    let name = format!("marionnet-mconsole-{}-{n}", std::process::id());
+    let addr = SocketAddr::from_abstract_name(name.as_bytes())
+        .map_err(|e| McError::System(e.to_string()))?;
+    let sock = UnixDatagram::bind_addr(&addr).map_err(|e| McError::System(e.to_string()))?;
+    let mut req = vec![0u8; HEADER + MAX_DATA];
+    let len = cmd.len().min(MAX_DATA - 1);
+    req[0..4].copy_from_slice(&MAGIC.to_ne_bytes());
+    req[4..8].copy_from_slice(&VERSION.to_ne_bytes());
+    req[8..12].copy_from_slice(&(len as u32).to_ne_bytes());
+    req[HEADER..HEADER + len].copy_from_slice(&cmd.as_bytes()[..len]);
+    sock.send_to(&req, &path)
+        .map_err(|e| McError::System(format!("sendto: {e}")))?;
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout);
+    let mut failed = false;
+    let mut answer = String::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(McError::NoAnswer);
+        }
+        let _ = sock.set_read_timeout(Some(remaining));
+        let mut buf = vec![0u8; HEADER + MAX_DATA];
+        let got = match sock.recv(&mut buf) {
+            Ok(n) => n,
+            Err(_) => return Err(McError::NoAnswer),
+        };
+        if got < HEADER {
+            break;
+        }
+        let err = u32::from_ne_bytes(buf[0..4].try_into().unwrap_or([0; 4]));
+        let more = u32::from_ne_bytes(buf[4..8].try_into().unwrap_or([0; 4]));
+        let data = &buf[HEADER..got];
+        let stop = data.iter().position(|&b| b == 0).unwrap_or(data.len());
+        answer.push_str(&String::from_utf8_lossy(&data[..stop]));
+        failed |= err != 0;
+        if more == 0 {
+            break;
+        }
+    }
+    if failed {
+        Err(McError::Refused(answer))
+    } else {
+        Ok(answer)
+    }
+}
+
+/// `gracefully_terminate_with_mconsole`: up to `tries` attempts, `delay` apart.
+pub fn mconsole_retry(umid: &str, cmd: &str, tries: u32, delay: f64, timeout: f64) -> bool {
+    for _ in 0..tries {
+        if mconsole(umid, cmd, timeout).is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs_f64(delay));
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ip42_is_the_oracles_then_scales() {
+        assert_eq!(ip42_of_id(1), "172.23.0.1");
+        assert_eq!(ip42_of_id(253), "172.23.0.253");
+        assert_eq!(ip42_of_id(254), "172.23.1.1");
+        assert_eq!(ip42_of_id(507), "172.23.1.254");
+        assert_eq!(ip42_of_id(508), "172.23.2.1");
+    }
+
+    #[test]
+    fn netmasks() {
+        assert_eq!(netmask_of_cidr(24), "255.255.255.0");
+        assert_eq!(netmask_of_cidr(16), "255.255.0.0");
+        assert_eq!(netmask_of_cidr(0), "0.0.0.0");
+    }
+
+    #[test]
+    fn link_local() {
+        assert_eq!(
+            link_local_of_mac("02:04:06:11:22:33").unwrap(),
+            "fe80::0004:06ff:fe11:2233"
+        );
+    }
+}
