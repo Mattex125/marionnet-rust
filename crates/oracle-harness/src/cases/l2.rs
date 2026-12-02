@@ -19,9 +19,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 fn stub(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("fixtures/stubs")
-        .join(name)
+    crate::env::harness_dir().join("fixtures/stubs").join(name)
 }
 
 pub fn l2_opts() -> LaunchOpts {

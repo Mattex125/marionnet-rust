@@ -608,8 +608,7 @@ fn l3_11(ctx: &mut Ctx) -> R {
     ))?;
     let res = (|| -> R {
         let mut o = LaunchOpts::default();
-        let stub = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("fixtures/stubs/fake-lanbridge.sh");
+        let stub = crate::env::harness_dir().join("fixtures/stubs/fake-lanbridge.sh");
         o.extra_env.push((
             "MARIONNET_LANBRIDGE_SCRIPT".into(),
             stub.display().to_string(),
