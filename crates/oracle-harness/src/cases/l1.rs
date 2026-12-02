@@ -963,6 +963,277 @@ fn l1_16(ctx: &mut Ctx) -> R {
     let roundtrip = norm_snapshot(&o)?;
     ensure!(roundtrip == produced, "model changed by the oracle's save");
     ctx.golden("model", &produced)?;
+    // Reverse direction: the ORACLE produces the same project, the backend under test reads it,
+    // saves it, and the oracle reads that save back. No golden: the reference is the oracle's
+    // own snapshot.
+    let (o2, p2) = all_kinds(&oracle_ctx, "interop-reverse.mar")?;
+    play(
+        &o2,
+        "ifconfig-set m1 eth0 ipv4-address 10.2.0.1/24\ndefects-set c2 leftward loss 7",
+    )?;
+    save(&o2)?;
+    let reference = norm_snapshot(&o2)?;
+    o2.ok("close --no-save")?;
+    let (t, r) = open_fresh(ctx, &p2)?;
+    ensure!(
+        r.ok(),
+        "the backend refused the oracle's archive: {}",
+        r.raw
+    );
+    let read = norm_snapshot(&t)?;
+    if read != reference {
+        return fail(format!(
+            "model differs once the oracle's archive is opened by the backend:\n{}",
+            crate::suite::first_diff(
+                &serde_json::to_string_pretty(&reference).unwrap(),
+                &serde_json::to_string_pretty(&read).unwrap()
+            )
+        ));
+    }
+    save(&t)?;
+    t.ok("close --no-save")?;
+    let r = o2.ctl(&format!("open {} --timeout=60", p2.display()))?;
+    ensure!(
+        r.ok(),
+        "the oracle refused the backend's re-save: {}",
+        r.raw
+    );
+    ensure!(
+        norm_snapshot(&o2)? == reference,
+        "model changed by the backend's save of the oracle's archive"
+    );
+    Ok(())
+}
+
+/// The same context, with the oracle as backend.
+fn oracle_ctx_of(ctx: &Ctx) -> Ctx {
+    Ctx {
+        env: ctx.env.clone(),
+        backend: crate::session::Backend::Oracle,
+        mode: ctx.mode,
+        case_id: ctx.case_id,
+        golden_dir: ctx.golden_dir.clone(),
+        notes: vec![],
+        goldens_checked: 0,
+    }
+}
+
+/// What an archive says, for a semantic comparison between two writers: every JSON document
+/// (volatile fields masked, treeview rows as association lists), the rc files by owner, the
+/// archive's entries. Names the writers draw at random (MACs, rc files, COW files) are
+/// alpha-renamed in one pass.
+fn archive_semantics(m: &crate::mar::Mar, s: &Session) -> Result<Value, Fault> {
+    let mut n = normalizer(s);
+    let docs = mar_documents(m, &mut n)?;
+    let net = m.json("netmodel/network.json")?;
+    let mut rc = serde_json::Map::new();
+    for c in xforest(&net).map_err(Fault::Fail)?[0].children.iter() {
+        for (k, v) in &c.attrs {
+            if k.ends_with("_file") {
+                rc.insert(
+                    format!("{}/{}", c.attr("name").unwrap_or("?"), k),
+                    json!(m.text(&format!("states/{v}"))),
+                );
+            }
+        }
+    }
+    let mut entries: Vec<String> = m.listing().into_iter().map(|e| n.string(&e)).collect();
+    entries.sort();
+    Ok(json!({"documents": docs, "rc_files": rc, "entries": entries}))
+}
+
+fn compare(what: &str, want: &Value, got: &Value) -> R {
+    if want == got {
+        return Ok(());
+    }
+    fail(format!(
+        "{what}:\n{}",
+        crate::suite::first_diff(
+            &serde_json::to_string_pretty(want).unwrap(),
+            &serde_json::to_string_pretty(got).unwrap()
+        )
+    ))
+}
+
+/// Projects of the interoperability matrix: a name, a script, and whether the archive is
+/// then retouched by a third-party tool (non-UTF-8 label, foreign drawing options).
+fn interop_fixtures() -> Vec<(String, String, bool)> {
+    let edits = "\
+ifconfig-set m1 eth0 ipv4-address 10.0.0.1/24
+ifconfig-set m1 eth0 ipv4-gateway 10.0.0.254
+ifconfig-set m1 eth1 ipv6-address fc00::1/64
+ifconfig-set m1 eth1 ipv6-gateway fc00::ff
+ifconfig-set m1 eth0 mtu 1400
+ifconfig-set r1 port1 ipv4-address 172.16.0.1/16
+ifconfig-set r1 port0 ipv4-address 10.9.0.1/8
+defects-set m1 eth0 inward loss 12.5
+defects-set m1 eth1 outward maximum-delay-ms 40
+defects-set s1 port2 outward minimum-delay-ms 30
+defects-set c1 leftward flipped-bits 0.5
+defects-set c4 rightward duplication 3
+rc-set m1 ip addr add 10.0.0.1/24 dev eth0 --enable
+rc-set s1 port/create 5 --enable
+rc-set r1 --field=ospf router ospf --terminal
+rc-set r1 --field=bgp --unselect
+rc-set r1 echo unix --disable
+set m2 memory 96
+set m2 console_no 3
+set m2 terminal X NEST
+set g1 network_address 10.0.8.0";
+    let structural = "\
+add machine m1 --ports=3
+add switch s1 --ports=6
+add router r1
+connect c1 m1:eth0 s1:port1
+connect c2 r1:port0 s1:port2 --crossover
+rename m1 alpha
+set alpha port_no 5
+set s1 port_no 8
+set r1 port_no 6
+del c2
+add hub h1
+connect c3 r1:port0 h1:port1
+del s1
+add machine m2 --distrib=debian-wheezy-08367 --memory=80
+set alpha label renamed one
+set alpha distrib guignol-18474
+add nat_bridge nb1
+add nat_bridge nb2
+set nb2 ipv6_address fd00:5::1/64
+set nb1 ipv6_enabled true
+add world_gateway g1 --network_address=10.0.7.0 --dhcp_enabled=false
+add world_bridge wb1 --ports=2
+add cloud k1 --label=sky
+connect c4 k1:port0 alpha:eth4
+connect c5 k1:port1 wb1:port2";
+    let mut v = vec![
+        (
+            "all-kinds-edited".to_string(),
+            format!("{ALL_KINDS}\n{edits}"),
+            false,
+        ),
+        ("structural".to_string(), structural.to_string(), false),
+        ("retouched".to_string(), ALL_KINDS.to_string(), true),
+    ];
+    for seed in 1..=12u64 {
+        v.push((format!("seed-{seed}"), random_topology(seed), false));
+    }
+    v
+}
+
+/// Build a fixture in `p` (its own session), as `name.mar` in its work directory, and return
+/// the archive path, the model and the archive's semantics as the producer leaves them.
+fn produce(
+    p: &Session,
+    name: &str,
+    script: &str,
+    retouch: bool,
+) -> Result<(PathBuf, Value, Value), Fault> {
+    let path = new_project(p, &format!("{name}.mar"))?;
+    play(p, script)?;
+    if let Ok(h) = p.ok("history") {
+        if let Some(cow) = h.json["rows"][0]["fields"]["File name"].as_str() {
+            p.ok(&format!("history-set {cow} comment set by {name}"))?;
+        }
+    }
+    save(p)?;
+    let path = if retouch {
+        p.ok("close --no-save")?;
+        let raw = mar_path(p, &format!("{name}-raw.mar"));
+        std::fs::rename(&path, &raw)?;
+        rewrite_mar(p, &raw, &path, |root| {
+            edit_json(&root.join("netmodel/network.json"), |v| {
+                for (c, val) in [
+                    ("m2", json!({"b64": "//5B"})),
+                    ("h1", json!({"b64": "aHViIMOp"})),
+                ] {
+                    if let Some(m) = component_mut(v, c) {
+                        for a in m["attrs"].as_array_mut().unwrap() {
+                            if a[0] == "label" {
+                                a[1] = val.clone();
+                            }
+                        }
+                    }
+                }
+            })?;
+            edit_json(&root.join("netmodel/dotoptions.json"), |v| {
+                for a in v["roots"][0]["attrs"].as_array_mut().unwrap() {
+                    let k = a[0].as_str().unwrap_or("").to_string();
+                    match k.as_str() {
+                        "iconsize" => a[1] = json!("small"),
+                        "rankdir" => a[1] = json!("LR"),
+                        "nodesep" => a[1] = json!("1."),
+                        "inverted_cable_names" => a[1] = json!("c2 c5"),
+                        _ => {}
+                    }
+                }
+            })
+        })?;
+        let r = p.ctl(&format!("open {} --timeout=60", path.display()))?;
+        ensure!(
+            r.ok(),
+            "{name}: the producer refused its retouched archive: {}",
+            r.raw
+        );
+        save(p)?;
+        path
+    } else {
+        path
+    };
+    let model = norm_snapshot(p)?;
+    let sem = archive_semantics(&read_mar(&path)?, p)?;
+    p.ok("close --no-save")?;
+    Ok((path, model, sem))
+}
+
+// L1-20 — interoperability matrix (Phase 1 decision 3, both directions): every fixture is
+// built by one backend and read by the other, then written back by the reader and read again
+// by the writer. At each hop the model must be the same, and the reader's save must say the
+// same thing as the writer's archive (documents, rc files, entries). Against the oracle alone
+// both ends are the oracle: the case then proves that the comparison itself is stable.
+fn l1_20(ctx: &mut Ctx) -> R {
+    let octx = oracle_ctx_of(ctx);
+    let ours = ctx.launch_default()?;
+    let oracle = octx.launch_default()?;
+    for (name, script, retouch) in interop_fixtures() {
+        for (dir, (prod, cons)) in [
+            ("backend→oracle", (&ours, &oracle)),
+            ("oracle→backend", (&oracle, &ours)),
+        ] {
+            let tag = format!("{name} [{dir}]");
+            let (path, model, sem) = produce(prod, &name, &script, retouch)?;
+            // hop 1: the consumer reads the producer's archive
+            let r = cons.ctl(&format!("open {} --timeout=60", path.display()))?;
+            ensure!(r.ok(), "{tag}: the consumer refused the archive: {}", r.raw);
+            compare(
+                &format!("{tag}: model read by the consumer"),
+                &model,
+                &norm_snapshot(cons)?,
+            )?;
+            // hop 2: the consumer writes it back
+            save(cons)?;
+            let resaved = archive_semantics(&read_mar(&path)?, cons)?;
+            compare(
+                &format!("{tag}: archive re-written by the consumer"),
+                &sem,
+                &resaved,
+            )?;
+            cons.ok("close --no-save")?;
+            // hop 3: the producer reads the consumer's archive
+            let r = prod.ctl(&format!("open {} --timeout=60", path.display()))?;
+            ensure!(
+                r.ok(),
+                "{tag}: the producer refused the consumer's archive: {}",
+                r.raw
+            );
+            compare(
+                &format!("{tag}: model read back by the producer"),
+                &model,
+                &norm_snapshot(prod)?,
+            )?;
+            prod.ok("close --no-save")?;
+        }
+    }
     Ok(())
 }
 
@@ -1468,6 +1739,14 @@ pub static CASES: &[Case] = &[
         needs: &[],
         timeout: Duration::from_secs(240),
         run: l1_19,
+    },
+    Case {
+        id: "L1-20",
+        level: Level::L1,
+        title: "interoperability matrix: 15 projects, both directions, three hops",
+        needs: &[],
+        timeout: Duration::from_secs(900),
+        run: l1_20,
     },
     Case {
         id: "L1-18",

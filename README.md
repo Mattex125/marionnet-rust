@@ -42,6 +42,7 @@ bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt
 |---|---|---|
 | 3.1 | `.mar` v3 persistence (`marionnet_core::persist`) | L1-19 |
 | 3.2 | network model, treeviews, project life cycle, and the `--control-socket` server with the oracle's 44 verbs and error texts (`marionnet-rs`) | **L1 green on both backends** |
+| 3.3 | bidirectional `.mar` interoperability: L1-16 both ways, and the L1-20 matrix (15 projects × 2 directions × 3 hops, models and archive contents compared) | L1-16, L1-20 |
 | next | simulation level (UML guests, VDE, NAT/LAN bridges) | L2, L3 |
 
 Until the simulation level lands, `marionnet-rs` refuses explicitly whatever would start a
