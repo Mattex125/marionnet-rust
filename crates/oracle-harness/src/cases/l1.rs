@@ -124,13 +124,35 @@ fn l1_01(ctx: &mut Ctx) -> R {
     for (name, edit) in variants {
         let p = mar_path(&s, &format!("{name}.mar"));
         rewrite_mar(&s, &base, &p, |r| edit(r))?;
+        let _ = s.ctl("notifications --clear");
         let r = s.ctl(&format!("open {} --timeout=60", p.display()))?;
+        // When the network file is refused, the oracle closes the project ASYNCHRONOUSLY: under
+        // load its reply to `open' may be computed before that close (ok:true) or after it
+        // (ok:false, "no active project after opening"). The settled state is what is stable:
+        // wait for it, and record the reply's verdict only when the project really opened.
+        let mut st = s.ok("status")?;
+        let t0 = std::time::Instant::now();
+        while st.json["active"] == true && !r.ok() && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(200));
+            st = s.ok("status")?;
+        }
+        std::thread::sleep(Duration::from_millis(500));
         let st = s.ok("status")?;
         let ls = s.ctl("ls")?;
+        let titles: Vec<Value> = s.ok("notifications")?.json["notifications"]
+            .as_array()
+            .map(|a| a.iter().map(|x| x["title"].clone()).collect())
+            .unwrap_or_default();
+        let opened = st.json["active"] == true;
         let mut n = normalizer(&s);
         observed.insert(
             name.into(),
-            n.json(&json!({"open": r.json, "status_active": st.json["active"], "nodes": ls.json.get("count")})),
+            n.json(&json!({
+                "open": if opened { r.json.clone() } else { json!("<refused>") },
+                "status_active": st.json["active"],
+                "nodes": ls.json.get("count"),
+                "notification_titles": titles,
+            })),
         );
         let _ = s.ctl("close --no-save");
     }
@@ -1210,6 +1232,90 @@ fn l1_18(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L1-19 — the persistence layer of marionnet-core against the oracle, both ways: an archive
+// written by the producing backend is read by `marionnet_core::persist`, every document must
+// decode to the same JSON, is rewritten with the core's own formatting and `tar` call, and the
+// ORACLE must open the rewritten archive with exactly the same model. No golden: the rewritten
+// files come from Rust, and goldens come from the oracle only.
+fn l1_19(ctx: &mut Ctx) -> R {
+    use marionnet_core::persist::mar::{self, Documents, ProjectPaths};
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    play(&s, "ifconfig-set m1 eth0 ipv4-address 10.3.0.1/24\nifconfig-set m1 eth1 ipv6-address fc00::1/64\ndefects-set c2 leftward loss 7\ndefects-set s1 port2 inward duplication 3")?;
+    save(&s)?;
+    s.ok("close --no-save")?;
+    let scratch = s.dir.join("core");
+    let (wd_in, wd_out) = (scratch.join("in"), scratch.join("out"));
+    std::fs::create_dir_all(&wd_in)?;
+    std::fs::create_dir_all(&wd_out)?;
+    let root = mar::extract(&base, &wd_in)
+        .map_err(|e| Fault::Fail(format!("core cannot unpack the oracle's archive: {e}")))?;
+    let paths_in = ProjectPaths::new(&wd_in, &root);
+    let docs = Documents::load(&paths_in)
+        .map_err(|e| Fault::Fail(format!("core cannot read the oracle's documents: {e}")))?;
+    // Rewrite: the whole project tree (rc files, hostfs…), with every document re-encoded.
+    sh(&format!(
+        "cp -a '{}' '{}'",
+        paths_in.root.display(),
+        wd_out.display()
+    ))?;
+    let paths_out = ProjectPaths::new(&wd_out, &root);
+    docs.save(&paths_out).map_err(|e| Fault::Fail(e.0))?;
+    let a = read_mar(&base)?;
+    for (f, p) in [
+        ("netmodel/network.json", paths_out.network()),
+        ("netmodel/dotoptions.json", paths_out.dotoptions()),
+        ("states/ifconfig.json", paths_out.ifconfig()),
+        (
+            "states/ifconfig-counters.json",
+            paths_out.ifconfig_counters(),
+        ),
+        ("states/defects.json", paths_out.defects()),
+        ("states/states-forest.json", paths_out.states_forest()),
+        ("states/texts.json", paths_out.texts()),
+    ] {
+        let ours: Value = serde_json::from_slice(&std::fs::read(&p)?)?;
+        ensure!(
+            ours == a.json(f)?,
+            "{f}: the core's rewrite is not the same JSON value"
+        );
+    }
+    let rewritten = mar_path(&s, "rewritten.mar");
+    mar::create(&rewritten, &wd_out, &root, &[]).map_err(|e| Fault::Fail(e.0))?;
+    crate::session::chown_tree(&rewritten, s.env());
+    // Consumer: always the oracle.
+    let oracle_ctx = Ctx {
+        env: ctx.env.clone(),
+        backend: crate::session::Backend::Oracle,
+        mode: ctx.mode,
+        case_id: ctx.case_id,
+        golden_dir: ctx.golden_dir.clone(),
+        notes: vec![],
+        goldens_checked: 0,
+    };
+    let o = oracle_ctx.launch_default()?;
+    open_ok(&o, &base)?;
+    let reference = norm_snapshot(&o)?;
+    o.ok("close --no-save")?;
+    open_ok(&o, &rewritten)?;
+    let reopened = norm_snapshot(&o)?;
+    if reopened != reference {
+        return fail(format!(
+            "the oracle sees another model in the core's archive:\n{}",
+            crate::suite::first_diff(
+                &serde_json::to_string_pretty(&reference).unwrap(),
+                &serde_json::to_string_pretty(&reopened).unwrap()
+            )
+        ));
+    }
+    save(&o)?;
+    let b = read_mar(&rewritten)?;
+    ensure!(
+        b.version().as_deref() == Some("v3"),
+        "the oracle did not keep v3"
+    );
+    Ok(())
+}
+
 pub static CASES: &[Case] = &[
     Case {
         id: "L1-00",
@@ -1354,6 +1460,14 @@ pub static CASES: &[Case] = &[
         needs: &[],
         timeout: Duration::from_secs(600),
         run: l1_17,
+    },
+    Case {
+        id: "L1-19",
+        level: Level::L1,
+        title: "marionnet-core persistence: oracle archive → core rewrite → oracle reads the same model",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l1_19,
     },
     Case {
         id: "L1-18",
