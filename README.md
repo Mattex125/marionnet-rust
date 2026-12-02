@@ -43,11 +43,12 @@ bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt
 | 3.1 | `.mar` v3 persistence (`marionnet_core::persist`) | L1-19 |
 | 3.2 | network model, treeviews, project life cycle, and the `--control-socket` server with the oracle's 44 verbs and error texts (`marionnet-rs`) | **L1 green on both backends** |
 | 3.3 | bidirectional `.mar` interoperability: L1-16 both ways, and the L1-20 matrix (15 projects × 2 directions × 3 hops, models and archive contents compared) | L1-16, L1-20 |
-| next | simulation level (UML guests, VDE, NAT/LAN bridges) | L2, L3 |
+| 3.4 | simulation level, VDE part: spawner (`setpriv --pdeathsig KILL`), switches, hubs, clouds, world gateways (`vde_switch`, hublets, `wirefilter`, `slirpvde`), cables, defects, suspend/resume, unexpected deaths, `switch-info` | L2-01..06, L2-16, L2-17, L2-20 |
+| next | UML machines and routers (3.5), NAT/LAN bridges through the gates (3.6), end to end (3.7) | other L2, L3 |
 
-Until the simulation level lands, `marionnet-rs` refuses explicitly whatever would start a
-process (`start`, `start-all`, `history-start`, a cable `resume`, and `report`/`exec` on a
-running guest), with the error code `internal`; every other verb answers as the oracle does.
+Switches, hubs, clouds, world gateways and cables run for real. Until UML machines, routers
+and bridges are ported, starting one of them (`start`, `start-all`, `history-start`) is
+refused explicitly with the error code `internal`; every other verb answers as the oracle does.
 
 ```bash
 cargo build --release

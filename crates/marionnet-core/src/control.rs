@@ -7,12 +7,13 @@
 //! decision 1). The JSON is written the way the oracle writes it: no blanks, strings escaped
 //! for `"`, `\`, the C0 controls only, every other byte as is, floats as `%.3f`.
 
+use crate::life::{self, SimState, Task};
 use crate::model::{Kind, Network, KNOWN_KINDS, RECONNECTION_DELAY};
 use crate::ocaml::{self, now, q, Exn};
 use crate::project::{Notification, State};
 use crate::treeview::{defects_edit_side_effects, slug_of_header, Item, Row, Treeview, Verdict};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 // ---- JSON ----------------------------------------------------------------------------
@@ -357,7 +358,7 @@ pub fn parse_request(line: &str) -> Option<Result<Request, String>> {
 // ---- the server state --------------------------------------------------------------------
 
 pub struct Server {
-    pub state: Mutex<State>,
+    pub state: Arc<Mutex<State>>,
     exec_counter: std::sync::atomic::AtomicU64,
 }
 
@@ -374,9 +375,41 @@ const MAX_JOURNAL_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_RC_BYTES: u64 = 1024 * 1024;
 
 impl Server {
-    pub fn new(state: State) -> Server {
+    /// The server, with its runtime: the spawner, the task runner (one task at a time, as
+    /// the oracle's) and the death monitor.
+    pub fn new(mut state: State) -> Server {
+        let (death_tx, death_rx) = std::sync::mpsc::channel::<u32>();
+        let (task_tx, task_rx) = std::sync::mpsc::channel::<Task>();
+        state.sim = Some(SimState {
+            spawner: Arc::new(crate::sim::Spawner::new(death_tx)),
+            blinker: crate::sim::Blinker::start(&mut state.net.rng),
+            nodes: Default::default(),
+            cables: Default::default(),
+            runner: task_tx,
+        });
+        let state = Arc::new(Mutex::new(state));
+        let st = state.clone();
+        std::thread::Builder::new()
+            .name("task-runner".into())
+            .spawn(move || {
+                while let Ok(t) = task_rx.recv() {
+                    let mut g = st.lock().unwrap_or_else(|p| p.into_inner());
+                    t(&mut g);
+                }
+            })
+            .expect("the task runner starts");
+        let st = state.clone();
+        std::thread::Builder::new()
+            .name("death-monitor".into())
+            .spawn(move || {
+                while let Ok(pid) = death_rx.recv() {
+                    let mut g = st.lock().unwrap_or_else(|p| p.into_inner());
+                    life::on_death(&mut g, pid);
+                }
+            })
+            .expect("the death monitor starts");
         Server {
-            state: Mutex::new(state),
+            state,
             exec_counter: std::sync::atomic::AtomicU64::new(0),
         }
     }
@@ -664,6 +697,9 @@ impl Server {
         if rc_file_fields(&fields).iter().any(|f| f == field) {
             return bad(format!("the field {} names the file holding a startup configuration: writing it would replace the script by the content of another file. The script itself is written by rc-set; the neighbouring booleans (_active…) are ordinary fields", q(field)));
         }
+        if let Some(r) = forbidden_unless_modifiable(&st, name, "modified") {
+            return r;
+        }
         let node = st.net.node_index(name);
         if field == "name" || field == "port_no" {
             let Some(i) = node else {
@@ -720,14 +756,22 @@ impl Server {
         let Some((kind, _)) = st.net.fields_of(name) else {
             return unknown_node(name);
         };
+        if let Some(r) = forbidden_unless_modifiable(&st, name, "deleted") {
+            return r;
+        }
         let doomed = if st.net.node_index(name).is_some() {
             st.net.cables_of(name)
         } else {
             vec![]
         };
         if st.net.node_index(name).is_some() {
+            life::destroy_node(&mut st, name);
+            for c in &doomed {
+                life::destroy_cable(&mut st, c);
+            }
             st.net.destroy_node(name);
         } else {
+            life::destroy_cable(&mut st, name);
             st.net.destroy_cable(name);
         }
         st.changed();
@@ -941,6 +985,9 @@ impl Server {
         {
             Err(e) => bad(format!("connecting {} failed: {e}", q(name))),
             Ok(c) => {
+                if st.net.cables[c].alive == 3 {
+                    life::startup_cable(&mut st, name);
+                }
                 let correct = st.net.cable_is_correct(&st.net.cables[c]);
                 let fields = st.net.fields_of(name).map(|(_, f)| f).unwrap_or_default();
                 ok(fields![
@@ -1101,6 +1148,9 @@ impl Server {
         let before = rc_state_of(&target, &contents, &fields);
         if !target.service && (select.is_some() || terminal.is_some()) {
             return bad(format!("--select/--unselect and --terminal/--no-terminal apply to a service startup configuration (a Quagga tab of a router); {} is a plain one", q(&target.public)));
+        }
+        if let Some(r) = forbidden_unless_modifiable(&st, name, "modified") {
+            return r;
         }
         let ((was_enabled, was_content), before_service) = before.clone();
         let new_content = content.clone().unwrap_or_else(|| was_content.clone());
@@ -1409,6 +1459,17 @@ impl Server {
         if let Some(v) = tv.constraints_verdict(&new_row) {
             return verdict_reply(v, &value);
         }
+        let running = if is_cable {
+            None
+        } else {
+            st.net
+                .node_index(&target)
+                .map(|i| st.net.nodes[i].state)
+                .filter(|s| s.can_gracefully_shutdown())
+        };
+        if let (Some(s), None) = (running, restart) {
+            return err("restart_choice_required", format!("{} is {}: the GUI asks here whether to reboot it, so the script must say --restart or --no-restart", q(&target), s.script_name()));
+        }
         st.net
             .defects
             .set_field(&drow.id, header, Item::Str(value.clone()));
@@ -1417,12 +1478,21 @@ impl Server {
         st.changed();
         let applied = if is_cable {
             match st.net.cable_index(&target) {
-                Some(c) if !st.net.cables[c].reconnection_in_flight() => {
+                Some(c)
+                    if st.net.cables[c].is_connected()
+                        && !st.net.cables[c].reconnection_in_flight() =>
+                {
                     st.net.cables[c].reconnect_at = Some(now() + RECONNECTION_DELAY);
+                    let (a, b) = (target.clone(), target.clone());
+                    life::enqueue(&st, Box::new(move |st| life::disconnect_cable(st, &a)));
+                    life::enqueue(&st, Box::new(move |st| life::connect_cable(st, &b)));
                     true
                 }
                 _ => false,
             }
+        } else if running.is_some() && restart == Some(true) {
+            life::gracefully_restart(&st, &target);
+            true
         } else {
             false
         };
@@ -1675,6 +1745,11 @@ impl Server {
             return Err(err_with("unsaved_changes", "the project has unsaved changes: pass --save or --no-save to say what to do with them", extra(st)));
         }
         let want_save = policy == Some(true);
+        // `shutdown_everything`, then the save
+        let names: Vec<String> = st.net.nodes.iter().map(|n| n.name.clone()).collect();
+        for n in names {
+            life::shutdown_node(st, &n);
+        }
         if want_save && (st.save_project(None).is_err() || !st.saved()) {
             return Err(err_with(
                 "internal",
@@ -1739,6 +1814,17 @@ impl Server {
             let e = extra(&st);
             return err_with("no_active_project", "no project is open", e);
         }
+        let running: Vec<String> = st
+            .net
+            .nodes
+            .iter()
+            .filter(|n| n.state.can_gracefully_shutdown() || n.state.can_resume())
+            .map(|n| n.name.clone())
+            .collect();
+        if !running.is_empty() {
+            let x = extra(&st);
+            return err_with("components_running", format!("the project cannot be written while components are on or sleeping ({}): their disks would be archived in mid-flight. Stop them first, or use \"close --save\", which shuts everything down and then saves.", running.join(", ")), x);
+        }
         if let Err(e) = st.save_project(filename.as_deref().map(Path::new)) {
             let x = extra(&st);
             return err_with("internal", e, x);
@@ -1792,19 +1878,61 @@ impl Server {
             return bad(format!("{action} expects the name of a component"));
         }
         let st = self.st();
+        let accepted = || {
+            ok(fields![
+                "component" => js(name),
+                "action" => js(action),
+                "accepted" => J::B(true),
+                "beyond_gui" => J::B(BEYOND_GUI.contains(&action)),
+            ])
+        };
+        let forbidden = |state: &str| {
+            err(
+                "forbidden_transition",
+                format!("{} cannot {action} from state {}", q(name), q(state)),
+            )
+        };
         if let Some(i) = st.net.node_index(name) {
             let n = &st.net.nodes[i];
-            let state = n.state.script_name();
-            return match action {
-                "start" => not_simulated(name),
-                _ => err(
-                    "forbidden_transition",
-                    format!("{} cannot {action} from state {}", q(name), q(state)),
-                ),
+            let s = n.state;
+            let allowed = match action {
+                "start" => s.can_startup(),
+                "stop" | "restart" => s.can_gracefully_shutdown(),
+                "suspend" => s.can_suspend(),
+                "resume" => s.can_resume(),
+                _ => s.can_gracefully_shutdown(), // poweroff
             };
+            if !allowed {
+                return forbidden(s.script_name());
+            }
+            if !life::supported(n.kind) {
+                return not_simulated(name);
+            }
+            let who = name.to_string();
+            let task: Task = match action {
+                "start" => Box::new(move |st| {
+                    let ok = st
+                        .net
+                        .node_index(&who)
+                        .map(|i| st.net.nodes[i].state.can_startup());
+                    if ok == Some(true) {
+                        life::startup_node(st, &who)
+                    }
+                }),
+                "stop" | "poweroff" => Box::new(move |st| life::shutdown_node(st, &who)),
+                "suspend" => Box::new(move |st| life::suspend_node(st, &who)),
+                "resume" => Box::new(move |st| life::resume_node(st, &who)),
+                _ => {
+                    life::gracefully_restart(&st, name);
+                    return accepted();
+                }
+            };
+            life::enqueue(&st, task);
+            return accepted();
         }
         if let Some(c) = st.net.cable_index(name) {
             let connected = st.net.cables[c].is_connected();
+            let state = st.net.cables[c].state.script_name();
             return match action {
                 "suspend" | "resume" => {
                     let can = if action == "suspend" {
@@ -1812,14 +1940,17 @@ impl Server {
                     } else {
                         !connected
                     };
-                    if can {
-                        not_simulated(name)
-                    } else {
-                        err(
-                            "forbidden_transition",
-                            format!("{} cannot {action} from state {}", q(name), q("off")),
-                        )
+                    if !can {
+                        return forbidden(state);
                     }
+                    let who = name.to_string();
+                    let task: Task = if action == "suspend" {
+                        Box::new(move |st| life::disconnect_cable(st, &who))
+                    } else {
+                        Box::new(move |st| life::connect_cable(st, &who))
+                    };
+                    life::enqueue(&st, task);
+                    accepted()
                 }
                 _ => bad(format!(
                     "the action {} does not apply to {} (kind cable)",
@@ -1833,18 +1964,35 @@ impl Server {
 
     fn cmd_transition_all(&self, action: &str) -> Reply {
         let st = self.st();
-        let selected = if action == "start-all" {
-            st.net.nodes.len()
-        } else {
-            0
-        };
-        if selected > 0 {
+        let selected: Vec<(String, Kind)> = st
+            .net
+            .nodes
+            .iter()
+            .filter(|n| {
+                if action == "start-all" {
+                    n.state.can_startup()
+                } else {
+                    n.state.can_gracefully_shutdown()
+                }
+            })
+            .map(|n| (n.name.clone(), n.kind))
+            .collect();
+        if action == "start-all" && selected.iter().any(|(_, k)| !life::supported(*k)) {
             return not_simulated("start-all");
+        }
+        for (name, _) in &selected {
+            let who = name.clone();
+            let task: Task = if action == "start-all" {
+                Box::new(move |st| life::startup_node(st, &who))
+            } else {
+                Box::new(move |st| life::shutdown_node(st, &who))
+            };
+            life::enqueue(&st, task);
         }
         ok(fields![
             "action" => js(action),
             "accepted" => J::B(true),
-            "count" => J::I(selected as i64),
+            "count" => J::I(selected.len() as i64),
         ])
     }
 
@@ -1853,7 +2001,9 @@ impl Server {
         if let Some(i) = st.net.node_index(name) {
             return Some(st.net.nodes[i].state.script_name().to_string());
         }
-        st.net.cable_index(name).map(|_| "off".to_string())
+        st.net
+            .cable_index(name)
+            .map(|c| st.net.cables[c].state.script_name().to_string())
     }
 
     fn cmd_wait(&self, name: &str, state: Option<String>, wait_timeout: f64) -> Reply {
@@ -2055,7 +2205,47 @@ impl Server {
             if n.kind != Kind::Switch {
                 return bad(format!("{} is a {}: switch-info applies to a switch, the only kind Marionnet gives a management socket — a hub runs the very same vde_switch without one, and a machine or a router answers by writing (see log)", q(name), n.kind.name()));
             }
-            return bad(format!("{} is {}: these tables are the memory of a running vde_switch and exist nowhere else — start it (or resume it) and ask again. What it did say at startup outlives it, though: see log {name}", q(name), n.state.script_name()));
+            let Some(socket) = life::management_socket(&st, name) else {
+                return bad(format!("{} is {}: these tables are the memory of a running vde_switch and exist nowhere else — start it (or resume it) and ask again. What it did say at startup outlives it, though: see log {name}", q(name), n.state.script_name()));
+            };
+            drop(st);
+            let tables: Vec<&str> = match &table {
+                Some(t) => vec![t.as_str()],
+                None => SWITCH_TABLES.to_vec(),
+            };
+            return match crate::sim::ask_snapshot(&socket, &tables) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    err(
+                        "timeout",
+                        format!(
+                            "{} did not answer on its management socket ({}) within {:.1}s",
+                            q(name),
+                            socket.display(),
+                            crate::sim::VDE_ANSWER_TIMEOUT
+                        ),
+                    )
+                }
+                Err(e) => err(
+                    "internal",
+                    format!(
+                        "the exchange with the vde_switch of {} ({}) failed: {}",
+                        q(name),
+                        socket.display(),
+                        crate::sim::io_exn(&e)
+                    ),
+                ),
+                Ok(ts) => ok(fields![
+                    "component" => js(name),
+                    "socket" => js(socket.display().to_string()),
+                    "tables" => J::L(ts.iter().map(json_of_vde_table).collect()),
+                    "available" => jlist_str(&SWITCH_TABLES),
+                ]),
+            };
         }
         if st.net.cable_index(name).is_some() {
             return bad(format!("{} is a cable: switch-info applies to a switch, the only kind Marionnet gives a management socket — a hub runs the very same vde_switch without one, and a machine or a router answers by writing (see log)", q(name)));
@@ -2118,6 +2308,22 @@ impl Server {
 }
 
 // ---- helpers -------------------------------------------------------------------------
+
+/// `Co_forbidden`: a node that runs cannot be modified nor deleted.
+fn forbidden_unless_modifiable(st: &State, name: &str, participle: &str) -> Option<Reply> {
+    let i = st.net.node_index(name)?;
+    let s = st.net.nodes[i].state;
+    (!s.can_modify()).then(|| {
+        err(
+            "forbidden_transition",
+            format!(
+                "{} cannot be {participle} in state {}",
+                q(name),
+                q(s.script_name())
+            ),
+        )
+    })
+}
 
 /// The simulation level (starting UML guests, VDE processes, …) is the next step of the
 /// port: until it lands, an action that would start something is refused explicitly.
@@ -2193,6 +2399,8 @@ fn set_structural(
     let name = n.name.clone();
     let apply = |st: &mut State, new_name: &str, port_no: i64| -> Reply {
         st.changed();
+        // `update_with` destroys the simulated device first
+        life::destroy_node(st, &name);
         match st.net.update_structural(i, new_name, port_no) {
             Err(e) => bad(format!(
                 "the model refused {} = {}: {e}",
@@ -2420,20 +2628,20 @@ impl Elig {
 }
 
 fn elig_node(n: &crate::model::Node) -> Elig {
-    let off = true;
+    let s = n.state;
     Elig {
         name: n.name.clone(),
         kind: n.kind.name(),
-        state: n.state.script_name(),
+        state: s.script_name(),
         can: vec![
-            ("set", off),
-            ("del", off),
-            ("start", off),
-            ("stop", false),
-            ("suspend", false),
-            ("resume", false),
-            ("poweroff", false),
-            ("restart", false),
+            ("set", s.can_modify()),
+            ("del", s.can_modify()),
+            ("start", s.can_startup()),
+            ("stop", s.can_gracefully_shutdown()),
+            ("suspend", s.can_suspend()),
+            ("resume", s.can_resume()),
+            ("poweroff", s.can_gracefully_shutdown()),
+            ("restart", s.can_gracefully_shutdown()),
         ],
     }
 }
@@ -2443,7 +2651,7 @@ fn elig_cable(c: &crate::model::Cable) -> Elig {
     Elig {
         name: c.name.clone(),
         kind: "cable",
-        state: "off",
+        state: c.state.script_name(),
         can: vec![
             ("set", true),
             ("del", true),
@@ -2451,6 +2659,34 @@ fn elig_cable(c: &crate::model::Cable) -> Elig {
             ("resume", !connected),
         ],
     }
+}
+
+fn json_of_vde_value(v: &crate::sim::V) -> J {
+    use crate::sim::V;
+    match v {
+        V::S(s) => js(s),
+        V::I(i) => J::I(*i),
+        V::B(b) => J::B(*b),
+        V::O(fs) => J::O(
+            fs.iter()
+                .map(|(k, v)| (k.clone(), json_of_vde_value(v)))
+                .collect(),
+        ),
+        V::L(l) => J::L(l.iter().map(json_of_vde_value).collect()),
+    }
+}
+
+fn json_of_vde_table(t: &crate::sim::VdeTable) -> J {
+    J::O(fields![
+        "name" => js(&t.name),
+        "command" => js(&t.command),
+        "ok" => J::B(t.code == 1000),
+        "code" => J::I(t.code),
+        "message" => js(&t.message),
+        "count" => J::I(t.entries.len() as i64),
+        "entries" => J::L(t.entries.iter().map(|row| J::O(row.iter().map(|(k, v)| (k.clone(), json_of_vde_value(v))).collect())).collect()),
+        "lines" => jlist_str(&t.lines),
+    ])
 }
 
 // ---- startup configuration targets ----------------------------------------------------------

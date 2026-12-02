@@ -1,0 +1,670 @@
+// The life cycle of simulated devices: create, start, stop, suspend, resume, destroy.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Ported from the oracle's user level (`user_level.ml`: `create_right_now`,
+//! `startup_right_now`, … and the cables' `alive_endpoint_no`) and the devices of its
+//! simulation level (`hub_or_switch`, `cloud`, `world_gateway`, `ethernet_cable`).
+//!
+//! A node's device is created with its hublets (one `vde_switch -x -n 3` per port) and keeps
+//! them while the node is merely stopped; starting spawns the main process, one internal
+//! wirefilter per port and the accessories (the terminal of a switch, the `slirpvde` of a
+//! gateway). A cable runs one wirefilter between the two hublets of its ports as soon as it is
+//! plugged and both endpoint nodes have a device (`alive_endpoint_no` = 3), and only if it is
+//! correct (straight or crossover as the polarities require).
+//!
+//! Every function here runs with the session state locked, in the task runner, the death
+//! monitor or the control thread, like the oracle's `*_right_now` methods.
+
+use crate::model::{DevState, Kind};
+use crate::project::State;
+use crate::sim::{self, Defects, Process, Spawner};
+use crate::treeview::{Row, Treeview};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+
+pub type Task = Box<dyn FnOnce(&mut State) + Send>;
+
+#[derive(Default)]
+pub struct NodeDevice {
+    pub hublets: Vec<Process>,
+    pub hublet_sockets: Vec<PathBuf>,
+    pub main: Option<Process>,
+    pub main_socket: Option<PathBuf>,
+    pub mgmt_socket: Option<PathBuf>,
+    pub internals: Vec<Process>,
+    pub accessories: Vec<Process>,
+}
+
+/// The processes of the simulation, by component name.
+pub struct SimState {
+    pub spawner: Arc<Spawner>,
+    pub blinker: sim::Blinker,
+    pub nodes: HashMap<String, NodeDevice>,
+    pub cables: HashMap<String, Process>,
+    pub runner: Sender<Task>,
+}
+
+/// The kinds whose simulation is ported so far (VDE only).
+pub fn supported(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Switch | Kind::Hub | Kind::Cloud | Kind::WorldGateway
+    )
+}
+
+fn hublet_no(kind: Kind, port_no: i64) -> usize {
+    match kind {
+        Kind::Cloud => 2,
+        Kind::WorldGateway => port_no as usize + 1,
+        _ => port_no as usize,
+    }
+}
+
+fn device_type(kind: Kind) -> &'static str {
+    match kind {
+        Kind::WorldGateway => "world_gateway",
+        k => k.name(),
+    }
+}
+
+fn has_ledgrid(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Router | Kind::Switch | Kind::Hub | Kind::WorldGateway
+    )
+}
+
+fn float0(s: &str) -> f64 {
+    crate::ocaml::float_of_string_opt(s).unwrap_or(0.0)
+}
+
+fn defects_of_row(r: Option<&Row>) -> Defects {
+    match r {
+        None => Defects::default(),
+        Some(r) => Defects {
+            loss: float0(&r.str("Loss %")),
+            duplication: float0(&r.str("Duplication %")),
+            flip: float0(&r.str("Flipped bits %")),
+            min_delay: float0(&r.str("Minimum delay (ms)")),
+            max_delay: float0(&r.str("Maximum delay (ms)")),
+        },
+    }
+}
+
+/// The (inward, outward) defects of the port of index `i` of a node.
+fn port_defects(tv: &Treeview, node: &str, i: usize) -> (Defects, Defects) {
+    let port = tv.root(node).and_then(|r| r.children.get(i));
+    let dir = |d: &str| port.and_then(|p| p.children.iter().find(|c| c.icon("Type") == d));
+    (
+        defects_of_row(dir("inward")),
+        defects_of_row(dir("outward")),
+    )
+}
+
+/// The (leftward, rightward) defects of a cable.
+fn cable_defects(tv: &Treeview, cable: &str) -> (Defects, Defects) {
+    let root = tv.root(cable);
+    let dir = |d: &str| root.and_then(|r| r.children.iter().find(|c| c.icon("Type") == d));
+    (
+        defects_of_row(dir("leftward")),
+        defects_of_row(dir("rightward")),
+    )
+}
+
+fn sim_of(st: &mut State) -> Option<&mut SimState> {
+    st.sim.as_mut()
+}
+
+fn wd(st: &State) -> PathBuf {
+    st.net.working_dir.clone()
+}
+
+fn spawner(st: &State) -> Option<Arc<Spawner>> {
+    st.sim.as_ref().map(|s| s.spawner.clone())
+}
+
+/// Terminate processes concurrently (`Task_runner.do_in_parallel`).
+fn terminate_all(ps: Vec<Process>) {
+    let hs: Vec<_> = ps
+        .into_iter()
+        .map(|p| std::thread::spawn(move || p.terminate()))
+        .collect();
+    for h in hs {
+        let _ = h.join();
+    }
+}
+
+// ---- nodes ------------------------------------------------------------------------------
+
+/// `create_right_now`: the device and its hublets; then the cables of the node count one
+/// more living endpoint.
+pub fn create_node(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    if st.net.nodes[i].state != DevState::NoDevice {
+        return;
+    }
+    let (kind, port_no) = (st.net.nodes[i].kind, st.net.nodes[i].port_no);
+    let Some(sp) = spawner(st) else { return };
+    let dir = wd(st);
+    let mut dev = NodeDevice::default();
+    for k in 0..hublet_no(kind, port_no) {
+        let socket =
+            sim::reserve_socket_name(&dir, &format!("hublet-{k}-socket-"), &mut st.net.rng);
+        let args = sim::vde_switch_args(true, 2, None, &socket, None);
+        let program = format!("{}vde_switch", sim::vde_prefix());
+        if let Ok(p) = sim::spawn_with_sockets(&sp, &program, &args, std::slice::from_ref(&socket))
+        {
+            dev.hublets.push(p);
+        }
+        dev.hublet_sockets.push(socket);
+    }
+    if let Some(s) = sim_of(st) {
+        s.nodes.insert(name.to_string(), dev);
+    }
+    st.net.nodes[i].state = DevState::Off;
+    for c in st.net.cables_of(name) {
+        increment_cable(st, &c);
+    }
+}
+
+/// `startup_right_now` of a node.
+pub fn startup_node(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    if !supported(st.net.nodes[i].kind) {
+        return;
+    }
+    match st.net.nodes[i].state {
+        DevState::NoDevice => {
+            create_node(st, name);
+            startup_node(st, name);
+        }
+        DevState::Off => {
+            spawn_node_processes(st, name);
+            if let Some(i) = st.net.node_index(name) {
+                st.net.nodes[i].state = DevState::On;
+                st.net.nodes[i].ever_started = true;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn spawn_node_processes(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    let n = st.net.nodes[i].clone();
+    let Some(sp) = spawner(st) else { return };
+    let dir = wd(st);
+    let Some(hublet_sockets) = st
+        .sim
+        .as_ref()
+        .and_then(|s| s.nodes.get(name))
+        .map(|d| d.hublet_sockets.clone())
+    else {
+        return;
+    };
+    let wirefilter = format!("{}wirefilter", sim::vde_prefix());
+    if n.kind == Kind::Cloud {
+        let (inward, outward) = port_defects(&st.net.defects, name, 0);
+        let args = sim::wirefilter_args(
+            None,
+            &outward,
+            &inward,
+            &hublet_sockets[0],
+            &hublet_sockets[1],
+        );
+        if let Ok(p) = sp.spawn(&wirefilter, &args) {
+            if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
+                d.internals = vec![p];
+            }
+        }
+        return;
+    }
+    // hub, switch, world gateway: the main vde_switch
+    let hub = n.kind == Kind::Hub;
+    let switch_like = matches!(n.kind, Kind::Switch | Kind::WorldGateway);
+    let prefix = format!("{}-{name}-socket-", if hub { "hub" } else { "switch" });
+    let socket = sim::reserve_socket_name(&dir, &prefix, &mut st.net.rng);
+    let mgmt = switch_like
+        .then(|| sim::reserve_socket_name(&dir, &format!("{prefix}mgmt-"), &mut st.net.rng));
+    let fstp = (n.kind == Kind::Switch).then_some(n.activate_fstp);
+    let hn = hublet_sockets.len();
+    let args = sim::vde_switch_args(hub, hn, fstp, &socket, mgmt.as_deref());
+    let mut sockets = vec![socket.clone()];
+    sockets.extend(mgmt.clone());
+    let program = format!("{}vde_switch", sim::vde_prefix());
+    let main = sim::spawn_with_sockets(&sp, &program, &args, &sockets).ok();
+    // internal cables: main socket ↔ hublet i
+    let last_visible = if n.kind == Kind::WorldGateway {
+        n.port_no as usize - 1
+    } else {
+        hn.saturating_sub(1)
+    };
+    let internal_args: Vec<Vec<String>> = (0..hn)
+        .map(|k| {
+            let (inward, outward) = if k <= last_visible {
+                port_defects(&st.net.defects, name, k)
+            } else {
+                (Defects::default(), Defects::default())
+            };
+            sim::wirefilter_args(None, &outward, &inward, &socket, &hublet_sockets[k])
+        })
+        .collect();
+    let mut internals = vec![];
+    let rc_content = match (&n.rc, n.kind) {
+        (Some(rc), Kind::Switch) if rc.active => Some(rc.content.clone()),
+        _ => None,
+    };
+    let terminal = n.kind == Kind::Switch && n.show_vde_terminal;
+    let journal = sim::rc_journal_path(&dir, name);
+    if switch_like && (terminal || rc_content.is_some()) {
+        // allocate the ports one by one, so that hublet i is port i+1 of the switch
+        let m = mgmt.clone().unwrap_or_default();
+        let active_before = sim::Mgmt::connect(&m, None)
+            .and_then(|mut c| c.count_active_ports())
+            .unwrap_or(0);
+        for (k, a) in internal_args.iter().enumerate() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            if let Ok(p) = sp.spawn(&wirefilter, a) {
+                internals.push(p);
+            }
+            let numports = active_before + k + 1;
+            if let Ok(mut c) = sim::Mgmt::connect(&m, None) {
+                let t0 = std::time::Instant::now();
+                while c
+                    .count_active_ports()
+                    .map(|k| k < numports)
+                    .unwrap_or(false)
+                    && t0.elapsed().as_secs() < 30
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+        }
+        match rc_content {
+            None => sim::write_rc_journal_without_rc(&journal, name),
+            Some(commands) => {
+                let name = name.to_string();
+                std::thread::spawn(move || {
+                    sim::send_commands_and_journal(&m, &commands, &name, &journal)
+                });
+            }
+        }
+    } else {
+        if switch_like {
+            sim::write_rc_journal_without_rc(&journal, name);
+        }
+        for a in &internal_args {
+            if let Ok(p) = sp.spawn(&wirefilter, a) {
+                internals.push(p);
+            }
+        }
+    }
+    // accessories
+    let mut accessories = vec![];
+    if terminal {
+        if let Some(m) = &mgmt {
+            let args = vec![
+                "-T".to_string(),
+                format!("{name} terminal"),
+                "-e".into(),
+                sim::unixterm_command(m),
+            ];
+            if let Ok(p) = sp.spawn("xterm", &args) {
+                p.stop_monitoring();
+                accessories.push(p);
+            }
+        }
+    }
+    if n.kind == Kind::WorldGateway {
+        let mut args = vec![
+            "--mod".to_string(),
+            "777".into(),
+            "--unix".into(),
+            hublet_sockets[n.port_no as usize].display().to_string(),
+            "--network".into(),
+            n.network_address.clone(),
+        ];
+        if n.dhcp_enabled {
+            args.push("--dhcp".into());
+        }
+        if let Ok(p) = sp.spawn(&format!("{}slirpvde", sim::vde_prefix()), &args) {
+            accessories.push(p);
+        }
+    }
+    if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
+        d.main = main;
+        d.main_socket = Some(socket);
+        d.mgmt_socket = mgmt;
+        d.internals = internals;
+        d.accessories = accessories;
+    }
+}
+
+/// `terminate_processes` of a node's device (the hublets stay).
+fn terminate_node_processes(st: &mut State, name: &str) {
+    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
+        return;
+    };
+    let acc = std::mem::take(&mut d.accessories);
+    terminate_all(acc);
+    let mut ps: Vec<Process> = d.main.take().into_iter().collect();
+    ps.extend(std::mem::take(&mut d.internals));
+    terminate_all(ps);
+    d.main_socket = None;
+    d.mgmt_socket = None;
+}
+
+/// `gracefully_shutdown_right_now` (and `poweroff_right_now`: the same for VDE devices).
+pub fn shutdown_node(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    match st.net.nodes[i].state {
+        DevState::Sleeping => {
+            resume_node(st, name);
+            shutdown_node(st, name);
+        }
+        DevState::On => {
+            terminate_node_processes(st, name);
+            if let Some(i) = st.net.node_index(name) {
+                st.net.nodes[i].state = DevState::Off;
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn suspend_node(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    if st.net.nodes[i].state != DevState::On {
+        return;
+    }
+    let kind = st.net.nodes[i].kind;
+    if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
+        if kind == Kind::Cloud {
+            terminate_all(std::mem::take(&mut d.internals));
+        } else {
+            for p in &d.accessories {
+                p.stop();
+            }
+            if let Some(p) = &d.main {
+                p.stop();
+            }
+        }
+    }
+    st.net.nodes[i].state = DevState::Sleeping;
+}
+
+pub fn resume_node(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    if st.net.nodes[i].state != DevState::Sleeping {
+        return;
+    }
+    let kind = st.net.nodes[i].kind;
+    st.net.nodes[i].state = DevState::On;
+    if kind == Kind::Cloud {
+        spawn_node_processes(st, name);
+        return;
+    }
+    if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
+        if let Some(p) = &d.main {
+            p.cont();
+        }
+        for p in d.accessories.iter().rev() {
+            p.cont();
+        }
+    }
+}
+
+/// `destroy_right_now`: power off, release the cables, kill the hublets.
+pub fn destroy_node(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    match st.net.nodes[i].state {
+        DevState::On | DevState::Sleeping => {
+            if st.net.nodes[i].state == DevState::Sleeping {
+                resume_node(st, name);
+            }
+            shutdown_node(st, name);
+            destroy_node(st, name);
+        }
+        DevState::NoDevice => {}
+        DevState::Off => {
+            for c in st.net.cables_of(name) {
+                decrement_cable(st, &c);
+            }
+            terminate_node_processes(st, name);
+            if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.remove(name)) {
+                for h in &d.hublets {
+                    h.cont();
+                }
+                terminate_all(d.hublets);
+            }
+            if let Some(i) = st.net.node_index(name) {
+                st.net.nodes[i].state = DevState::NoDevice;
+            }
+        }
+    }
+}
+
+// ---- cables -------------------------------------------------------------------------------
+
+pub fn increment_cable(st: &mut State, name: &str) {
+    let Some(c) = st.net.cable_index(name) else {
+        return;
+    };
+    st.net.cables[c].alive = (st.net.cables[c].alive + 1).min(3);
+    if st.net.cables[c].alive == 3 {
+        startup_cable(st, name);
+    }
+}
+
+pub fn decrement_cable(st: &mut State, name: &str) {
+    let Some(c) = st.net.cable_index(name) else {
+        return;
+    };
+    st.net.cables[c].alive = st.net.cables[c].alive.saturating_sub(1);
+    if st.net.cables[c].alive < 3 {
+        destroy_cable(st, name);
+    }
+}
+
+fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String)> {
+    let i = st.net.node_index(node)?;
+    let n = &st.net.nodes[i];
+    let index = st.net.user_port_names(n).iter().position(|p| p == port)?;
+    let socket = st
+        .sim
+        .as_ref()?
+        .nodes
+        .get(node)?
+        .hublet_sockets
+        .get(index)?
+        .clone();
+    let blink = if has_ledgrid(n.kind) {
+        format!("(id: {}; port: {index})", n.id)
+    } else {
+        "(id: -1; port: -1)".to_string()
+    };
+    Some((socket, blink))
+}
+
+/// `startup_right_now` of a cable: only a correct cable runs.
+pub fn startup_cable(st: &mut State, name: &str) {
+    let Some(c) = st.net.cable_index(name) else {
+        return;
+    };
+    let cable = st.net.cables[c].clone();
+    if !st.net.cable_is_correct(&cable) || cable.state == DevState::On {
+        return;
+    }
+    let (Some((ls, lb)), Some((rs, rb))) = (
+        hublet_socket(st, &cable.left.0, &cable.left.1),
+        hublet_socket(st, &cable.right.0, &cable.right.1),
+    ) else {
+        return;
+    };
+    let Some(sp) = spawner(st) else { return };
+    let blinker = st
+        .sim
+        .as_ref()
+        .map(|s| s.blinker.path.clone())
+        .unwrap_or_default();
+    let (leftward, rightward) = cable_defects(&st.net.defects, name);
+    let id = format!("({lb}{rb})");
+    let args = sim::wirefilter_args(Some((&blinker, &id)), &rightward, &leftward, &ls, &rs);
+    if let Ok(p) = sp.spawn(&format!("{}wirefilter", sim::vde_prefix()), &args) {
+        if let Some(s) = sim_of(st) {
+            s.cables.insert(name.to_string(), p);
+        }
+    }
+    if let Some(c) = st.net.cable_index(name) {
+        st.net.cables[c].state = DevState::On;
+    }
+}
+
+/// `destroy_right_now` of a cable.
+pub fn destroy_cable(st: &mut State, name: &str) {
+    if let Some(p) = st.sim.as_mut().and_then(|s| s.cables.remove(name)) {
+        p.terminate();
+    }
+    if let Some(c) = st.net.cable_index(name) {
+        st.net.cables[c].state = DevState::NoDevice;
+    }
+}
+
+/// `disconnect_right_now` / `connect_right_now` (a cable's suspend and resume).
+pub fn disconnect_cable(st: &mut State, name: &str) {
+    let Some(c) = st.net.cable_index(name) else {
+        return;
+    };
+    if st.net.cables[c].connected {
+        st.net.cables[c].connected = false;
+        decrement_cable(st, name);
+    }
+}
+
+pub fn connect_cable(st: &mut State, name: &str) {
+    let Some(c) = st.net.cable_index(name) else {
+        return;
+    };
+    if !st.net.cables[c].connected {
+        st.net.cables[c].connected = true;
+        increment_cable(st, name);
+    }
+}
+
+// ---- the whole network ------------------------------------------------------------------------
+
+/// Kill everything (closing the project, quitting).
+pub fn destroy_everything(st: &mut State) {
+    let names: Vec<String> = st.net.nodes.iter().map(|n| n.name.clone()).collect();
+    for n in names {
+        destroy_node(st, &n);
+    }
+    let cables: Vec<String> = st.net.cables.iter().map(|c| c.name.clone()).collect();
+    for c in cables {
+        destroy_cable(st, &c);
+    }
+}
+
+/// Enqueue a task on the runner (the oracle's task runner: one task at a time, in order).
+pub fn enqueue(st: &State, t: Task) {
+    if let Some(s) = &st.sim {
+        let _ = s.runner.send(t);
+    }
+}
+
+/// Enqueue after a delay (the 7 s of a graceful restart).
+pub fn enqueue_after(st: &State, seconds: f64, t: Task) {
+    if let Some(s) = &st.sim {
+        let tx = s.runner.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+            let _ = tx.send(t);
+        });
+    }
+}
+
+/// `gracefully_restart`: stop now, start again 7 s later.
+pub fn gracefully_restart(st: &State, name: &str) {
+    let (a, b) = (name.to_string(), name.to_string());
+    enqueue(st, Box::new(move |st| shutdown_node(st, &a)));
+    enqueue_after(
+        st,
+        7.0,
+        Box::new(move |st| {
+            if let Some(i) = st.net.node_index(&b) {
+                if st.net.nodes[i].state.can_startup() {
+                    startup_node(st, &b);
+                }
+            }
+        }),
+    );
+}
+
+// ---- unexpected deaths ----------------------------------------------------------------------
+
+/// The death monitor's callback: `pid` died while still monitored.
+pub fn on_death(st: &mut State, pid: u32) {
+    let Some(sim) = st.sim.as_ref() else { return };
+    if let Some((cable, _)) = sim.cables.iter().find(|(_, p)| p.pid == pid) {
+        // a cable is restarted at once (disconnect + connect), silently
+        let cable = cable.clone();
+        if let Some(p) = st.sim.as_mut().and_then(|s| s.cables.remove(&cable)) {
+            p.stop_monitoring();
+        }
+        if let Some(c) = st.net.cable_index(&cable) {
+            st.net.cables[c].state = DevState::NoDevice;
+        }
+        disconnect_cable(st, &cable);
+        connect_cable(st, &cable);
+        return;
+    }
+    let owner = sim.nodes.iter().find_map(|(name, d)| {
+        d.hublets
+            .iter()
+            .chain(d.main.iter())
+            .chain(d.internals.iter())
+            .chain(d.accessories.iter())
+            .find(|p| p.pid == pid)
+            .map(|p| (name.clone(), p.program.clone()))
+    });
+    let Some((name, program)) = owner else { return };
+    let kind = st
+        .net
+        .node_index(&name)
+        .map(|i| st.net.nodes[i].kind)
+        .unwrap_or(Kind::Switch);
+    destroy_node(st, &name);
+    let base = program.rsplit('/').next().unwrap_or(&program).to_string();
+    let body = format!(
+        "The process {base} with pid {pid} allowing the simulation of {} {name} died unexpectedly. It was necessary to stop \"{name}\" to maintain a consistent state.",
+        device_type(kind)
+    );
+    st.notes
+        .push("warning", "A process died unexpectedly", &body, vec![]);
+}
+
+/// The management socket of a running switch.
+pub fn management_socket(st: &State, name: &str) -> Option<PathBuf> {
+    let i = st.net.node_index(name)?;
+    if st.net.nodes[i].state != DevState::On {
+        return None;
+    }
+    st.sim.as_ref()?.nodes.get(name)?.mgmt_socket.clone()
+}

@@ -66,6 +66,8 @@ pub struct State {
     pub notes: Notifications,
     pub inv: Arc<Inventory>,
     rng: Rng,
+    /// The processes of the simulation (absent in a state built without a runtime).
+    pub sim: Option<crate::life::SimState>,
 }
 
 fn well_formed_body(filename: &Path) -> String {
@@ -86,6 +88,7 @@ impl State {
             notes: Notifications::default(),
             inv,
             rng: Rng::new(),
+            sim: None,
         }
     }
 
@@ -134,6 +137,7 @@ impl State {
         if !self.active() {
             return;
         }
+        crate::life::destroy_everything(self);
         self.net.reset();
         self.filename = None;
         self.root_basename = None;
