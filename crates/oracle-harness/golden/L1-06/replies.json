@@ -1,0 +1,112 @@
+[
+  {
+    "request": "rc-set r1 --field=quagga_ospf --unselect",
+    "reply": {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "field": "ospf",
+      "enabled_before": false,
+      "enabled": false,
+      "old_bytes": 668,
+      "bytes": 668,
+      "selected_before": true,
+      "selected": false,
+      "terminal_before": false,
+      "terminal": false,
+      "changed": true,
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+    }
+  },
+  {
+    "request": "rc-set r1 --field=quagga_rip --terminal",
+    "reply": {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "field": "rip",
+      "enabled_before": false,
+      "enabled": false,
+      "old_bytes": 524,
+      "bytes": 524,
+      "selected_before": true,
+      "selected": true,
+      "terminal_before": false,
+      "terminal": true,
+      "changed": true,
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+    }
+  },
+  {
+    "request": "rc-set r1 router rip --field=quagga_rip --enable",
+    "reply": {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "field": "rip",
+      "enabled_before": false,
+      "enabled": true,
+      "old_bytes": 524,
+      "bytes": 10,
+      "selected_before": true,
+      "selected": true,
+      "terminal_before": true,
+      "terminal": true,
+      "changed": true,
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+    }
+  },
+  {
+    "request": "rc-set r1 --field=quagga_bgp --unselect",
+    "reply": {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "field": "bgp",
+      "enabled_before": false,
+      "enabled": false,
+      "old_bytes": 936,
+      "bytes": 936,
+      "selected_before": true,
+      "selected": false,
+      "terminal_before": false,
+      "terminal": false,
+      "changed": true,
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+    }
+  },
+  {
+    "request": "rc-set r1 echo hello from unix rc --enable",
+    "reply": {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "field": "rc_config_unix",
+      "enabled_before": false,
+      "enabled": true,
+      "old_bytes": 0,
+      "bytes": 23,
+      "changed": true,
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+    }
+  },
+  {
+    "request": "rc-set r2 --field=quagga_zebra --no-terminal",
+    "reply": {
+      "ok": true,
+      "component": "r2",
+      "kind": "router",
+      "field": "zebra",
+      "enabled_before": false,
+      "enabled": false,
+      "old_bytes": 809,
+      "bytes": 809,
+      "selected_before": true,
+      "selected": true,
+      "terminal_before": false,
+      "terminal": false,
+      "changed": false,
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r2"
+    }
+  }
+]

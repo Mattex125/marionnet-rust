@@ -1,0 +1,43 @@
+{
+  "cable_killed": {
+    "respawned_wirefilters": 1,
+    "ls": {
+      "ok": true,
+      "count": 2,
+      "nodes": [
+        {
+          "name": "s1",
+          "kind": "switch",
+          "state": "on"
+        },
+        {
+          "name": "h1",
+          "kind": "hub",
+          "state": "on"
+        }
+      ]
+    },
+    "trace": []
+  },
+  "hublet_killed": {
+    "ls": {
+      "ok": true,
+      "count": 2,
+      "nodes": [
+        {
+          "name": "s1",
+          "kind": "switch",
+          "state": "off"
+        },
+        {
+          "name": "h1",
+          "kind": "hub",
+          "state": "on"
+        }
+      ]
+    }
+  },
+  "notifications": [
+    "A process died unexpectedly"
+  ]
+}

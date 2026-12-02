@@ -1,0 +1,20 @@
+#!/bin/bash
+# L2 stub of sudo: the ghost taps (eth42) are SIMULATED, because two parallel sessions would
+# otherwise both route the same 172.23.x.y/32 (ip42 is derived from the component id) and the
+# second one would fail. Everything else goes to the real sudo ($MRN_SPY_REAL), whose call
+# mrn-spy has already recorded.
+# SPDX-License-Identifier: GPL-2.0-or-later
+sim="${MRN_SPY_LOG%/*}/simulated-taps"
+args=("$@")
+[[ ${args[0]} == -n ]] && args=("${args[@]:1}")
+[[ ${args[0]} == -- ]] && args=("${args[@]:1}")
+gate="${args[0]##*/}"
+verb="${args[1]}"
+if [[ $gate == marionnet-tap.sh ]]; then
+  case "$verb" in
+    probe)        exit 0 ;;
+    create-ghost) echo "${args[2]}" >> "$sim"; exit 0 ;;
+    delete)       if grep -qx -- "${args[2]}" "$sim" 2>/dev/null; then exit 0; fi ;;
+  esac
+fi
+exec "$MRN_SPY_REAL" "$@"

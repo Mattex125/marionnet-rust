@@ -1,0 +1,29 @@
+[package]
+name = "oracle-harness"
+description = "Differential test suite of marionnet-rs against the OCaml Marionnet oracle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
+tempfile = { workspace = true }
+base64 = { workspace = true }
+libc = "0.2"
+
+[[bin]]
+name = "mrn-suite"
+path = "src/bin/mrn-suite.rs"
+
+[[bin]]
+name = "mrn-spy"
+path = "src/bin/mrn-spy.rs"
+
+[[bin]]
+name = "mrn-fake-uml"
+path = "src/bin/mrn-fake-uml.rs"

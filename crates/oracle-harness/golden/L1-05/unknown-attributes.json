@@ -1,0 +1,72 @@
+{
+  "machine": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/unknown-machine-attr.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "nodes": 9
+  },
+  "cable": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/unknown-cable-attr.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "ls": {
+      "ok": true,
+      "count": 9,
+      "nodes": [
+        {
+          "name": "m1",
+          "kind": "machine",
+          "state": "off"
+        },
+        {
+          "name": "m2",
+          "kind": "machine",
+          "state": "off"
+        },
+        {
+          "name": "r1",
+          "kind": "router",
+          "state": "off"
+        },
+        {
+          "name": "s1",
+          "kind": "switch",
+          "state": "off"
+        },
+        {
+          "name": "h1",
+          "kind": "hub",
+          "state": "off"
+        },
+        {
+          "name": "cl1",
+          "kind": "cloud",
+          "state": "off"
+        },
+        {
+          "name": "g1",
+          "kind": "world_gateway",
+          "state": "off"
+        },
+        {
+          "name": "wb1",
+          "kind": "world_bridge",
+          "state": "off"
+        },
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "off"
+        }
+      ]
+    }
+  }
+}

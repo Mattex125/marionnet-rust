@@ -1,0 +1,30 @@
+[
+  {
+    "umid": "m1",
+    "command": "cad",
+    "len": 524,
+    "magic_ok": true,
+    "version": 2
+  },
+  {
+    "umid": "m2",
+    "command": "sysrq e",
+    "len": 524,
+    "magic_ok": true,
+    "version": 2
+  },
+  {
+    "umid": "m2",
+    "command": "sysrq i",
+    "len": 524,
+    "magic_ok": true,
+    "version": 2
+  },
+  {
+    "umid": "m2",
+    "command": "halt",
+    "len": 524,
+    "magic_ok": true,
+    "version": 2
+  }
+]

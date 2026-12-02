@@ -1,0 +1,337 @@
+// The suite: cases, their context, goldens, the runner and its report.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Two modes:
+//  - `record`: the ORACLE plays every case and writes its observations as golden files
+//    (normalized JSON under crates/oracle-harness/golden/<case>/<name>.json);
+//  - `check`: a backend (the oracle itself, to prove stability; the Rust port in Phase 3)
+//    plays the same cases and must reproduce the goldens exactly.
+// Assertions that do not depend on the oracle's choices (a ping succeeds, a refusal happens)
+// are checked in both modes.
+//
+// Outcomes: PASS, FAIL, SKIP. A SKIP is never silent: it names the missing platform
+// capability (same convention as the oracle's driven-sessions/: nothing is dressed up as a
+// success).
+
+use crate::env::Env;
+use crate::norm::Normalizer;
+use crate::session::{Backend, LaunchOpts, Session};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Level {
+    L1,
+    L2,
+    L3,
+}
+
+impl Level {
+    pub fn parse(s: &str) -> Option<Level> {
+        match s.to_ascii_uppercase().as_str() {
+            "L1" => Some(Level::L1),
+            "L2" => Some(Level::L2),
+            "L3" => Some(Level::L3),
+            _ => None,
+        }
+    }
+}
+
+/// Platform capabilities a case may need.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Real UML kernel + trixie image installed.
+    Images,
+    /// /dev/net/tun + the privileged gates (eth42 taps, bridges).
+    NetAdmin,
+    /// 32-bit UML kernel runnable (libc6:i386) — the guignol router image.
+    I386,
+    /// Outbound Internet from the guests.
+    Internet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Record,
+    Check,
+}
+
+pub enum Fault {
+    Fail(String),
+    Skip(String),
+}
+
+impl<E: std::fmt::Display> From<E> for Fault {
+    fn from(e: E) -> Self {
+        Fault::Fail(e.to_string())
+    }
+}
+
+pub type R = Result<(), Fault>;
+
+pub fn fail<T>(msg: impl Into<String>) -> Result<T, Fault> {
+    Err(Fault::Fail(msg.into()))
+}
+pub fn skip<T>(msg: impl Into<String>) -> Result<T, Fault> {
+    Err(Fault::Skip(msg.into()))
+}
+
+#[macro_export]
+macro_rules! ensure {
+    ($cond:expr, $($fmt:tt)+) => {
+        if !$cond { return Err($crate::suite::Fault::Fail(format!($($fmt)+))); }
+    };
+}
+
+pub struct Case {
+    pub id: &'static str,
+    pub level: Level,
+    pub title: &'static str,
+    pub needs: &'static [Need],
+    pub timeout: Duration,
+    pub run: fn(&mut Ctx) -> R,
+}
+
+pub struct Ctx {
+    pub env: Env,
+    pub backend: Backend,
+    pub mode: Mode,
+    pub case_id: &'static str,
+    pub golden_dir: PathBuf,
+    pub notes: Vec<String>,
+    pub goldens_checked: usize,
+}
+
+impl Ctx {
+    pub fn launch(&self, opts: &LaunchOpts) -> Result<Session, Fault> {
+        Session::launch(&self.env, &self.backend, opts).map_err(Fault::Fail)
+    }
+    pub fn launch_default(&self) -> Result<Session, Fault> {
+        self.launch(&LaunchOpts::default())
+    }
+    pub fn note(&mut self, s: impl Into<String>) {
+        self.notes.push(s.into());
+    }
+
+    /// Record (oracle) or compare (any backend) a normalized observation.
+    pub fn golden(&mut self, name: &str, value: &Value) -> R {
+        let dir = self.golden_dir.join(self.case_id);
+        let file = dir.join(format!("{name}.json"));
+        let text = serde_json::to_string_pretty(value).unwrap() + "\n";
+        match self.mode {
+            Mode::Record => {
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(&file, text)?;
+                self.goldens_checked += 1;
+                Ok(())
+            }
+            Mode::Check => {
+                let want = std::fs::read_to_string(&file).map_err(|_| {
+                    Fault::Fail(format!(
+                        "no golden {} (run `mrn-suite record`)",
+                        file.display()
+                    ))
+                })?;
+                self.goldens_checked += 1;
+                if want == text {
+                    Ok(())
+                } else {
+                    fail(format!(
+                        "golden mismatch {}:\n{}",
+                        file.display(),
+                        first_diff(&want, &text)
+                    ))
+                }
+            }
+        }
+    }
+
+    /// Normalize then record/compare.
+    pub fn golden_norm(&mut self, name: &str, n: &mut Normalizer, value: &Value) -> R {
+        let v = n.json(value);
+        self.golden(name, &v)
+    }
+
+    pub fn needs_images(&self) -> R {
+        if self.env.have_images() {
+            Ok(())
+        } else {
+            skip("UML images not installed (oracle/fetch-images.sh)")
+        }
+    }
+}
+
+pub fn first_diff(want: &str, got: &str) -> String {
+    let w: Vec<&str> = want.lines().collect();
+    let g: Vec<&str> = got.lines().collect();
+    for i in 0..w.len().max(g.len()) {
+        let a = w.get(i).copied().unwrap_or("<EOF>");
+        let b = g.get(i).copied().unwrap_or("<EOF>");
+        if a != b {
+            let from = i.saturating_sub(3);
+            let ctx: Vec<String> = (from..i)
+                .filter_map(|j| w.get(j))
+                .map(|l| format!("   {l}"))
+                .collect();
+            return format!("{}\n - {a}\n + {b}\n(line {})", ctx.join("\n"), i + 1);
+        }
+    }
+    "identical".into()
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Result_ {
+    pub id: String,
+    pub level: String,
+    pub title: String,
+    pub outcome: String,
+    pub detail: String,
+    pub seconds: f64,
+    pub goldens: usize,
+}
+
+pub struct RunConfig {
+    pub mode: Mode,
+    pub backend: Backend,
+    pub jobs: usize,
+    pub golden_dir: PathBuf,
+}
+
+fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
+    match n {
+        Need::Images => (!env.have_images()).then_some("UML images not installed"),
+        Need::NetAdmin => (!env.have_net_admin()).then_some("no /dev/net/tun or privileged gates"),
+        Need::I386 => (!Path::new("/lib/i386-linux-gnu/libc.so.6").exists())
+            .then_some("libc6:i386 not installed"),
+        Need::Internet => std::env::var("MRN_INTERNET")
+            .map(|v| v != "1")
+            .unwrap_or(true)
+            .then_some("outbound Internet not available to guests (set MRN_INTERNET=1)"),
+    }
+}
+
+pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
+    let t0 = Instant::now();
+    let mut res = Result_ {
+        id: case.id.into(),
+        level: format!("{:?}", case.level),
+        title: case.title.into(),
+        outcome: String::new(),
+        detail: String::new(),
+        seconds: 0.0,
+        goldens: 0,
+    };
+    for n in case.needs {
+        if let Some(why) = missing_need(env, *n) {
+            res.outcome = "SKIP".into();
+            res.detail = why.into();
+            return res;
+        }
+    }
+    let env2 = env.clone();
+    let backend = cfg.backend.clone();
+    let mode = cfg.mode;
+    let golden_dir = cfg.golden_dir.clone();
+    let id = case.id;
+    let run = case.run;
+    let out: Arc<Mutex<Option<(Result<(), String>, bool, usize, Vec<String>)>>> =
+        Arc::new(Mutex::new(None));
+    let out2 = out.clone();
+    let h = std::thread::Builder::new()
+        .name(id.to_string())
+        .spawn(move || {
+            let mut ctx = Ctx {
+                env: env2,
+                backend,
+                mode,
+                case_id: id,
+                golden_dir,
+                notes: vec![],
+                goldens_checked: 0,
+            };
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut ctx)));
+            let (r, skipped) = match r {
+                Ok(Ok(())) => (Ok(()), false),
+                Ok(Err(Fault::Fail(m))) => (Err(m), false),
+                Ok(Err(Fault::Skip(m))) => (Err(m), true),
+                Err(p) => (
+                    Err(format!(
+                        "panic: {}",
+                        p.downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_default()
+                    )),
+                    false,
+                ),
+            };
+            *out2.lock().unwrap() = Some((r, skipped, ctx.goldens_checked, ctx.notes));
+        })
+        .unwrap();
+    while !h.is_finished() && t0.elapsed() < case.timeout {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    res.seconds = (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    let got = out.lock().unwrap().take();
+    match got {
+        None => {
+            res.outcome = "FAIL".into();
+            res.detail = format!("timeout after {:?}", case.timeout);
+        }
+        Some((r, skipped, g, notes)) => {
+            res.goldens = g;
+            match r {
+                Ok(()) => res.outcome = "PASS".into(),
+                Err(m) if skipped => {
+                    res.outcome = "SKIP".into();
+                    res.detail = m;
+                }
+                Err(m) => {
+                    res.outcome = "FAIL".into();
+                    res.detail = m;
+                }
+            }
+            if !notes.is_empty() {
+                if !res.detail.is_empty() {
+                    res.detail.push_str(" | ");
+                }
+                res.detail.push_str(&notes.join("; "));
+            }
+        }
+    }
+    res
+}
+
+/// Run cases: L1/L2 with `jobs` workers, L3 strictly one after the other.
+pub fn run(
+    env: &Env,
+    cfg: &RunConfig,
+    cases: Vec<&'static Case>,
+    on_result: &(dyn Fn(&Result_) + Sync),
+) -> Vec<Result_> {
+    let (par, seq): (Vec<_>, Vec<_>) = cases.into_iter().partition(|c| c.level != Level::L3);
+    let results = Mutex::new(vec![]);
+    let queue = Mutex::new(par.into_iter().collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|s| {
+        for _ in 0..cfg.jobs.max(1) {
+            s.spawn(|| loop {
+                let c = queue.lock().unwrap().pop_front();
+                let Some(c) = c else { break };
+                let r = run_one(env, cfg, c);
+                on_result(&r);
+                results.lock().unwrap().push(r);
+            });
+        }
+    });
+    for c in seq {
+        let r = run_one(env, cfg, c);
+        on_result(&r);
+        results.lock().unwrap().push(r);
+    }
+    let mut v = results.into_inner().unwrap();
+    v.sort_by(|a, b| a.id.cmp(&b.id));
+    v
+}

@@ -1,0 +1,2305 @@
+[
+  {
+    "request": "help",
+    "reply": {
+      "ok": true,
+      "count": 44,
+      "commands": [
+        {
+          "verb": "help",
+          "syntax": "help [<command>]",
+          "min_args": 0,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "status",
+          "syntax": "status",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "ls",
+          "syntax": "ls [--kind=<kind>] [--can=<action>]",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "can",
+          "syntax": "can [<component>]",
+          "min_args": 0,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "add",
+          "syntax": "add <kind> <name> [--ports=<n>] [--<field>=<value>]…",
+          "min_args": 2,
+          "max_args": 2,
+          "free_tail": false
+        },
+        {
+          "verb": "del",
+          "syntax": "del <component>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "get",
+          "syntax": "get <component> [<field>]",
+          "min_args": 1,
+          "max_args": 2,
+          "free_tail": false
+        },
+        {
+          "verb": "set",
+          "syntax": "set <component> <field> <value>",
+          "min_args": 3,
+          "max_args": 3,
+          "free_tail": true
+        },
+        {
+          "verb": "rename",
+          "syntax": "rename <component> <new name>",
+          "min_args": 2,
+          "max_args": 2,
+          "free_tail": false
+        },
+        {
+          "verb": "connect",
+          "syntax": "connect <cable> <node>:<port> <node>:<port> [--crossover]",
+          "min_args": 3,
+          "max_args": 3,
+          "free_tail": false
+        },
+        {
+          "verb": "rc-get",
+          "syntax": "rc-get <component> [<field>|--field=<field>]",
+          "min_args": 1,
+          "max_args": 2,
+          "free_tail": false
+        },
+        {
+          "verb": "rc-set",
+          "syntax": "rc-set <component> [<one-line content>] [--from=<absolute path>] [--enable|--disable] [--select|--unselect] [--terminal|--no-terminal] [--field=<field>]",
+          "min_args": 1,
+          "max_args": 2,
+          "free_tail": true
+        },
+        {
+          "verb": "ifconfig",
+          "syntax": "ifconfig [<node>]",
+          "min_args": 0,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "defects",
+          "syntax": "defects [<node>]",
+          "min_args": 0,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "history",
+          "syntax": "history [<node>]",
+          "min_args": 0,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "documents",
+          "syntax": "documents",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "ifconfig-set",
+          "syntax": "ifconfig-set <node> <port> <field> [<value>] [--restart|--no-restart]",
+          "min_args": 3,
+          "max_args": 4,
+          "free_tail": true
+        },
+        {
+          "verb": "defects-set",
+          "syntax": "defects-set <node> <port> <inward|outward> <field> [<value>] [--restart|--no-restart]  |  defects-set <cable> <leftward|rightward> <field> [<value>]",
+          "min_args": 3,
+          "max_args": 5,
+          "free_tail": true
+        },
+        {
+          "verb": "history-start",
+          "syntax": "history-start <cow file>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "history-del",
+          "syntax": "history-del <cow file> [--except]",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "history-set",
+          "syntax": "history-set <cow file> <field> [<value>]",
+          "min_args": 2,
+          "max_args": 3,
+          "free_tail": true
+        },
+        {
+          "verb": "history-export",
+          "syntax": "history-export <cow file> <variant name> [--force]",
+          "min_args": 2,
+          "max_args": 2,
+          "free_tail": false
+        },
+        {
+          "verb": "open",
+          "syntax": "open <absolute path>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": true
+        },
+        {
+          "verb": "new",
+          "syntax": "new <absolute path> [--save|--no-save]",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": true
+        },
+        {
+          "verb": "save",
+          "syntax": "save",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "save-as",
+          "syntax": "save-as <absolute path>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": true
+        },
+        {
+          "verb": "close",
+          "syntax": "close [--save|--no-save]",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "notifications",
+          "syntax": "notifications [--since=<n>] [--clear]",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "log",
+          "syntax": "log <component> [<file>|--file=<file>] [--tail=<n>]",
+          "min_args": 1,
+          "max_args": 2,
+          "free_tail": false
+        },
+        {
+          "verb": "switch-info",
+          "syntax": "switch-info <switch> [<table>|--table=<table>]",
+          "min_args": 1,
+          "max_args": 2,
+          "free_tail": false
+        },
+        {
+          "verb": "report",
+          "syntax": "report <component> [--timeout=<s>]",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "exec",
+          "syntax": "exec <component> <command-line> [--timeout=<s>]",
+          "min_args": 2,
+          "max_args": 2,
+          "free_tail": true
+        },
+        {
+          "verb": "wait",
+          "syntax": "wait <component> (--state=on|off|sleeping | --ready) [--timeout=<s>]",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "wait-all",
+          "syntax": "wait-all --state=on|off|sleeping [--timeout=<s>]",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "quit",
+          "syntax": "quit",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "start",
+          "syntax": "start <component>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "stop",
+          "syntax": "stop <component>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "suspend",
+          "syntax": "suspend <component>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "resume",
+          "syntax": "resume <component>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "poweroff",
+          "syntax": "poweroff <component>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "restart",
+          "syntax": "restart <component>",
+          "min_args": 1,
+          "max_args": 1,
+          "free_tail": false
+        },
+        {
+          "verb": "start-all",
+          "syntax": "start-all",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "shutdown-all",
+          "syntax": "shutdown-all",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        },
+        {
+          "verb": "poweroff-all",
+          "syntax": "poweroff-all",
+          "min_args": 0,
+          "max_args": 0,
+          "free_tail": false
+        }
+      ],
+      "kinds": [
+        "machine",
+        "router",
+        "switch",
+        "hub",
+        "cloud",
+        "world_bridge",
+        "nat_bridge",
+        "world_gateway"
+      ],
+      "actions": [
+        "set",
+        "del",
+        "start",
+        "stop",
+        "suspend",
+        "resume",
+        "poweroff",
+        "restart"
+      ],
+      "beyond_gui": [
+        "poweroff",
+        "restart"
+      ],
+      "logs": [
+        "rc_config",
+        "boot",
+        "commands",
+        "console",
+        "terminal",
+        "report",
+        "exec"
+      ],
+      "switch_tables": [
+        "ports",
+        "macs",
+        "vlans",
+        "fstp"
+      ]
+    }
+  },
+  {
+    "request": "help add",
+    "reply": {
+      "ok": true,
+      "count": 1,
+      "commands": [
+        {
+          "verb": "add",
+          "syntax": "add <kind> <name> [--ports=<n>] [--<field>=<value>]…",
+          "min_args": 2,
+          "max_args": 2,
+          "free_tail": false
+        }
+      ]
+    }
+  },
+  {
+    "request": "help nosuchverb",
+    "reply": {
+      "ok": false,
+      "error": "unknown_command",
+      "detail": "unknown command \"nosuchverb\"; known commands: help, status, ls, can, add, del, get, set, rename, connect, rc-get, rc-set, ifconfig, defects, history, documents, ifconfig-set, defects-set, history-start, history-del, history-set, history-export, open, new, save, save-as, close, notifications, log, switch-info, report, exec, wait, wait-all, quit, start, stop, suspend, resume, poweroff, restart, start-all, shutdown-all, poweroff-all"
+    }
+  },
+  {
+    "request": "status",
+    "reply": {
+      "ok": true,
+      "active": false,
+      "file": null,
+      "runnable": false,
+      "saved": false,
+      "nodes": 0,
+      "exam": false,
+      "pid": "<pid>"
+    }
+  },
+  {
+    "request": "ls",
+    "reply": {
+      "ok": true,
+      "count": 0,
+      "nodes": []
+    }
+  },
+  {
+    "request": "can",
+    "reply": {
+      "ok": true,
+      "count": 0,
+      "components": []
+    }
+  },
+  {
+    "request": "frobnicate",
+    "reply": {
+      "ok": false,
+      "error": "unknown_command",
+      "detail": "unknown command \"frobnicate\"; known commands: help, status, ls, can, add, del, get, set, rename, connect, rc-get, rc-set, ifconfig, defects, history, documents, ifconfig-set, defects-set, history-start, history-del, history-set, history-export, open, new, save, save-as, close, notifications, log, switch-info, report, exec, wait, wait-all, quit, start, stop, suspend, resume, poweroff, restart, start-all, shutdown-all, poweroff-all"
+    }
+  },
+  {
+    "request": "add machine m0",
+    "reply": {
+      "ok": false,
+      "error": "no_active_project",
+      "detail": "no project is open"
+    }
+  },
+  {
+    "request": "new relative.mar",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "an absolute path is required (got \"relative.mar\")"
+    }
+  },
+  {
+    "request": "new <WORK>/c.mar",
+    "reply": {
+      "ok": true,
+      "file": "<WORK>/c.mar",
+      "created": true,
+      "waited": 0.053,
+      "notifications": []
+    }
+  },
+  {
+    "request": "status",
+    "reply": {
+      "ok": true,
+      "active": true,
+      "file": "<WORK>/c.mar",
+      "runnable": false,
+      "saved": false,
+      "nodes": 0,
+      "exam": false,
+      "pid": "<pid>"
+    }
+  },
+  {
+    "request": "add machine m1 --ports=2 --memory=256 --label=Hello",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m1",
+        "label": "Hello",
+        "memory": "256",
+        "distrib": "debian-trixie-16341",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#1>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "2"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "add machine m1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the name \"m1\" is already used in this network"
+    }
+  },
+  {
+    "request": "add machine m9 --ports=0",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a machine cannot have fewer than 1 port(s): this is the minimum of this kind of component"
+    }
+  },
+  {
+    "request": "add machine m9 --ports=9",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a machine cannot have more than 8 ports"
+    }
+  },
+  {
+    "request": "add router r9 --ports=3",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a router cannot have fewer than 4 port(s): this is the minimum of this kind of component"
+    }
+  },
+  {
+    "request": "add router r1 --ports=17",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a router cannot have more than 16 ports"
+    }
+  },
+  {
+    "request": "add router r1",
+    "reply": {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "added": true,
+      "fields": {
+        "name": "r1",
+        "label": "",
+        "distrib": "guignol-18474",
+        "variant": "",
+        "kernel": "6.12.95-i386",
+        "show_unix_terminal": "false",
+        "rc_config_unix_active": "false",
+        "rc_config_unix_file": "<RC#2>",
+        "terminal": "X HOST",
+        "port_no": "4",
+        "quagga_zebra_selected": "true",
+        "quagga_zebra_terminal": "false",
+        "quagga_zebra_active": "false",
+        "quagga_zebra_file": "<RC#3>",
+        "quagga_rip_selected": "true",
+        "quagga_rip_terminal": "false",
+        "quagga_rip_active": "false",
+        "quagga_rip_file": "<RC#4>",
+        "quagga_ripng_selected": "true",
+        "quagga_ripng_terminal": "false",
+        "quagga_ripng_active": "false",
+        "quagga_ripng_file": "<RC#5>",
+        "quagga_ospf_selected": "true",
+        "quagga_ospf_terminal": "false",
+        "quagga_ospf_active": "false",
+        "quagga_ospf_file": "<RC#6>",
+        "quagga_bgp_selected": "true",
+        "quagga_bgp_terminal": "false",
+        "quagga_bgp_active": "false",
+        "quagga_bgp_file": "<RC#7>",
+        "quagga_ospf6_selected": "true",
+        "quagga_ospf6_terminal": "false",
+        "quagga_ospf6_active": "false",
+        "quagga_ospf6_file": "<RC#8>",
+        "quagga_isis_selected": "true",
+        "quagga_isis_terminal": "false",
+        "quagga_isis_active": "false",
+        "quagga_isis_file": "<RC#9>"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "add switch s1 --ports=3",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a switch cannot have fewer than 4 port(s): this is the minimum of this kind of component"
+    }
+  },
+  {
+    "request": "add switch s1 --ports=17",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a switch cannot have more than 16 ports"
+    }
+  },
+  {
+    "request": "add switch s1",
+    "reply": {
+      "ok": true,
+      "component": "s1",
+      "kind": "switch",
+      "added": true,
+      "fields": {
+        "name": "s1",
+        "label": "",
+        "port_no": "4",
+        "auto_mdix": "false",
+        "show_vde_terminal": "false",
+        "activate_fstp": "false",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#10>"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "add hub h1 --ports=8",
+    "reply": {
+      "ok": true,
+      "component": "h1",
+      "kind": "hub",
+      "added": true,
+      "fields": {
+        "name": "h1",
+        "label": "",
+        "port_no": "8"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "add hub h9 --ports=2",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a hub cannot have fewer than 4 port(s): this is the minimum of this kind of component"
+    }
+  },
+  {
+    "request": "add cloud cl --ports=3",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a cloud has a fixed number of ports: --ports does not apply"
+    }
+  },
+  {
+    "request": "add cloud cl",
+    "reply": {
+      "ok": true,
+      "component": "cl",
+      "kind": "cloud",
+      "added": true,
+      "fields": {
+        "name": "cl",
+        "label": ""
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "add world_gateway g1",
+    "reply": {
+      "ok": true,
+      "component": "g1",
+      "kind": "world_gateway",
+      "added": true,
+      "fields": {
+        "name": "g1",
+        "label": "",
+        "network_address": "10.0.2.0",
+        "dhcp_enabled": "true",
+        "port_no": "4"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "add world_bridge wb1",
+    "reply": {
+      "ok": true,
+      "component": "wb1",
+      "kind": "world_bridge",
+      "added": true,
+      "fields": {
+        "name": "wb1",
+        "label": "",
+        "port_no": "4"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "add nat_bridge nb1",
+    "reply": {
+      "ok": true,
+      "component": "nb1",
+      "kind": "nat_bridge",
+      "added": true,
+      "fields": {
+        "name": "nb1",
+        "label": "",
+        "network_address": "192.168.101.0",
+        "dhcp_enabled": "true",
+        "ipv6_enabled": "false",
+        "ipv6_address": "fd00:192:168:101::1/64",
+        "radvd_enabled": "true",
+        "port_no": "4"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "add bogus x1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no such kind \"bogus\"; known kinds: machine, router, switch, hub, cloud, world_bridge, nat_bridge, world_gateway"
+    }
+  },
+  {
+    "request": "add machine bad/name",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "creating \"bad/name\" failed: Failure(\"Setting component bad/name: invalid name\")"
+    }
+  },
+  {
+    "request": "add machine",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "add expects 2 positional arguments, got 1 — usage: add <kind> <name> [--ports=<n>] [--<field>=<value>]…"
+    }
+  },
+  {
+    "request": "add cable c1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a cable is created by the connect command, which needs its two endpoints (§ 4.5)"
+    }
+  },
+  {
+    "request": "add machine m2 --memory=4096",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the model refused \"memory\" = \"4096\": Failure(\"User_level.virtual_machine: setting m2: value 4096 not in the memory range [8,1024]\")"
+    }
+  },
+  {
+    "request": "add machine m3 --distrib=nosuch",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no filesystem \"nosuch\" is installed here; installed filesystems: debian-trixie-16341, debian-wheezy-08367, guignol-18474. The GUI dialog                offers no other one either (gui_bricks.ml, distribution_choices); the model would                have silently switched to a neighbour of the same family, as it does when loading                a project that names an absent filesystem"
+    }
+  },
+  {
+    "request": "connect c1 m1:eth0 h1:port1",
+    "reply": {
+      "ok": true,
+      "component": "c1",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c1",
+        "label": "",
+        "crossover": "false",
+        "leftnodename": "m1",
+        "leftreceptname": "eth0",
+        "rightnodename": "h1",
+        "rightreceptname": "port1"
+      },
+      "omitted": [],
+      "correct": true
+    }
+  },
+  {
+    "request": "connect c2 m1:eth0 h1:port2",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "port m1:eth0 is already taken by a cable; free ports of \"m1\": eth1"
+    }
+  },
+  {
+    "request": "connect c3 m1:eth9 h1:port2",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "node \"m1\" has no port \"eth9\"; its ports are: eth0, eth1"
+    }
+  },
+  {
+    "request": "connect c4 m1:eth1 m1:eth1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a cable cannot have both ends on m1:eth1"
+    }
+  },
+  {
+    "request": "connect c5 m1:eth1 h1:port2 --crossover",
+    "reply": {
+      "ok": true,
+      "component": "c5",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c5",
+        "label": "",
+        "crossover": "true",
+        "leftnodename": "m1",
+        "leftreceptname": "eth1",
+        "rightnodename": "h1",
+        "rightreceptname": "port2"
+      },
+      "omitted": [],
+      "correct": false
+    }
+  },
+  {
+    "request": "connect c1 r1:port0 s1:port1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the name \"c1\" is already used in this network"
+    }
+  },
+  {
+    "request": "connect c6 r1:port0 nosuch:port1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no node named \"nosuch\" in this network"
+    }
+  },
+  {
+    "request": "connect c7 r1:port0",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "connect expects 3 positional arguments, got 2 — usage: connect <cable> <node>:<port> <node>:<port> [--crossover]"
+    }
+  },
+  {
+    "request": "connect c8 r1:port0 s1:port1",
+    "reply": {
+      "ok": true,
+      "component": "c8",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c8",
+        "label": "",
+        "crossover": "false",
+        "leftnodename": "r1",
+        "leftreceptname": "port0",
+        "rightnodename": "s1",
+        "rightreceptname": "port1"
+      },
+      "omitted": [],
+      "correct": true
+    }
+  },
+  {
+    "request": "connect c9 s1:port2 h1:port3",
+    "reply": {
+      "ok": true,
+      "component": "c9",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c9",
+        "label": "",
+        "crossover": "false",
+        "leftnodename": "s1",
+        "leftreceptname": "port2",
+        "rightnodename": "h1",
+        "rightreceptname": "port3"
+      },
+      "omitted": [],
+      "correct": false
+    }
+  },
+  {
+    "request": "connect c10 s1:port3 h1:port4 --crossover",
+    "reply": {
+      "ok": true,
+      "component": "c10",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c10",
+        "label": "",
+        "crossover": "true",
+        "leftnodename": "s1",
+        "leftreceptname": "port3",
+        "rightnodename": "h1",
+        "rightreceptname": "port4"
+      },
+      "omitted": [],
+      "correct": true
+    }
+  },
+  {
+    "request": "get m1",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "fields": {
+        "name": "m1",
+        "label": "Hello",
+        "memory": "256",
+        "distrib": "debian-trixie-16341",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#1>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "2"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "get m1 label",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "fields": {
+        "label": "Hello"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "get m1 nosuchfield",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no field \"nosuchfield\" on \"m1\" (kind machine); known fields: name, label, memory, distrib, variant, kernel, rc_config_active, rc_config_file, console_no, terminal, port_no"
+    }
+  },
+  {
+    "request": "get nosuch",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"nosuch\""
+    }
+  },
+  {
+    "request": "get c5",
+    "reply": {
+      "ok": true,
+      "component": "c5",
+      "kind": "cable",
+      "fields": {
+        "name": "c5",
+        "label": "",
+        "crossover": "true",
+        "leftnodename": "m1",
+        "leftreceptname": "eth1",
+        "rightnodename": "h1",
+        "rightreceptname": "port2"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m1 memory abc",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the model refused \"memory\" = \"abc\": Failure(\"int_of_string\")"
+    }
+  },
+  {
+    "request": "set m1 memory 4096",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the model refused \"memory\" = \"4096\": Failure(\"User_level.virtual_machine: setting m1: value 4096 not in the memory range [8,1024]\")"
+    }
+  },
+  {
+    "request": "set m1 memory 512",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "field": "memory",
+      "old": "256",
+      "new": "512",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set m1 label Bonjour è ☃",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "field": "label",
+      "old": "Hello",
+      "new": "Bonjour è ☃",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set m1 port_no 1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a machine cannot have fewer than 2 port(s) here: cables are plugged too high for that, and this kind of component is sized by multiples of 1 (user_level.ml:1872): freeing a port means removing its cable (del)"
+    }
+  },
+  {
+    "request": "set m1 port_no 3",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "field": "port_no",
+      "old": "2",
+      "new": "3",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set s1 auto_mdix maybe",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the model refused \"auto_mdix\" = \"maybe\": Invalid_argument(\"bool_of_string\")"
+    }
+  },
+  {
+    "request": "set s1 auto_mdix true",
+    "reply": {
+      "ok": true,
+      "component": "s1",
+      "kind": "switch",
+      "field": "auto_mdix",
+      "old": "false",
+      "new": "true",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set c5 crossover false",
+    "reply": {
+      "ok": true,
+      "component": "c5",
+      "kind": "cable",
+      "field": "crossover",
+      "old": "true",
+      "new": "true",
+      "changed": false,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set g1 network_address 10.9.9.0",
+    "reply": {
+      "ok": true,
+      "component": "g1",
+      "kind": "world_gateway",
+      "field": "network_address",
+      "old": "10.0.2.0",
+      "new": "10.9.9.0",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set g1 network_address nonsense",
+    "reply": {
+      "ok": true,
+      "component": "g1",
+      "kind": "world_gateway",
+      "field": "network_address",
+      "old": "10.9.9.0",
+      "new": "nonsense",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set nb1 ipv6_address fd00:1::1/64",
+    "reply": {
+      "ok": true,
+      "component": "nb1",
+      "kind": "nat_bridge",
+      "field": "ipv6_address",
+      "old": "fd00:192:168:101::1/64",
+      "new": "fd00:1::1/64",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set nb1 ipv6_address nonsense",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the model refused \"ipv6_address\" = \"nonsense\": Failure(\"\\\"nonsense\\\" is not of the shape <prefix>::1/64 (e.g. fd00:192:168:101::1/64)\")"
+    }
+  },
+  {
+    "request": "rename m1 m2",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "field": "name",
+      "old": "m1",
+      "new": "m2",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "rename m2 h1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the name \"h1\" is already used in this network"
+    }
+  },
+  {
+    "request": "rename c5 c55",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "a cable is not renamed in place: the GUI destroys it and creates it again (cable.ml:158-176). Use del + connect (§ 4.5)"
+    }
+  },
+  {
+    "request": "rename m2 bad/name",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"bad/name\" is not a well-formed name: admissible characters are letters, digits and underscores"
+    }
+  },
+  {
+    "request": "ls",
+    "reply": {
+      "ok": true,
+      "count": 8,
+      "nodes": [
+        {
+          "name": "m2",
+          "kind": "machine",
+          "state": "off"
+        },
+        {
+          "name": "r1",
+          "kind": "router",
+          "state": "off"
+        },
+        {
+          "name": "s1",
+          "kind": "switch",
+          "state": "off"
+        },
+        {
+          "name": "h1",
+          "kind": "hub",
+          "state": "off"
+        },
+        {
+          "name": "cl",
+          "kind": "cloud",
+          "state": "off"
+        },
+        {
+          "name": "g1",
+          "kind": "world_gateway",
+          "state": "off"
+        },
+        {
+          "name": "wb1",
+          "kind": "world_bridge",
+          "state": "off"
+        },
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "off"
+        }
+      ]
+    }
+  },
+  {
+    "request": "ls --kind=machine",
+    "reply": {
+      "ok": true,
+      "count": 1,
+      "nodes": [
+        {
+          "name": "m2",
+          "kind": "machine",
+          "state": "off"
+        }
+      ]
+    }
+  },
+  {
+    "request": "ls --kind=cable",
+    "reply": {
+      "ok": true,
+      "count": 0,
+      "nodes": []
+    }
+  },
+  {
+    "request": "ls --can=start",
+    "reply": {
+      "ok": true,
+      "count": 8,
+      "nodes": [
+        {
+          "name": "m2",
+          "kind": "machine",
+          "state": "off"
+        },
+        {
+          "name": "r1",
+          "kind": "router",
+          "state": "off"
+        },
+        {
+          "name": "s1",
+          "kind": "switch",
+          "state": "off"
+        },
+        {
+          "name": "h1",
+          "kind": "hub",
+          "state": "off"
+        },
+        {
+          "name": "cl",
+          "kind": "cloud",
+          "state": "off"
+        },
+        {
+          "name": "g1",
+          "kind": "world_gateway",
+          "state": "off"
+        },
+        {
+          "name": "wb1",
+          "kind": "world_bridge",
+          "state": "off"
+        },
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "off"
+        }
+      ]
+    }
+  },
+  {
+    "request": "ls --can=suspend",
+    "reply": {
+      "ok": true,
+      "count": 0,
+      "nodes": []
+    }
+  },
+  {
+    "request": "can",
+    "reply": {
+      "ok": true,
+      "count": 13,
+      "components": [
+        {
+          "name": "m2",
+          "kind": "machine",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "start"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "r1",
+          "kind": "router",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "start"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "s1",
+          "kind": "switch",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "start"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "h1",
+          "kind": "hub",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "start"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "cl",
+          "kind": "cloud",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "start"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "g1",
+          "kind": "world_gateway",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "start"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "wb1",
+          "kind": "world_bridge",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "start"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "start"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "c1",
+          "kind": "cable",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "suspend"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "c5",
+          "kind": "cable",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "suspend"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "c8",
+          "kind": "cable",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "suspend"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "c9",
+          "kind": "cable",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "suspend"
+          ],
+          "beyond_gui": []
+        },
+        {
+          "name": "c10",
+          "kind": "cable",
+          "state": "off",
+          "can": [
+            "set",
+            "del",
+            "suspend"
+          ],
+          "beyond_gui": []
+        }
+      ]
+    }
+  },
+  {
+    "request": "can c55",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"c55\""
+    }
+  },
+  {
+    "request": "can m2",
+    "reply": {
+      "ok": true,
+      "name": "m2",
+      "kind": "machine",
+      "state": "off",
+      "can": [
+        "set",
+        "del",
+        "start"
+      ],
+      "beyond_gui": []
+    }
+  },
+  {
+    "request": "ifconfig m2",
+    "reply": {
+      "ok": true,
+      "treeview": "ifconfig",
+      "columns": [
+        "Name",
+        "_uneditable",
+        "Type",
+        "MAC address",
+        "MTU",
+        "IPv4 address",
+        "IPv4 gateway",
+        "IPv6 address",
+        "IPv6 gateway"
+      ],
+      "slugs": [
+        "mac-address",
+        "mtu",
+        "ipv4-address",
+        "ipv4-gateway",
+        "ipv6-address",
+        "ipv6-gateway"
+      ],
+      "count": 1,
+      "rows": [
+        {
+          "fields": {
+            "Name": "m2",
+            "_uneditable": true,
+            "Type": "machine",
+            "MAC address": "",
+            "MTU": "",
+            "IPv4 address": "",
+            "IPv4 gateway": "",
+            "IPv6 address": "",
+            "IPv6 gateway": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "eth0",
+                "_uneditable": false,
+                "Type": "machine-port",
+                "MAC address": "<MAC#1>",
+                "MTU": "1500",
+                "IPv4 address": "",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "eth1",
+                "_uneditable": false,
+                "Type": "machine-port",
+                "MAC address": "<MAC#2>",
+                "MTU": "1500",
+                "IPv4 address": "",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "eth2",
+                "_uneditable": false,
+                "Type": "machine-port",
+                "MAC address": "<MAC#3>",
+                "MTU": "1500",
+                "IPv4 address": "",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "request": "ifconfig nosuch",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no row named \"nosuch\" in the ifconfig treeview; known: m2, r1"
+    }
+  },
+  {
+    "request": "defects r1",
+    "reply": {
+      "ok": true,
+      "treeview": "defects",
+      "columns": [
+        "Name",
+        "_uneditable",
+        "Type",
+        "Loss %",
+        "Duplication %",
+        "Flipped bits %",
+        "Minimum delay (ms)",
+        "Maximum delay (ms)"
+      ],
+      "slugs": [
+        "loss",
+        "duplication",
+        "flipped-bits",
+        "minimum-delay-ms",
+        "maximum-delay-ms"
+      ],
+      "count": 1,
+      "rows": [
+        {
+          "fields": {
+            "Name": "r1",
+            "_uneditable": true,
+            "Type": "router",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port0",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "request": "history",
+    "reply": {
+      "ok": true,
+      "treeview": "history",
+      "columns": [
+        "Name",
+        "Type",
+        "Activation scenario",
+        "Timestamp",
+        "Comment",
+        "File name",
+        "Prefixed filesystem"
+      ],
+      "slugs": [
+        "comment"
+      ],
+      "count": 2,
+      "rows": [
+        {
+          "fields": {
+            "Name": "m2",
+            "Type": "machine",
+            "Activation scenario": "[no scenario]",
+            "Timestamp": "-",
+            "Comment": "machine-debian-trixie-16341",
+            "File name": "<COW#1>",
+            "Prefixed filesystem": "machine-debian-trixie-16341"
+          },
+          "children": []
+        },
+        {
+          "fields": {
+            "Name": "r1",
+            "Type": "router",
+            "Activation scenario": "[no scenario]",
+            "Timestamp": "-",
+            "Comment": "router-guignol-18474",
+            "File name": "<COW#2>",
+            "Prefixed filesystem": "router-guignol-18474"
+          },
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "request": "documents",
+    "reply": {
+      "ok": true,
+      "treeview": "documents",
+      "columns": [
+        "Icon",
+        "Title",
+        "Author",
+        "Type",
+        "Comment",
+        "FileName",
+        "Format"
+      ],
+      "slugs": [
+        "title",
+        "author",
+        "type",
+        "comment"
+      ],
+      "count": 0,
+      "rows": []
+    }
+  },
+  {
+    "request": "ifconfig-set m2 eth0 ipv4-address 10.0.0.1/24",
+    "reply": {
+      "ok": true,
+      "node": "m2",
+      "port": "eth0",
+      "field": "IPv4 address",
+      "old": "",
+      "new": "10.0.0.1/24",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "ifconfig-set m2 eth0 ipv4-address bogus",
+    "reply": {
+      "ok": false,
+      "error": "constraint_violated",
+      "detail": "the column \"IPv4 address\" does not accept \"bogus\""
+    }
+  },
+  {
+    "request": "ifconfig-set m2 eth7 mtu 1400",
+    "reply": {
+      "ok": false,
+      "error": "unknown_port",
+      "detail": "\"m2\" has no port named \"eth7\"; its ports are: eth0, eth1, eth2"
+    }
+  },
+  {
+    "request": "ifconfig-set m2 eth0 nosuchfield 1",
+    "reply": {
+      "ok": false,
+      "error": "unknown_field",
+      "detail": "no writable field \"nosuchfield\" in ifconfig; writable fields: mac-address, mtu, ipv4-address, ipv4-gateway, ipv6-address, ipv6-gateway"
+    }
+  },
+  {
+    "request": "ifconfig-set m2 eth0 ipv4-address",
+    "reply": {
+      "ok": true,
+      "node": "m2",
+      "port": "eth0",
+      "field": "IPv4 address",
+      "old": "10.0.0.1/24",
+      "new": "",
+      "changed": true,
+      "restarted": false
+    }
+  },
+  {
+    "request": "defects-set m2 eth0 inward loss 10",
+    "reply": {
+      "ok": true,
+      "target": "m2",
+      "port": "eth0",
+      "direction": "inward",
+      "field": "Loss %",
+      "old": "0",
+      "new": "10",
+      "changed": true,
+      "adjusted": null,
+      "warning": null,
+      "restarted": false
+    }
+  },
+  {
+    "request": "defects-set m2 eth0 sideways loss 10",
+    "reply": {
+      "ok": false,
+      "error": "unknown_direction",
+      "detail": "no such direction here; available: inward, outward"
+    }
+  },
+  {
+    "request": "defects-set c55 leftward delay 3",
+    "reply": {
+      "ok": false,
+      "error": "unknown_target",
+      "detail": "no row named \"c55\" in the defects treeview; known: c1, c10, c5, c8, c9, cl, g1, h1, m2, nb1, r1, s1, wb1"
+    }
+  },
+  {
+    "request": "defects-set c55 leftward loss 5",
+    "reply": {
+      "ok": false,
+      "error": "unknown_target",
+      "detail": "no row named \"c55\" in the defects treeview; known: c1, c10, c5, c8, c9, cl, g1, h1, m2, nb1, r1, s1, wb1"
+    }
+  },
+  {
+    "request": "defects-set c55 eth0 inward loss 5",
+    "reply": {
+      "ok": false,
+      "error": "unknown_target",
+      "detail": "no row named \"c55\" in the defects treeview; known: c1, c10, c5, c8, c9, cl, g1, h1, m2, nb1, r1, s1, wb1"
+    }
+  },
+  {
+    "request": "rc-get m2",
+    "reply": {
+      "ok": true,
+      "component": "m2",
+      "kind": "machine",
+      "field": "rc_config",
+      "enabled": false,
+      "content": "",
+      "bytes": 0,
+      "available": [
+        "rc_config"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/c/hostfs/m2"
+    }
+  },
+  {
+    "request": "rc-set m2 hello --enable",
+    "reply": {
+      "ok": true,
+      "component": "m2",
+      "kind": "machine",
+      "field": "rc_config",
+      "enabled_before": false,
+      "enabled": true,
+      "old_bytes": 0,
+      "bytes": 5,
+      "changed": true,
+      "hostfs": "<TMP>/<PWD#1>/c/hostfs/m2"
+    }
+  },
+  {
+    "request": "rc-get m2",
+    "reply": {
+      "ok": true,
+      "component": "m2",
+      "kind": "machine",
+      "field": "rc_config",
+      "enabled": true,
+      "content": "hello",
+      "bytes": 5,
+      "available": [
+        "rc_config"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/c/hostfs/m2"
+    }
+  },
+  {
+    "request": "rc-set h1 x",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"h1\" (kind hub) has no startup configuration: today a machine, a switch and a router have one"
+    }
+  },
+  {
+    "request": "rc-set m2 --select",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "--select/--unselect and --terminal/--no-terminal apply to a service startup configuration (a Quagga tab of a router); \"rc_config\" is a plain one"
+    }
+  },
+  {
+    "request": "log m2",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"m2\" has written no rc_config journal yet (<TMP>/<PWD#1>/c/hostfs/m2/rc_config.log): it has not been started since this project was opened, or its guest has not reached the end of its boot — see wait --ready"
+    }
+  },
+  {
+    "request": "log m2 nosuchlog",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no journal named \"nosuchlog\"; this channel serves rc_config, boot, commands, console, terminal, report, exec — the files a guest writes in its hostfs directory (the first of which a switch has too), and the two Marionnet records host-side for a guest, its console and its terminal session (help publishes them as \"logs\")"
+    }
+  },
+  {
+    "request": "switch-info s1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"s1\" is off: these tables are the memory of a running vde_switch and exist nowhere else — start it (or resume it) and ask again. What it did say at startup outlives it, though: see log s1"
+    }
+  },
+  {
+    "request": "switch-info h1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"h1\" is a hub: switch-info applies to a switch, the only kind Marionnet gives a management socket — a hub runs the very same vde_switch without one, and a machine or a router answers by writing (see log)"
+    }
+  },
+  {
+    "request": "start nosuch",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"nosuch\""
+    }
+  },
+  {
+    "request": "stop m2",
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"m2\" cannot stop from state \"off\""
+    }
+  },
+  {
+    "request": "suspend m2",
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"m2\" cannot suspend from state \"off\""
+    }
+  },
+  {
+    "request": "resume m2",
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"m2\" cannot resume from state \"off\""
+    }
+  },
+  {
+    "request": "poweroff m2",
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"m2\" cannot poweroff from state \"off\""
+    }
+  },
+  {
+    "request": "restart m2",
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"m2\" cannot restart from state \"off\""
+    }
+  },
+  {
+    "request": "wait m2",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "wait expects --state or --ready — usage: wait <component> (--state=on|off|sleeping | --ready) [--timeout=<s>]"
+    }
+  },
+  {
+    "request": "wait m2 --state=off --timeout=1",
+    "reply": {
+      "ok": true,
+      "component": "m2",
+      "state": "off",
+      "waited": 0.05
+    }
+  },
+  {
+    "request": "wait-all --state=off --timeout=1",
+    "reply": {
+      "ok": true,
+      "state": "off",
+      "count": 8,
+      "waited": 0.05
+    }
+  },
+  {
+    "request": "notifications",
+    "reply": {
+      "ok": true,
+      "enabled": true,
+      "count": 0,
+      "last_seq": 0,
+      "notifications": []
+    }
+  },
+  {
+    "request": "notifications --clear",
+    "reply": {
+      "ok": true,
+      "enabled": true,
+      "count": 0,
+      "last_seq": 0,
+      "notifications": []
+    }
+  },
+  {
+    "request": "notifications",
+    "reply": {
+      "ok": true,
+      "enabled": true,
+      "count": 0,
+      "last_seq": 0,
+      "notifications": []
+    }
+  },
+  {
+    "request": "del nosuch",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"nosuch\""
+    }
+  },
+  {
+    "request": "del c55",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"c55\""
+    }
+  },
+  {
+    "request": "del h1",
+    "reply": {
+      "ok": true,
+      "component": "h1",
+      "kind": "hub",
+      "deleted": true,
+      "cables_destroyed": [
+        "c1",
+        "c5",
+        "c9",
+        "c10"
+      ]
+    }
+  },
+  {
+    "request": "ls",
+    "reply": {
+      "ok": true,
+      "count": 7,
+      "nodes": [
+        {
+          "name": "m2",
+          "kind": "machine",
+          "state": "off"
+        },
+        {
+          "name": "r1",
+          "kind": "router",
+          "state": "off"
+        },
+        {
+          "name": "s1",
+          "kind": "switch",
+          "state": "off"
+        },
+        {
+          "name": "cl",
+          "kind": "cloud",
+          "state": "off"
+        },
+        {
+          "name": "g1",
+          "kind": "world_gateway",
+          "state": "off"
+        },
+        {
+          "name": "wb1",
+          "kind": "world_bridge",
+          "state": "off"
+        },
+        {
+          "name": "nb1",
+          "kind": "nat_bridge",
+          "state": "off"
+        }
+      ]
+    }
+  },
+  {
+    "request": "save-as relative.mar",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "an absolute path is required (got \"relative.mar\")"
+    }
+  },
+  {
+    "request": "save-as <WORK>/sub/deeper/x.mar",
+    "reply": {
+      "ok": true,
+      "saved": true,
+      "file": "<WORK>/sub/deeper/x.mar",
+      "notifications": []
+    }
+  },
+  {
+    "request": "save",
+    "reply": {
+      "ok": true,
+      "saved": true,
+      "file": "<WORK>/sub/deeper/x.mar",
+      "notifications": []
+    }
+  },
+  {
+    "request": "close",
+    "reply": {
+      "ok": true,
+      "closed": true,
+      "saved": false,
+      "notifications": []
+    }
+  },
+  {
+    "request": "status",
+    "reply": {
+      "ok": true,
+      "active": false,
+      "file": null,
+      "runnable": false,
+      "saved": false,
+      "nodes": 0,
+      "exam": false,
+      "pid": "<pid>"
+    }
+  },
+  {
+    "request": "close --no-save",
+    "reply": {
+      "ok": false,
+      "error": "no_active_project",
+      "detail": "no project is open",
+      "notifications": []
+    }
+  },
+  {
+    "request": "status",
+    "reply": {
+      "ok": true,
+      "active": false,
+      "file": null,
+      "runnable": false,
+      "saved": false,
+      "nodes": 0,
+      "exam": false,
+      "pid": "<pid>"
+    }
+  },
+  {
+    "request": "open <WORK>/nosuch.mar",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no such file: \"<WORK>/nosuch.mar\""
+    }
+  },
+  {
+    "request": "open <WORK>/c.mar",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no such file: \"<WORK>/c.mar\""
+    }
+  },
+  {
+    "request": "ls",
+    "reply": {
+      "ok": true,
+      "count": 0,
+      "nodes": []
+    }
+  },
+  {
+    "request": "status",
+    "reply": {
+      "ok": true,
+      "active": false,
+      "file": null,
+      "runnable": false,
+      "saved": false,
+      "nodes": 0,
+      "exam": false,
+      "pid": "<pid>"
+    }
+  },
+  {
+    "request": "close --no-save",
+    "reply": {
+      "ok": false,
+      "error": "no_active_project",
+      "detail": "no project is open",
+      "notifications": []
+    }
+  }
+]

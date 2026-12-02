@@ -1,0 +1,134 @@
+{
+  "switch-hub-crossover": {
+    "reply": {
+      "ok": true,
+      "component": "c1",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c1",
+        "label": "",
+        "crossover": "true",
+        "leftnodename": "s1",
+        "leftreceptname": "port1",
+        "rightnodename": "h1",
+        "rightreceptname": "port1"
+      },
+      "omitted": [],
+      "correct": true
+    },
+    "trace": [
+      [
+        "spawn:wirefilter",
+        "--blink",
+        "/tmp/.marionnet-blinker-server-socket-<SOCK#1>",
+        "--blinkid",
+        "((id: 1; port: 0)(id: 2; port: 0))",
+        "-l",
+        "LR0.000000",
+        "-D",
+        "LR0.000000",
+        "--noise",
+        "LR0",
+        "-d",
+        "LR0.000000+0.000000",
+        "-l",
+        "RL0.000000",
+        "-D",
+        "RL0.000000",
+        "--noise",
+        "RL0",
+        "-d",
+        "RL0.000000+0.000000",
+        "-v",
+        "<TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#3>"
+      ]
+    ]
+  },
+  "switch-switch-straight-incorrect": {
+    "reply": {
+      "ok": true,
+      "component": "c2",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c2",
+        "label": "",
+        "crossover": "false",
+        "leftnodename": "s1",
+        "leftreceptname": "port2",
+        "rightnodename": "s2",
+        "rightreceptname": "port1"
+      },
+      "omitted": [],
+      "correct": false
+    },
+    "trace": []
+  },
+  "hub-hub-crossover": {
+    "reply": {
+      "ok": true,
+      "component": "c3",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c3",
+        "label": "",
+        "crossover": "true",
+        "leftnodename": "h1",
+        "leftreceptname": "port2",
+        "rightnodename": "h2",
+        "rightreceptname": "port1"
+      },
+      "omitted": [],
+      "correct": true
+    },
+    "trace": [
+      [
+        "spawn:wirefilter",
+        "--blink",
+        "/tmp/.marionnet-blinker-server-socket-<SOCK#1>",
+        "--blinkid",
+        "((id: 2; port: 1)(id: 4; port: 0))",
+        "-l",
+        "LR0.000000",
+        "-D",
+        "LR0.000000",
+        "--noise",
+        "LR0",
+        "-d",
+        "LR0.000000+0.000000",
+        "-l",
+        "RL0.000000",
+        "-D",
+        "RL0.000000",
+        "--noise",
+        "RL0",
+        "-d",
+        "RL0.000000+0.000000",
+        "-v",
+        "<TMP>/<PWD#1>/hublet-1-socket-<SOCK#2>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#3>"
+      ]
+    ]
+  },
+  "switch-hub-straight-incorrect": {
+    "reply": {
+      "ok": true,
+      "component": "c4",
+      "kind": "cable",
+      "added": true,
+      "fields": {
+        "name": "c4",
+        "label": "",
+        "crossover": "false",
+        "leftnodename": "s2",
+        "leftreceptname": "port2",
+        "rightnodename": "h2",
+        "rightreceptname": "port2"
+      },
+      "omitted": [],
+      "correct": false
+    },
+    "trace": []
+  }
+}

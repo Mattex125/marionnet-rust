@@ -1,0 +1,501 @@
+// One driven Marionnet session: its own Xvfb, HOME, TMPDIR, control socket and spy log.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// A session is isolated from every other one, so that L1/L2 scenarios can run in parallel:
+// nothing is shared but the installed images (read-only) and the host network (L3 only, which
+// therefore runs sequentially). Teardown follows the oracle's own bench rules
+// (driven-sessions/README.md): `quit` through the channel, else SIGKILL by the session's own
+// pid (SIGTERM is deliberately neutralised by Marionnet), then every process that carries this
+// session's marker in its environment.
+
+use crate::ctl::{Client, Reply};
+use crate::env::Env;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Read;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+/// Which implementation answers on the control socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Backend {
+    /// The OCaml original, frozen at a13af26.
+    Oracle,
+    /// The Rust port (Phase 3+): a binary that accepts the same command line.
+    Rust(PathBuf),
+}
+
+impl Backend {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Backend::Oracle => "oracle",
+            Backend::Rust(_) => "rust",
+        }
+    }
+    pub fn from_name(s: &str) -> Result<Backend, String> {
+        match s {
+            "oracle" => Ok(Backend::Oracle),
+            "rust" => Ok(Backend::Rust(
+                std::env::var("MARIONNET_RS_BIN")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| PathBuf::from("marionnet-rs")),
+            )),
+            other => Err(format!("unknown backend `{other}` (oracle|rust)")),
+        }
+    }
+}
+
+/// Which UML kernels the session sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kernels {
+    /// The installed ones (L3).
+    Real,
+    /// Fake kernels (`mrn-fake-uml`) under the given names (L2).
+    Fake(Vec<String>),
+}
+
+/// The tools the shims intercept. `setpriv` sees every long-lived spawn (the oracle's spawner
+/// thread runs `setpriv --pdeathsig KILL -- <program> ...` through PATH).
+pub const SPIED_TOOLS: &[&str] = &[
+    "setpriv", "sudo", "tar", "dd", "mkswap", "cp", "du", "rm", "dot", "xhost", "xauth", "xset",
+    "date", "which", "ip", "xterm",
+];
+
+#[derive(Debug, Clone)]
+pub struct LaunchOpts {
+    pub spy: bool,
+    pub kernels: Kernels,
+    /// Route vde_switch/wirefilter/slirpvde/unixterm through spies with MARIONNET_VDE_PREFIX.
+    pub vde_prefix_spy: bool,
+    /// Executables to use INSTEAD of a tool (`tool name -> stub path`), the real one being
+    /// passed to the stub in MRN_SPY_REAL.
+    pub stubs: BTreeMap<String, PathBuf>,
+    pub extra_args: Vec<String>,
+    pub extra_env: Vec<(String, String)>,
+    pub ready_timeout: Duration,
+}
+
+impl Default for LaunchOpts {
+    fn default() -> Self {
+        LaunchOpts {
+            spy: false,
+            kernels: Kernels::Real,
+            vde_prefix_spy: false,
+            stubs: BTreeMap::new(),
+            extra_args: vec![],
+            extra_env: vec![],
+            ready_timeout: Duration::from_secs(90),
+        }
+    }
+}
+
+static SEQ: AtomicU32 = AtomicU32::new(0);
+
+pub struct Session {
+    pub id: String,
+    pub dir: PathBuf,
+    pub socket: PathBuf,
+    pub client: Client,
+    pub backend: Backend,
+    env: Env,
+    xvfb: Option<Child>,
+    pub display: String,
+    child: Option<Child>,
+    pub pid: u32,
+    pub keep: bool,
+}
+
+fn chown(p: &Path, uid: u32, gid: u32) {
+    if let Ok(c) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) {
+        unsafe {
+            libc::chown(c.as_ptr(), uid, gid);
+        }
+    }
+}
+
+pub fn mkdir_owned(p: &Path, env: &Env) -> std::io::Result<()> {
+    fs::create_dir_all(p)?;
+    fs::set_permissions(p, fs::Permissions::from_mode(0o755))?;
+    chown(p, env.run_uid, env.run_gid);
+    Ok(())
+}
+
+pub fn chown_tree(p: &Path, env: &Env) {
+    chown(p, env.run_uid, env.run_gid);
+    if let Ok(rd) = fs::read_dir(p) {
+        for e in rd.flatten() {
+            let path = e.path();
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                chown_tree(&path, env);
+            } else {
+                chown(&path, env.run_uid, env.run_gid);
+            }
+        }
+    }
+}
+
+/// Start an Xvfb on a free display; returns (child, ":N").
+pub fn start_xvfb(dir: &Path) -> Result<(Child, String), String> {
+    let (rfd, wfd) = {
+        let mut fds = [0i32; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return Err("pipe".into());
+        }
+        (fds[0], fds[1])
+    };
+    let log = fs::File::create(dir.join("xvfb.log")).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new("Xvfb");
+    cmd.args([
+        "-displayfd",
+        &wfd.to_string(),
+        "-nolisten",
+        "tcp",
+        "-ac",
+        "-screen",
+        "0",
+        "1600x1000x24",
+    ])
+    .stdin(Stdio::null())
+    .stdout(log.try_clone().unwrap())
+    .stderr(log);
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::close(rfd);
+            Ok(())
+        });
+    }
+    let child = cmd.spawn().map_err(|e| format!("Xvfb: {e}"))?;
+    unsafe { libc::close(wfd) };
+    let mut f = unsafe { <fs::File as std::os::fd::FromRawFd>::from_raw_fd(rfd) };
+    let mut s = String::new();
+    let mut buf = [0u8; 16];
+    let t0 = Instant::now();
+    while !s.contains('\n') && t0.elapsed() < Duration::from_secs(20) {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => s.push_str(&String::from_utf8_lossy(&buf[..n])),
+            Err(_) => break,
+        }
+    }
+    let n = s.trim();
+    if n.is_empty() {
+        return Err("Xvfb did not report a display".into());
+    }
+    Ok((child, format!(":{n}")))
+}
+
+impl Session {
+    pub fn launch(env: &Env, backend: &Backend, opts: &LaunchOpts) -> Result<Session, String> {
+        let id = format!(
+            "s{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::SeqCst)
+        );
+        let dir = env.scratch.join(&id);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&env.scratch).map_err(|e| e.to_string())?;
+        fs::set_permissions(&env.scratch, fs::Permissions::from_mode(0o1777)).ok();
+        for sub in [
+            "", "home", "tmp", "work", "shims", "stubs", "vde", "kernels",
+        ] {
+            mkdir_owned(&dir.join(sub), env).map_err(|e| e.to_string())?;
+        }
+        let socket = dir.join("ctl.sock");
+        let spylog = dir.join("spy.jsonl");
+        fs::write(&spylog, b"").map_err(|e| e.to_string())?;
+        chown(&spylog, env.run_uid, env.run_gid);
+
+        let (xvfb, display) = start_xvfb(&dir)?;
+
+        // Shims.
+        let mut path_dirs: Vec<PathBuf> = vec![];
+        if opts.spy {
+            for t in SPIED_TOOLS {
+                let _ = symlink(env.helper("mrn-spy"), dir.join("shims").join(t));
+            }
+            path_dirs.push(dir.join("shims"));
+        }
+        for (tool, stub) in &opts.stubs {
+            let _ = symlink(stub, dir.join("stubs").join(tool));
+        }
+        path_dirs.extend(env.oracle_path.iter().cloned());
+        let base_path =
+            std::env::var("PATH").unwrap_or_else(|_| "/usr/sbin:/usr/bin:/sbin:/bin".into());
+        let path = format!(
+            "{}:{}",
+            path_dirs
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(":"),
+            base_path
+        );
+        let kernels_dir = match &opts.kernels {
+            Kernels::Real => env.kernels_dir(),
+            Kernels::Fake(names) => {
+                // Copies, not symlinks: the oracle resolves symlinked kernels as aliases of one
+                // another (bin/disk.ml, epithets sharing a realpath).
+                for n in names {
+                    let dst = dir.join("kernels").join(n);
+                    fs::copy(env.helper("mrn-fake-uml"), &dst)
+                        .map_err(|e| format!("fake kernel {n}: {e}"))?;
+                    fs::set_permissions(&dst, fs::Permissions::from_mode(0o755)).ok();
+                    let real_cfg = env.kernels_dir().join(format!("{n}.config"));
+                    if real_cfg.exists() {
+                        let _ = fs::copy(real_cfg, dir.join("kernels").join(format!("{n}.config")));
+                    }
+                }
+                dir.join("kernels")
+            }
+        };
+        if opts.vde_prefix_spy {
+            for t in ["vde_switch", "wirefilter", "slirpvde", "unixterm"] {
+                let _ = symlink(env.helper("mrn-spy"), dir.join("vde").join(t));
+            }
+        }
+
+        let bin = match backend {
+            Backend::Oracle => env.oracle_bin.clone(),
+            Backend::Rust(p) => p.clone(),
+        };
+        let out = fs::File::create(dir.join("session.stdout")).map_err(|e| e.to_string())?;
+        let err = fs::File::create(dir.join("session.stderr")).map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(&bin);
+        cmd.arg("--control-socket").arg(&socket);
+        cmd.args(&opts.extra_args);
+        cmd.env_clear()
+            .env("PATH", &path)
+            .env("HOME", dir.join("home"))
+            .env("USER", &env.run_user)
+            .env("LOGNAME", &env.run_user)
+            .env("DISPLAY", &display)
+            .env("LANGUAGE", "C")
+            .env("LC_ALL", "C")
+            .env("LANG", "C")
+            .env("TMPDIR", dir.join("tmp"))
+            .env("MARIONNET_TMPDIR", dir.join("tmp"))
+            .env("UML_DIR", dir.join("home/.uml"))
+            .env("MARIONNET_KERNELS_PATH", &kernels_dir)
+            .env("MARIONNET_FILESYSTEMS_PATH", env.filesystems_dir())
+            .env("MARIONNET_DISABLE_WARNING_OTHER_MARIONNET_SESSIONS", "true")
+            .env("MARIONNET_DISABLE_WARNING_ORPHAN_RUN_DIRECTORIES", "true")
+            .env(
+                "MARIONNET_DISABLE_WARNING_TEMPORARY_WORKING_DIRECTORY_AUTOMATICALLY_SET",
+                "true",
+            )
+            // The privileged half of the NAT bridge is the root-owned gate the sudoers rule
+            // names (/usr/local/bin): a testing installation would otherwise call the copy in
+            // its opam prefix, which no rule covers (the oracle's own variable, see
+            // bin/nat_bridge_host.ml).
+            .env(
+                "MARIONNET_NATBRIDGE_SCRIPT",
+                "/usr/local/bin/marionnet-natbridge.sh",
+            )
+            .env("MRN_SESSION", &id)
+            .env("MRN_SPY_LOG", &spylog)
+            .env("MRN_SPY_SHIMS", dir.join("shims"))
+            .env("MRN_SPY_STUBS", dir.join("stubs"))
+            .env("MRN_SPY_VDE", dir.join("vde"))
+            .env("MRN_SPY_HOSTFS_ROOT", dir.join("tmp"))
+            .current_dir(dir.join("work"))
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err)
+            .uid(env.run_uid)
+            .gid(env.run_gid);
+        if opts.vde_prefix_spy {
+            cmd.env(
+                "MARIONNET_VDE_PREFIX",
+                format!("{}/", dir.join("vde").display()),
+            );
+        }
+        for (k, v) in &opts.extra_env {
+            cmd.env(k, v);
+        }
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
+        let pid = child.id();
+        let client = Client::new(&socket);
+        let mut s = Session {
+            id,
+            dir,
+            socket,
+            client,
+            backend: backend.clone(),
+            env: env.clone(),
+            xvfb: Some(xvfb),
+            display,
+            child: Some(child),
+            pid,
+            keep: std::env::var("MRN_KEEP").is_ok(),
+        };
+        let mut alive = || crate::session::pid_alive(pid);
+        if let Err(e) = s.client.wait_ready(opts.ready_timeout, &mut alive) {
+            s.keep = true;
+            return Err(format!("{e} (session dir {})", s.dir.display()));
+        }
+        Ok(s)
+    }
+
+    pub fn ctl(&self, line: &str) -> Result<Reply, String> {
+        self.client.request(line)
+    }
+    pub fn ok(&self, line: &str) -> Result<Reply, String> {
+        self.client.ok(line)
+    }
+    /// Play the lines of a `.mrn` script; stops at the first refusal.
+    pub fn play(&self, script: &str) -> Result<Vec<Reply>, String> {
+        let mut out = vec![];
+        for cmd in crate::mrn::parse(script) {
+            out.push(self.ok(&cmd)?);
+        }
+        Ok(out)
+    }
+    pub fn work(&self) -> PathBuf {
+        self.dir.join("work")
+    }
+    pub fn spy_log(&self) -> PathBuf {
+        self.dir.join("spy.jsonl")
+    }
+    pub fn env(&self) -> &Env {
+        &self.env
+    }
+    pub fn is_alive(&self) -> bool {
+        pid_alive(self.pid)
+    }
+
+    /// SIGKILL the session process alone (robustness scenarios).
+    pub fn kill_session_process(&mut self) {
+        unsafe {
+            libc::kill(self.pid as i32, libc::SIGKILL);
+        }
+        if let Some(mut c) = self.child.take() {
+            let _ = c.wait();
+        }
+    }
+
+    /// Every live process of this session (marker in the environment), the session excepted.
+    pub fn session_processes(&self) -> Vec<(u32, String)> {
+        processes_with_marker(&self.id)
+            .into_iter()
+            .filter(|(p, _)| *p != self.pid)
+            .collect()
+    }
+
+    pub fn quit(&mut self) {
+        if self.child.is_some() && self.is_alive() {
+            let _ = self
+                .client
+                .request_with_timeout("quit", Duration::from_secs(20));
+            let t0 = Instant::now();
+            while self.is_alive() && t0.elapsed() < Duration::from_secs(15) {
+                if let Some(c) = self.child.as_mut() {
+                    if let Ok(Some(_)) = c.try_wait() {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        self.teardown();
+    }
+
+    fn teardown(&mut self) {
+        unsafe {
+            libc::kill(-(self.pid as i32), libc::SIGKILL);
+            libc::kill(self.pid as i32, libc::SIGKILL);
+        }
+        if let Some(mut c) = self.child.take() {
+            let _ = c.wait();
+        }
+        for _ in 0..3 {
+            let left = processes_with_marker(&self.id);
+            if left.is_empty() {
+                break;
+            }
+            for (p, _) in left {
+                unsafe {
+                    libc::kill(p as i32, libc::SIGCONT);
+                    libc::kill(p as i32, libc::SIGKILL);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if let Some(mut x) = self.xvfb.take() {
+            let _ = x.kill();
+            let _ = x.wait();
+        }
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.child.is_some() || self.xvfb.is_some() {
+            self.quit();
+        }
+    }
+}
+
+pub fn pid_alive(pid: u32) -> bool {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(s) => {
+            // state is the field after the parenthesised comm
+            let st = s
+                .rsplit(')')
+                .next()
+                .unwrap_or("")
+                .trim_start()
+                .chars()
+                .next()
+                .unwrap_or('X');
+            st != 'Z' && st != 'X'
+        }
+        Err(_) => false,
+    }
+}
+
+/// Processes whose environment holds MRN_SESSION=<id>, with their command line.
+pub fn processes_with_marker(id: &str) -> Vec<(u32, String)> {
+    let needle = format!("MRN_SESSION={id}");
+    let mut v = vec![];
+    if let Ok(rd) = fs::read_dir("/proc") {
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            if pid == std::process::id() {
+                continue;
+            }
+            if let Ok(envb) = fs::read(format!("/proc/{pid}/environ")) {
+                if envb.split(|b| *b == 0).any(|kv| kv == needle.as_bytes()) && pid_alive(pid) {
+                    let cmd = fs::read(format!("/proc/{pid}/cmdline"))
+                        .map(|b| {
+                            String::from_utf8_lossy(&b)
+                                .replace('\0', " ")
+                                .trim()
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    v.push((pid, cmd));
+                }
+            }
+        }
+    }
+    v
+}

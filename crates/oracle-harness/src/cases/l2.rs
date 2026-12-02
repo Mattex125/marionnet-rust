@@ -1,0 +1,1188 @@
+// Level 2 — command spying (docs/FASE1-REPORT.md § 5.2).
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// What a backend RUNS on the host, at equal topology: every long-lived spawn (seen through the
+// `setpriv --pdeathsig KILL --` prefix of the oracle's spawner, intercepted on PATH), every
+// helper command (sudo + gates, tar, dd, mkswap, cp, rm, xhost, date), what the UML kernel is
+// given (argv, boot_parameters, hostfs) and what is said to it on mconsole. VDE programs run for
+// real (pass-through: no privilege needed); UML kernels are `mrn-fake-uml`; the ghost taps are
+// simulated (fixtures/stubs/sudo), so that L2 cases can run in parallel.
+
+use super::common::*;
+use crate::ensure;
+use crate::session::{Kernels, LaunchOpts, Session};
+use crate::spy::{self, Call};
+use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::time::Duration;
+
+fn stub(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("fixtures/stubs")
+        .join(name)
+}
+
+pub fn l2_opts() -> LaunchOpts {
+    let mut o = LaunchOpts::default();
+    o.spy = true;
+    o.kernels = Kernels::Fake(vec!["linux-6.12.95".into(), "linux-6.12.95-i386".into()]);
+    o.stubs.insert("sudo".into(), stub("sudo"));
+    o
+}
+
+fn launch_l2(ctx: &Ctx) -> Result<Session, Fault> {
+    ctx.launch(&l2_opts())
+}
+
+/// Microsecond timestamp of the last record (actions after it are "new").
+fn mark(s: &Session) -> u128 {
+    spy::read(&s.spy_log())
+        .iter()
+        .filter_map(|c| c.raw.get("ts").and_then(Value::as_u64))
+        .max()
+        .unwrap_or(0) as u128
+}
+
+fn since(s: &Session, t: u128) -> Vec<Call> {
+    spy::read(&s.spy_log())
+        .into_iter()
+        .filter(|c| {
+            c.raw
+                .get("ts")
+                .and_then(Value::as_u64)
+                .map(|x| x as u128 > t)
+                .unwrap_or(true)
+        })
+        .collect()
+}
+
+/// Tools whose calls depend on GUI refresh timing, not on the simulation: excluded.
+const NOISE: &[&str] = &["dot", "which", "xauth", "xset"];
+
+/// The comparable view of a trace: one entry per significant event, in order.
+fn summarize(calls: &[Call]) -> Vec<Value> {
+    let mut out = vec![];
+    for c in calls {
+        if NOISE.contains(&c.tool.as_str()) {
+            continue;
+        }
+        match c.tool.as_str() {
+            "setpriv" => {
+                let (p, a) = c.program();
+                if p == "true" {
+                    continue;
+                }
+                let mut v = vec![json!(format!("spawn:{p}"))];
+                v.extend(a.into_iter().map(Value::String));
+                out.push(Value::Array(v));
+            }
+            "uml" => out.push(json!({"uml.boot_parameters": c.raw["boot_parameters"], "uml.hostfs": c.raw["hostfs_listing"]})),
+            "mconsole" => out.push(json!(["mconsole", c.raw["umid"], c.raw["command"], c.raw["packet_len"], c.raw["magic_ok"], c.raw["version"]])),
+            "guest-exec" => out.push(json!(["guest-exec", c.raw["umid"], c.raw["command"]])),
+            "guest-report" => out.push(json!(["guest-report", c.raw["umid"]])),
+            "lanbridge" | "natbridge-stub" => {
+                let mut v = vec![json!(c.tool.clone())];
+                v.extend(c.argv.iter().cloned().map(Value::String));
+                out.push(Value::Array(v));
+            }
+            _ => {
+                let mut v = vec![json!(c.tool.clone())];
+                v.extend(c.argv.iter().cloned().map(Value::String));
+                out.push(Value::Array(v));
+            }
+        }
+    }
+    out
+}
+
+/// Normalized summary of everything recorded after `t`; `extra_noise` drops more tools.
+fn trace_since(s: &Session, t: u128, extra_noise: &[&str]) -> Value {
+    let calls: Vec<Call> = since(s, t)
+        .into_iter()
+        .filter(|c| !extra_noise.contains(&c.tool.as_str()))
+        .collect();
+    let mut n = normalizer(s);
+    n.json(&Value::Array(summarize(&calls)))
+}
+
+fn wait_state(s: &Session, name: &str, state: &str, secs: u32) -> R {
+    let r = s.ctl(&format!("wait {name} --state={state} --timeout={secs}"))?;
+    ensure!(r.ok(), "{name} did not reach {state}: {}", r.raw);
+    Ok(())
+}
+
+/// Start, wait on, record.
+fn start(s: &Session, name: &str) -> R {
+    s.ok(&format!("start {name}"))?;
+    wait_state(s, name, "on", 60)
+}
+fn stop(s: &Session, name: &str) -> R {
+    s.ok(&format!("stop {name}"))?;
+    wait_state(s, name, "off", 120)
+}
+
+/// Let asynchronous follow-ups (cables spawned after a node, deferred kills) land.
+fn settle() {
+    std::thread::sleep(Duration::from_millis(1500));
+}
+
+/// Count spawns of a program in a trace.
+fn count_spawns(calls: &[Call], program: &str) -> usize {
+    spy::spawns_of(calls, program).len()
+}
+
+// ------------------------------------------------------------------------------------------
+// L2-01 — switch: vde_switch argv, hublets, internal wirefilters, rcfile, fstp, terminal.
+fn l2_01(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "sw.mar")?;
+    play(
+        &s,
+        "add switch s1 --ports=4\nadd switch s2 --ports=16\nadd switch s3 --ports=5",
+    )?;
+    s.ok("set s2 activate_fstp true")?;
+    s.ok("rc-set s3 vlan/create 10 --enable")?;
+    s.ok("set s3 show_vde_terminal true")?;
+    let mut obs = serde_json::Map::new();
+    for sw in ["s1", "s2", "s3"] {
+        let t = mark(&s);
+        start(&s, sw)?;
+        settle();
+        let calls = since(&s, t);
+        let ports = s.ok(&format!("get {sw} port_no"))?.json["fields"]["port_no"]
+            .as_str()
+            .unwrap_or("0")
+            .parse::<usize>()
+            .unwrap_or(0);
+        ensure!(
+            count_spawns(&calls, "vde_switch") == ports + 1,
+            "{sw}: expected {} vde_switch, got {}",
+            ports + 1,
+            count_spawns(&calls, "vde_switch")
+        );
+        ensure!(
+            count_spawns(&calls, "wirefilter") == ports,
+            "{sw}: expected {ports} internal wirefilters"
+        );
+        obs.insert(sw.into(), trace_since(&s, t, &[]));
+    }
+    ctx.golden("switch-starts", &Value::Object(obs))?;
+    Ok(())
+}
+
+// L2-02 — hub.
+fn l2_02(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "hub.mar")?;
+    play(&s, "add hub h1 --ports=4\nadd hub h2 --ports=12")?;
+    let mut obs = serde_json::Map::new();
+    for h in ["h1", "h2"] {
+        let t = mark(&s);
+        start(&s, h)?;
+        settle();
+        obs.insert(h.into(), trace_since(&s, t, &[]));
+        let t = mark(&s);
+        stop(&s, h)?;
+        settle();
+        obs.insert(format!("{h}-stop"), trace_since(&s, t, &[]));
+    }
+    ctx.golden("hub", &Value::Object(obs))?;
+    Ok(())
+}
+
+// L2-03 — cables between running nodes: straight, crossover, incorrect (never started).
+fn l2_03(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "cab.mar")?;
+    play(&s, "add switch s1\nadd hub h1\nadd switch s2\nadd hub h2")?;
+    for n in ["s1", "h1", "s2", "h2"] {
+        start(&s, n)?;
+    }
+    settle();
+    let mut obs = serde_json::Map::new();
+    for (line, label, correct) in [
+        (
+            "connect c1 s1:port1 h1:port1 --crossover",
+            "switch-hub-crossover",
+            true,
+        ),
+        (
+            "connect c2 s1:port2 s2:port1",
+            "switch-switch-straight-incorrect",
+            false,
+        ),
+        (
+            "connect c3 h1:port2 h2:port1 --crossover",
+            "hub-hub-crossover",
+            true,
+        ),
+        (
+            "connect c4 s2:port2 h2:port2",
+            "switch-hub-straight-incorrect",
+            false,
+        ),
+    ] {
+        let t = mark(&s);
+        let r = s.ok(line)?;
+        ensure!(
+            r.json["correct"] == json!(correct),
+            "{label}: correct={} expected {correct}",
+            r.json["correct"]
+        );
+        settle();
+        let calls = since(&s, t);
+        let wf = count_spawns(&calls, "wirefilter");
+        ensure!(
+            wf == usize::from(correct),
+            "{label}: {wf} wirefilter spawned, expected {}",
+            usize::from(correct)
+        );
+        obs.insert(
+            label.into(),
+            json!({"reply": normalizer(&s).json(&r.json), "trace": trace_since(&s, t, &[])}),
+        );
+    }
+    ctx.golden("cables", &Value::Object(obs))?;
+    Ok(())
+}
+
+// L2-04 — defects: wirefilter option formatting, port and cable, restart on change.
+fn l2_04(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "def.mar")?;
+    play(
+        &s,
+        "add switch s1\nadd hub h1\nconnect c1 s1:port1 h1:port1 --crossover",
+    )?;
+    for c in [
+        "defects-set s1 port1 inward loss 12.5",
+        "defects-set s1 port1 outward duplication 3",
+        "defects-set s1 port1 outward flipped-bits 0.001",
+        "defects-set s1 port1 inward minimum-delay-ms 10",
+        "defects-set s1 port1 inward maximum-delay-ms 40",
+        "defects-set c1 leftward loss 50",
+        "defects-set c1 rightward maximum-delay-ms 250",
+        "defects-set c1 rightward flipped-bits 1",
+    ] {
+        s.ok(c)?;
+    }
+    let t = mark(&s);
+    start(&s, "s1")?;
+    start(&s, "h1")?;
+    settle();
+    let started = trace_since(&s, t, &[]);
+    let t = mark(&s);
+    // A cable takes no --restart: it is reconnected right away (contract of the channel).
+    let r = s.ok("defects-set c1 leftward loss 5")?;
+    settle();
+    let changed_cable = trace_since(&s, t, &[]);
+    let t = mark(&s);
+    let r2 = s.ctl("defects-set s1 port2 inward loss 7 --restart")?;
+    settle();
+    let changed_port = trace_since(&s, t, &[]);
+    let mut n = normalizer(&s);
+    ctx.golden(
+        "defects",
+        &json!({
+            "start": started, "cable_change": {"reply": n.json(&r.json), "trace": changed_cable},
+            "port_change": {"reply": n.json(&r2.json), "trace": changed_port}
+        }),
+    )?;
+    Ok(())
+}
+
+// L2-05 — cloud.
+fn l2_05(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "cloud.mar")?;
+    play(&s, "add cloud k1\ndefects-set k1 port0 inward loss 20\ndefects-set k1 port1 outward maximum-delay-ms 100")?;
+    let t = mark(&s);
+    start(&s, "k1")?;
+    settle();
+    let calls = since(&s, t);
+    ensure!(
+        count_spawns(&calls, "wirefilter") == 1,
+        "cloud: one internal wirefilter expected"
+    );
+    let on = trace_since(&s, t, &[]);
+    let t = mark(&s);
+    stop(&s, "k1")?;
+    ctx.golden(
+        "cloud",
+        &json!({"start": on, "stop": trace_since(&s, t, &[])}),
+    )?;
+    Ok(())
+}
+
+// L2-06 — world gateway (slirpvde): arguments re-read at every start.
+fn l2_06(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "gw.mar")?;
+    play(&s, "add world_gateway g1")?;
+    let t = mark(&s);
+    start(&s, "g1")?;
+    settle();
+    let first = trace_since(&s, t, &[]);
+    stop(&s, "g1")?;
+    s.ok("set g1 network_address 10.7.0.0")?;
+    s.ok("set g1 dhcp_enabled false")?;
+    let t = mark(&s);
+    start(&s, "g1")?;
+    settle();
+    let calls = since(&s, t);
+    let slirp = spy::spawns_of(&calls, "slirpvde");
+    ensure!(
+        slirp.len() == 1,
+        "one slirpvde expected after restart, got {}",
+        slirp.len()
+    );
+    ensure!(
+        slirp[0].iter().any(|a| a == "10.7.0.0") && !slirp[0].iter().any(|a| a == "--dhcp"),
+        "restart did not honour the model: {:?}",
+        slirp[0]
+    );
+    ctx.golden(
+        "gateway",
+        &json!({"first": first, "after_change": trace_since(&s, t, &[])}),
+    )?;
+    Ok(())
+}
+
+// L2-07 — machines: the UML command line, boot_parameters and hostfs for a matrix of cases.
+fn machine_matrix(ctx: &mut Ctx, extra_args: &[&str], label: &str) -> Result<Value, Fault> {
+    let mut o = l2_opts();
+    o.extra_args = extra_args.iter().map(|s| s.to_string()).collect();
+    let s = ctx.launch(&o)?;
+    new_project(&s, &format!("{label}.mar"))?;
+    play(&s, "add machine m1\nadd machine m2 --ports=3\nadd machine w1 --distrib=debian-wheezy-08367\nadd machine g1 --distrib=guignol-18474 --ports=2\nadd switch s1")?;
+    play(&s, "set m2 console_no 3\nset m2 memory 256\nconnect c1 m2:eth0 s1:port1\nconnect c2 m2:eth2 s1:port2\nconnect c3 g1:eth1 s1:port3")?;
+    play(&s, "ifconfig-set m2 eth0 ipv4-address 10.0.0.2/24\nifconfig-set m2 eth0 ipv4-gateway 10.0.0.254\nifconfig-set m2 eth2 ipv6-address fc00::2/64\nifconfig-set m2 eth2 mtu 1400\nifconfig-set g1 eth1 ipv4-address 192.168.1.5")?;
+    play(&s, "rc-set m1 echo hello from rc --enable")?;
+    start(&s, "s1")?;
+    let mut obs = serde_json::Map::new();
+    for m in ["m1", "m2", "w1", "g1"] {
+        let t = mark(&s);
+        start(&s, m)?;
+        settle();
+        obs.insert(m.into(), trace_since(&s, t, &[]));
+    }
+    Ok(Value::Object(obs))
+}
+
+fn l2_07(ctx: &mut Ctx) -> R {
+    let plain = machine_matrix(ctx, &[], "plain")?;
+    ctx.golden("plain", &plain)?;
+    for (args, label) in [
+        (&["--exam"][..], "exam"),
+        (&["--debug"][..], "debug"),
+        (&["--console-log"][..], "console-log"),
+        (&["--terminal-log"][..], "terminal-log"),
+    ] {
+        let v = machine_matrix(ctx, args, label)?;
+        ctx.golden(label, &v)?;
+    }
+    Ok(())
+}
+
+// L2-08 — a machine started from a saved state of its history (COW duplication).
+fn l2_08(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "hist.mar")?;
+    play(&s, "add machine m1")?;
+    start(&s, "m1")?;
+    stop(&s, "m1")?;
+    // The fake kernel writes nothing into the COW: give it a content the copy must carry.
+    let hist = s.ok("history m1")?;
+    // The root row is a fictive state (no file): the most recent state is the deepest last child.
+    let mut row = hist.json["rows"]
+        .as_array()
+        .and_then(|a| a.last())
+        .cloned()
+        .ok_or(Fault::Fail("no history row".into()))?;
+    while let Some(c) = row["children"].as_array().and_then(|a| a.last()).cloned() {
+        row = c;
+    }
+    let cow = row["fields"]["File name"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let t = mark(&s);
+    let r = s.ctl(&format!("history-start {cow}"))?;
+    wait_state(&s, "m1", "on", 60)?;
+    settle();
+    let calls = since(&s, t);
+    let cps: Vec<&Call> = spy::of_tool(&calls, "cp");
+    let mut n = normalizer(&s);
+    ctx.golden("history-start", &json!({"reply": n.json(&r.json), "trace": trace_since(&s, t, &[]), "history": n.json(&s.ok("history m1")?.json)}))?;
+    ensure!(r.ok(), "history-start refused: {}", r.raw);
+    ensure!(
+        cps.iter()
+            .any(|c| c.argv.iter().any(|a| a == "--sparse=always")),
+        "no sparse COW copy: {:?}",
+        cps.iter().map(|c| &c.argv).collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+// L2-09 — router: guestkind, port 0 default address, Quagga files deposited in the hostfs.
+fn l2_09(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "rt.mar")?;
+    play(&s, "add router r1 --ports=4\nadd switch s1\nconnect c1 r1:port1 s1:port1\nifconfig-set r1 port1 ipv4-address 10.1.0.1/16")?;
+    s.ok("rc-set r1 router rip --field=quagga_rip --enable")?;
+    s.ok("rc-set r1 --field=quagga_rip --terminal")?;
+    start(&s, "s1")?;
+    let t = mark(&s);
+    start(&s, "r1")?;
+    settle();
+    let calls = since(&s, t);
+    let uml = spy::of_tool(&calls, "uml");
+    ensure!(uml.len() == 1, "one router kernel expected");
+    ensure!(
+        uml[0].argv.iter().any(|a| a == "guestkind=router"),
+        "guestkind=router missing"
+    );
+    let bp = uml[0].raw["boot_parameters"].as_str().unwrap_or("");
+    ensure!(
+        bp.contains("ipv4_address_eth0='192.168.1.254'"),
+        "port0 default address missing from boot_parameters:\n{bp}"
+    );
+    ctx.golden("router-start", &trace_since(&s, t, &[]))?;
+    let t = mark(&s);
+    stop(&s, "r1")?;
+    settle();
+    ctx.golden("router-stop", &trace_since(&s, t, &[]))?;
+    Ok(())
+}
+
+fn proc_state(pid: u32) -> char {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| {
+            s.rsplit(')')
+                .next()
+                .map(|x| x.trim_start().chars().next().unwrap_or('?'))
+        })
+        .unwrap_or('-')
+}
+
+fn spawned_pids(calls: &[Call], program: &str) -> Vec<u32> {
+    calls
+        .iter()
+        .filter(|c| c.tool == "setpriv" && c.program().0 == program)
+        .filter_map(|c| c.raw.get("pid").and_then(Value::as_u64).map(|p| p as u32))
+        .collect()
+}
+
+// L2-10 — suspend / resume: SIGSTOP/SIGCONT of the right process; a cable is disconnected.
+fn l2_10(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "susp.mar")?;
+    play(
+        &s,
+        "add machine m1\nadd switch s1\nconnect c1 m1:eth0 s1:port1",
+    )?;
+    start(&s, "s1")?;
+    let t0 = mark(&s);
+    start(&s, "m1")?;
+    settle();
+    let calls = since(&s, t0);
+    let uml_pid = *spawned_pids(&calls, "linux-6.12.95")
+        .first()
+        .ok_or(Fault::Fail("no kernel pid".into()))?;
+    let cable_wf: Vec<u32> = calls
+        .iter()
+        .filter(|c| {
+            c.tool == "setpriv"
+                && c.program().0 == "wirefilter"
+                && c.argv.iter().any(|a| a == "--blink")
+        })
+        .filter_map(|c| c.raw.get("pid").and_then(Value::as_u64).map(|p| p as u32))
+        .collect();
+    let mut steps = vec![];
+    let can_s1 = s.ok("can s1")?.json;
+    s.ok("suspend m1")?;
+    wait_state(&s, "m1", "sleeping", 30)?;
+    let st_susp = proc_state(uml_pid);
+    s.ok("resume m1")?;
+    wait_state(&s, "m1", "on", 30)?;
+    let st_res = proc_state(uml_pid);
+    ensure!(
+        st_susp == 'T' && st_res != 'T',
+        "kernel process state: suspended={st_susp} resumed={st_res}"
+    );
+    steps.push(json!({"machine": {"suspended": st_susp.to_string(), "resumed": "running"}}));
+    let t = mark(&s);
+    s.ok("suspend c1")?;
+    settle();
+    let gone = cable_wf.iter().all(|p| !crate::session::pid_alive(*p));
+    ensure!(gone, "suspending the cable did not stop its wirefilter");
+    let susp_trace = trace_since(&s, t, &[]);
+    let t = mark(&s);
+    s.ok("resume c1")?;
+    settle();
+    let res_calls = since(&s, t);
+    ensure!(
+        count_spawns(&res_calls, "wirefilter") == 1,
+        "resuming the cable should spawn one wirefilter"
+    );
+    let mut n = normalizer(&s);
+    ctx.golden("suspend-resume", &json!({"can_s1": n.json(&can_s1), "steps": steps, "cable_suspend": susp_trace, "cable_resume": trace_since(&s, t, &[])}))?;
+    Ok(())
+}
+
+// L2-11 — stop / poweroff / restart: the mconsole conversation and the kill policy.
+fn l2_11(ctx: &mut Ctx) -> R {
+    let mut obs = serde_json::Map::new();
+    // a cooperative guest
+    {
+        let s = launch_l2(ctx)?;
+        new_project(&s, "stop.mar")?;
+        play(&s, "add machine m1\nadd machine m2\nadd machine m3")?;
+        for m in ["m1", "m2", "m3"] {
+            start(&s, m)?;
+        }
+        let t = mark(&s);
+        stop(&s, "m1")?;
+        settle();
+        obs.insert("stop".into(), trace_since(&s, t, &[]));
+        let t = mark(&s);
+        s.ok("poweroff m2")?;
+        wait_state(&s, "m2", "off", 60)?;
+        settle();
+        obs.insert("poweroff".into(), trace_since(&s, t, &[]));
+        let t = mark(&s);
+        s.ok("restart m3")?;
+        settle();
+        wait_state(&s, "m3", "on", 60)?;
+        settle();
+        obs.insert("restart".into(), trace_since(&s, t, &[]));
+    }
+    // A guest that ACCEPTS `cad' but never stops: one cad (it was accepted), the component
+    // is off for the model, and the deferred hierarchy kill (75 s) removes the process.
+    {
+        let mut o = l2_opts();
+        o.extra_env
+            .push(("MRN_FAKE_UML_IGNORE".into(), "cad".into()));
+        let s = ctx.launch(&o)?;
+        new_project(&s, "stubborn.mar")?;
+        play(&s, "add machine m1")?;
+        let t0 = mark(&s);
+        start(&s, "m1")?;
+        let pid = *spawned_pids(&since(&s, t0), "linux-6.12.95")
+            .first()
+            .ok_or(Fault::Fail("no kernel pid".into()))?;
+        let t = mark(&s);
+        let t_stop = std::time::Instant::now();
+        s.ok("stop m1")?;
+        wait_state(&s, "m1", "off", 120)?;
+        let died = wait_until(Duration::from_secs(150), || !crate::session::pid_alive(pid));
+        let after = t_stop.elapsed().as_secs();
+        let calls = since(&s, t);
+        let cmds: Vec<String> = spy::of_tool(&calls, "mconsole")
+            .iter()
+            .filter_map(|c| c.str("command").map(String::from))
+            .collect();
+        ensure!(
+            cmds == vec!["cad".to_string()],
+            "accepted cad: expected one cad, got {cmds:?}"
+        );
+        ensure!(
+            died && (60..=110).contains(&after),
+            "stubborn guest: killed={died} after {after}s (deferred kill is 75 s)"
+        );
+        obs.insert(
+            "guest-accepts-cad-but-stays".into(),
+            json!({"mconsole": cmds, "killed_within_deadline": true}),
+        );
+    }
+    // A guest that REFUSES `cad' (mconsole error): 5 cad, then halt.
+    {
+        let mut o = l2_opts();
+        o.extra_env
+            .push(("MRN_FAKE_UML_REFUSE".into(), "cad".into()));
+        let s = ctx.launch(&o)?;
+        new_project(&s, "refusing.mar")?;
+        play(&s, "add machine m1")?;
+        start(&s, "m1")?;
+        let t = mark(&s);
+        s.ok("stop m1")?;
+        wait_state(&s, "m1", "off", 120)?;
+        settle();
+        let calls = since(&s, t);
+        let cmds: Vec<String> = spy::of_tool(&calls, "mconsole")
+            .iter()
+            .filter_map(|c| c.str("command").map(String::from))
+            .collect();
+        ensure!(
+            cmds.iter().filter(|c| *c == "cad").count() == 5
+                && cmds.last().map(String::as_str) == Some("halt"),
+            "refused cad: expected 5×cad then halt, got {cmds:?}"
+        );
+        obs.insert("guest-refuses-cad".into(), trace_since(&s, t, &[]));
+    }
+    ctx.golden("stop-poweroff-restart", &Value::Object(obs))?;
+    Ok(())
+}
+
+// L2-12 — collective actions: start-all (sequential), shutdown-all, poweroff-all.
+fn l2_12(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "all.mar")?;
+    play(&s, "add machine m1\nadd machine m2\nadd switch s1\nadd hub h1\nadd cloud k1\nadd world_gateway g1")?;
+    play(&s, "connect c1 m1:eth0 s1:port1\nconnect c2 m2:eth0 h1:port1\nconnect c3 h1:port2 s1:port2 --crossover\nconnect c4 k1:port0 s1:port3\nconnect c5 k1:port1 g1:port1")?;
+    let t = mark(&s);
+    s.ok("start-all")?;
+    let r = s.ctl("wait-all --state=on --timeout=120")?;
+    ensure!(r.ok(), "start-all: {}", r.raw);
+    settle();
+    let start_calls = since(&s, t);
+    let order: Vec<String> = spy::all_spawned_programs(&start_calls);
+    let t = mark(&s);
+    s.ok("shutdown-all")?;
+    let r = s.ctl("wait-all --state=off --timeout=180")?;
+    ensure!(r.ok(), "shutdown-all: {}", r.raw);
+    settle();
+    // parallel shutdown: compare as a sorted multiset
+    let mut down: Vec<String> = trace_since(&s, t, &[])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    down.sort();
+    s.ok("start-all")?;
+    s.ctl("wait-all --state=on --timeout=120")?;
+    settle();
+    let t = mark(&s);
+    s.ok("poweroff-all")?;
+    let r = s.ctl("wait-all --state=off --timeout=120")?;
+    ensure!(r.ok(), "poweroff-all: {}", r.raw);
+    settle();
+    let mut poff: Vec<String> = trace_since(&s, t, &[])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    poff.sort();
+    let mut counts = serde_json::Map::new();
+    for p in &order {
+        *counts.entry(p.clone()).or_insert(json!(0)) =
+            json!(counts.get(p).and_then(Value::as_u64).unwrap_or(0) + 1);
+    }
+    ctx.golden(
+        "collective",
+        &json!({"start_all_spawn_counts": counts, "shutdown_all": down, "poweroff_all": poff}),
+    )?;
+    Ok(())
+}
+
+// L2-13 — save and open: tar command lines, exclusions computed from the history.
+fn l2_13(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    let p = new_project(&s, "tarred.mar")?;
+    play(
+        &s,
+        "add machine m1\nadd switch s1\nconnect c1 m1:eth0 s1:port1",
+    )?;
+    start(&s, "m1")?;
+    stop(&s, "m1")?;
+    start(&s, "m1")?;
+    stop(&s, "m1")?;
+    let t = mark(&s);
+    save(&s)?;
+    settle();
+    let save_trace = trace_since(&s, t, &[]);
+    s.ok("close --no-save")?;
+    let t = mark(&s);
+    s.ok(&format!("open {} --timeout=60", p.display()))?;
+    settle();
+    let open_trace = trace_since(&s, t, &[]);
+    let t = mark(&s);
+    s.ok("close --no-save")?;
+    settle();
+    ctx.golden(
+        "save-open-close",
+        &json!({"save": save_trace, "open": open_trace, "close": trace_since(&s, t, &[])}),
+    )?;
+    Ok(())
+}
+
+// L2-14 — NAT bridge, real gate: the privileged verbs, in order, start and stop.
+fn l2_14(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "nat.mar")?;
+    play(&s, "add nat_bridge nb1\nset nb1 network_address 192.168.211.0\nadd machine m1\nconnect c1 m1:eth0 nb1:port1")?;
+    let t = mark(&s);
+    let r = s.ctl("start nb1")?;
+    let w = s.ctl("wait nb1 --state=on --timeout=60")?;
+    settle();
+    let started = trace_since(&s, t, &[]);
+    let notif = s.ok("notifications")?.json;
+    ensure!(
+        r.ok() && w.ok(),
+        "nat bridge did not start: {} / {} / {}",
+        r.raw,
+        w.raw,
+        notif
+    );
+    let ipt = sh("iptables-save | grep -c marionnet-natbridge || true")?;
+    let t = mark(&s);
+    stop(&s, "nb1")?;
+    settle();
+    let stopped = trace_since(&s, t, &[]);
+    let left = sh("iptables-save | grep -c 'marionnet-natbridge.*192.168.211' || true")?;
+    ensure!(left.trim() == "0", "iptables rules left after stop: {left}");
+    ensure!(
+        ipt.trim() != "0",
+        "no iptables rule tagged while the bridge ran"
+    );
+    ctx.golden("nat-bridge", &json!({"start": started, "stop": stopped}))?;
+    Ok(())
+}
+
+// L2-15 — LAN bridge (world_bridge) with a stubbed host script and a test bridge.
+fn l2_15(ctx: &mut Ctx) -> R {
+    let br = format!("mrnbrt{}", rand_u32() % 10000);
+    sh(&format!(
+        "ip link add {br} type bridge && ip link set {br} up"
+    ))?;
+    let res = (|| -> R {
+        let mut o = l2_opts();
+        o.extra_env.push((
+            "MARIONNET_LANBRIDGE_SCRIPT".into(),
+            stub("fake-lanbridge.sh").display().to_string(),
+        ));
+        o.extra_env.push(("MRN_TEST_BRIDGE".into(), br.clone()));
+        let s = ctx.launch(&o)?;
+        new_project(&s, "lan.mar")?;
+        play(
+            &s,
+            "add world_bridge wb1\nadd machine m1\nconnect c1 m1:eth0 wb1:port1",
+        )?;
+        let t = mark(&s);
+        s.ok("start wb1")?;
+        let w = s.ctl("wait wb1 --state=on --timeout=60")?;
+        settle();
+        let started = trace_since(&s, t, &[]);
+        ensure!(
+            w.ok(),
+            "LAN bridge did not start: {} {}",
+            w.raw,
+            s.ok("notifications")?.raw
+        );
+        let enslaved = sh(&format!("ip -o link show master {br} | wc -l"))?;
+        ensure!(
+            enslaved.trim() == "1",
+            "the tap is not enslaved to the test bridge"
+        );
+        let t = mark(&s);
+        stop(&s, "wb1")?;
+        settle();
+        let mut n = Normalizer::new().with_literal(br.clone(), "<TESTBRIDGE>");
+        let stopped = trace_since(&s, t, &[]);
+        ctx.golden(
+            "lan-bridge",
+            &n.json(&json!({"start": started, "stop": stopped})),
+        )?;
+        Ok(())
+    })();
+    let _ = sh(&format!("ip link del {br}"));
+    res
+}
+use crate::norm::Normalizer;
+
+// L2-16 — what a session does at startup, and the purge of orphan taps.
+fn l2_16(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    let calls = spy::read(&s.spy_log());
+    let mut tools: Vec<String> = calls.iter().map(|c| c.tool.clone()).collect();
+    tools.dedup();
+    let summary = trace_since(&s, 0, &["dot"]);
+    let probes: Vec<Value> = calls
+        .iter()
+        .filter(|c| c.tool == "sudo" || c.tool == "which")
+        .map(|c| json!([c.tool, c.argv]))
+        .collect();
+    ensure!(
+        probes
+            .iter()
+            .any(|p| p[1] == json!(["-n", "marionnet-tap.sh", "probe"])),
+        "no tap probe at startup: {probes:?}"
+    );
+    for d in ["vde_switch", "slirpvde", "dot"] {
+        ensure!(
+            probes.iter().any(|p| p[0] == "which" && p[1] == json!([d])),
+            "no dependency check for {d}"
+        );
+    }
+    ctx.golden("startup", &json!({"probes": probes, "trace": summary}))?;
+    Ok(())
+}
+
+// L2-17 — unexpected deaths: a hublet of a running switch, the wirefilter of a cable.
+fn l2_17(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "death.mar")?;
+    play(
+        &s,
+        "add switch s1\nadd hub h1\nconnect c1 s1:port1 h1:port1 --crossover",
+    )?;
+    let t0 = mark(&s);
+    start(&s, "s1")?;
+    start(&s, "h1")?;
+    settle();
+    let calls = since(&s, t0);
+    // the cable's wirefilter: the one joining two hublets with --blink
+    let cable_pid = calls
+        .iter()
+        .filter(|c| {
+            c.tool == "setpriv"
+                && c.program().0 == "wirefilter"
+                && c.argv.iter().any(|a| a == "--blink")
+        })
+        .filter_map(|c| c.raw.get("pid").and_then(Value::as_u64))
+        .last()
+        .ok_or(Fault::Fail("no cable wirefilter".into()))? as u32;
+    let t = mark(&s);
+    unsafe { libc::kill(cable_pid as i32, libc::SIGKILL) };
+    std::thread::sleep(Duration::from_secs(4));
+    let after_cable = since(&s, t);
+    let respawned = count_spawns(&after_cable, "wirefilter");
+    let ls1 = s.ok("ls")?.json;
+    // a hublet of the switch: the first vde_switch -x -n 3 of the trace
+    let hub_pid = calls
+        .iter()
+        .filter(|c| {
+            c.tool == "setpriv"
+                && c.program().0 == "vde_switch"
+                && c.argv.iter().any(|a| a.contains("hublet-"))
+        })
+        .filter_map(|c| c.raw.get("pid").and_then(Value::as_u64))
+        .next()
+        .ok_or(Fault::Fail("no hublet".into()))? as u32;
+    let t = mark(&s);
+    unsafe { libc::kill(hub_pid as i32, libc::SIGKILL) };
+    std::thread::sleep(Duration::from_secs(5));
+    let ls2 = s.ok("ls")?.json;
+    let notes = s.ok("notifications")?.json;
+    let mut n = normalizer(&s);
+    ctx.golden("deaths", &n.json(&json!({
+        "cable_killed": {"respawned_wirefilters": respawned, "ls": ls1, "trace": trace_since(&s, t, &[])},
+        "hublet_killed": {"ls": ls2},
+        "notifications": notes["notifications"].as_array().map(|a| a.iter().map(|x| x.get("title").cloned().unwrap_or(Value::Null)).collect::<Vec<_>>()),
+    })))?;
+    let _ = since;
+    ensure!(
+        respawned == 1,
+        "the cable's wirefilter was not restarted ({respawned})"
+    );
+    Ok(())
+}
+
+// L2-18 — the mconsole packets themselves: size, magic, version, for every verb used.
+fn l2_18(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "mc.mar")?;
+    play(&s, "add machine m1\nadd machine m2")?;
+    start(&s, "m1")?;
+    start(&s, "m2")?;
+    stop(&s, "m1")?;
+    s.ok("poweroff m2")?;
+    wait_state(&s, "m2", "off", 60)?;
+    settle();
+    let calls = spy::read(&s.spy_log());
+    let packets: Vec<Value> = spy::of_tool(&calls, "mconsole")
+        .iter()
+        .map(|c| json!({"umid": c.raw["umid"], "command": c.raw["command"], "len": c.raw["packet_len"], "magic_ok": c.raw["magic_ok"], "version": c.raw["version"]}))
+        .collect();
+    ensure!(!packets.is_empty(), "no mconsole packet observed");
+    for p in &packets {
+        ensure!(
+            p["len"] == 524 && p["magic_ok"] == true && p["version"] == 2,
+            "bad packet {p}"
+        );
+    }
+    ctx.golden("packets", &Value::Array(packets))?;
+    Ok(())
+}
+
+// L2-19 — exec / report / log through the hostfs file protocol (guest side = fake kernel).
+fn l2_19(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "exec.mar")?;
+    play(&s, "add machine m1")?;
+    start(&s, "m1")?;
+    let mut n = normalizer(&s);
+    let mut out = vec![];
+    for line in [
+        "exec m1 ip -br addr --timeout=20",
+        "exec m1 echo two words --timeout=20",
+        "report m1 --timeout=20",
+        "log m1 exec",
+        "log m1 report",
+        "log m1 nosuchlog",
+        "exec nosuch true",
+    ] {
+        let r = s.ctl(line)?;
+        out.push(n.json(&json!({"request": line, "reply": r.json})));
+    }
+    let calls = spy::read(&s.spy_log());
+    let execs: Vec<Value> = spy::of_tool(&calls, "guest-exec")
+        .iter()
+        .map(|c| n.json(&json!([c.raw["head"], c.raw["command"]])))
+        .collect();
+    ensure!(
+        execs.len() == 2,
+        "the guest saw {} exec requests, expected 2",
+        execs.len()
+    );
+    ctx.golden(
+        "exec-report",
+        &json!({"replies": out, "guest_requests": execs}),
+    )?;
+    Ok(())
+}
+
+// L2-20 — switch-info against a real vde_switch (management socket).
+fn l2_20(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "si.mar")?;
+    play(
+        &s,
+        "add switch s1 --ports=6\nadd hub h1\nconnect c1 s1:port2 h1:port1 --crossover",
+    )?;
+    s.ok("rc-set s1 vlan/create 20 --enable")?;
+    s.ok("set s1 activate_fstp true")?;
+    start(&s, "s1")?;
+    start(&s, "h1")?;
+    settle();
+    let mut n = normalizer(&s);
+    let mut out = vec![];
+    for line in [
+        "switch-info s1",
+        "switch-info s1 ports",
+        "switch-info s1 vlans",
+        "switch-info s1 fstp",
+        "switch-info s1 macs",
+        "switch-info s1 bogus",
+        "switch-info h1",
+    ] {
+        out.push(n.json(&json!({"request": line, "reply": s.ctl(line)?.json})));
+    }
+    ctx.golden("switch-info", &Value::Array(out))?;
+    Ok(())
+}
+
+// L2-21 — errors on the privileged boundary: each symbolic code of the NAT bridge script.
+fn l2_21(ctx: &mut Ctx) -> R {
+    let mut obs = serde_json::Map::new();
+    for code in [
+        "E_SUDO_DENIED",
+        "E_SUBNET_IN_USE",
+        "E_NO_DNSMASQ",
+        "E_NO_IPROUTE2",
+        "E_SOMETHING_UNKNOWN",
+    ] {
+        let mut o = l2_opts();
+        o.extra_env.push((
+            "MARIONNET_NATBRIDGE_SCRIPT".into(),
+            stub("fake-natbridge.sh").display().to_string(),
+        ));
+        o.extra_env.push(("MRN_NATBRIDGE_CODE".into(), code.into()));
+        let s = ctx.launch(&o)?;
+        new_project(&s, "nbe.mar")?;
+        play(&s, "add nat_bridge nb1")?;
+        let r = s.ctl("start nb1")?;
+        std::thread::sleep(Duration::from_secs(3));
+        let ls = s.ok("ls")?.json;
+        let notes = s.ok("notifications")?.json;
+        let mut n = normalizer(&s);
+        obs.insert(
+            code.into(),
+            n.json(&json!({"start": r.json, "ls": ls, "notifications": notes["notifications"]})),
+        );
+    }
+    ctx.golden("natbridge-errors", &Value::Object(obs))?;
+    Ok(())
+}
+
+pub static CASES: &[Case] = &[
+    Case {
+        id: "L2-01",
+        level: Level::L2,
+        title: "switch start: vde_switch, hublets, internal wirefilters, rcfile, fstp, terminal",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_01,
+    },
+    Case {
+        id: "L2-02",
+        level: Level::L2,
+        title: "hub start/stop",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_02,
+    },
+    Case {
+        id: "L2-03",
+        level: Level::L2,
+        title: "cables between running nodes: straight, crossover, incorrect",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_03,
+    },
+    Case {
+        id: "L2-04",
+        level: Level::L2,
+        title: "defects: wirefilter options, port and cable, restart on change",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_04,
+    },
+    Case {
+        id: "L2-05",
+        level: Level::L2,
+        title: "cloud: internal wirefilter",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l2_05,
+    },
+    Case {
+        id: "L2-06",
+        level: Level::L2,
+        title: "world gateway: slirpvde arguments re-read at start",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l2_06,
+    },
+    Case {
+        id: "L2-07",
+        level: Level::L2,
+        title: "machines: UML argv, boot_parameters, hostfs (4 images × 5 launch modes)",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(600),
+        run: l2_07,
+    },
+    Case {
+        id: "L2-08",
+        level: Level::L2,
+        title: "machine started from a history state: sparse COW copy",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(240),
+        run: l2_08,
+    },
+    Case {
+        id: "L2-09",
+        level: Level::L2,
+        title: "router: guestkind, port0 default address, Quagga files",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(240),
+        run: l2_09,
+    },
+    Case {
+        id: "L2-10",
+        level: Level::L2,
+        title: "suspend/resume: SIGSTOP/SIGCONT, cable disconnection",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(240),
+        run: l2_10,
+    },
+    Case {
+        id: "L2-11",
+        level: Level::L2,
+        title: "stop/poweroff/restart: mconsole conversation and kill policy",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(400),
+        run: l2_11,
+    },
+    Case {
+        id: "L2-12",
+        level: Level::L2,
+        title: "start-all / shutdown-all / poweroff-all",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(500),
+        run: l2_12,
+    },
+    Case {
+        id: "L2-13",
+        level: Level::L2,
+        title: "save/open/close: tar command lines and exclusions",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(300),
+        run: l2_13,
+    },
+    Case {
+        id: "L2-14",
+        level: Level::L2,
+        title: "NAT bridge with the real gate: privileged verbs, cleanup",
+        needs: &[Need::NetAdmin],
+        timeout: Duration::from_secs(240),
+        run: l2_14,
+    },
+    Case {
+        id: "L2-15",
+        level: Level::L2,
+        title: "LAN bridge with a stubbed host script and a test bridge",
+        needs: &[Need::NetAdmin],
+        timeout: Duration::from_secs(240),
+        run: l2_15,
+    },
+    Case {
+        id: "L2-16",
+        level: Level::L2,
+        title: "startup probes: dependency checks, tap probe",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l2_16,
+    },
+    Case {
+        id: "L2-17",
+        level: Level::L2,
+        title: "unexpected deaths: cable wirefilter restarted, hublet death",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_17,
+    },
+    Case {
+        id: "L2-18",
+        level: Level::L2,
+        title: "mconsole packets: size, magic, version",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(240),
+        run: l2_18,
+    },
+    Case {
+        id: "L2-19",
+        level: Level::L2,
+        title: "exec/report/log through the hostfs protocol",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(240),
+        run: l2_19,
+    },
+    Case {
+        id: "L2-20",
+        level: Level::L2,
+        title: "switch-info against a real vde_switch",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l2_20,
+    },
+    Case {
+        id: "L2-21",
+        level: Level::L2,
+        title: "privileged boundary errors: NAT bridge symbolic codes",
+        needs: &[],
+        timeout: Duration::from_secs(400),
+        run: l2_21,
+    },
+];
+
+#[allow(dead_code)]
+fn unused() -> R {
+    let _ = (fail::<()>(""), skip::<()>(""));
+    Ok(())
+}

@@ -1,0 +1,436 @@
+{
+  "network": {
+    "format": "marionnet/xforest",
+    "version": 3,
+    "roots": [
+      {
+        "tag": "network",
+        "attrs": [],
+        "children": [
+          {
+            "tag": "router",
+            "attrs": [
+              [
+                "name",
+                "r1"
+              ],
+              [
+                "label",
+                ""
+              ],
+              [
+                "distrib",
+                "guignol-18474"
+              ],
+              [
+                "variant",
+                ""
+              ],
+              [
+                "kernel",
+                "6.12.95-i386"
+              ],
+              [
+                "show_unix_terminal",
+                "false"
+              ],
+              [
+                "rc_config_unix_active",
+                "true"
+              ],
+              [
+                "rc_config_unix_file",
+                "<RC#1>"
+              ],
+              [
+                "terminal",
+                "X HOST"
+              ],
+              [
+                "port_no",
+                "4"
+              ],
+              [
+                "quagga_zebra_selected",
+                "true"
+              ],
+              [
+                "quagga_zebra_terminal",
+                "false"
+              ],
+              [
+                "quagga_zebra_active",
+                "false"
+              ],
+              [
+                "quagga_zebra_file",
+                "<RC#2>"
+              ],
+              [
+                "quagga_rip_selected",
+                "true"
+              ],
+              [
+                "quagga_rip_terminal",
+                "true"
+              ],
+              [
+                "quagga_rip_active",
+                "true"
+              ],
+              [
+                "quagga_rip_file",
+                "<RC#3>"
+              ],
+              [
+                "quagga_ripng_selected",
+                "true"
+              ],
+              [
+                "quagga_ripng_terminal",
+                "false"
+              ],
+              [
+                "quagga_ripng_active",
+                "false"
+              ],
+              [
+                "quagga_ripng_file",
+                "<RC#4>"
+              ],
+              [
+                "quagga_ospf_selected",
+                "false"
+              ],
+              [
+                "quagga_ospf_terminal",
+                "false"
+              ],
+              [
+                "quagga_ospf_active",
+                "false"
+              ],
+              [
+                "quagga_ospf_file",
+                "<RC#5>"
+              ],
+              [
+                "quagga_bgp_selected",
+                "false"
+              ],
+              [
+                "quagga_bgp_terminal",
+                "false"
+              ],
+              [
+                "quagga_bgp_active",
+                "false"
+              ],
+              [
+                "quagga_bgp_file",
+                "<RC#6>"
+              ],
+              [
+                "quagga_ospf6_selected",
+                "true"
+              ],
+              [
+                "quagga_ospf6_terminal",
+                "false"
+              ],
+              [
+                "quagga_ospf6_active",
+                "false"
+              ],
+              [
+                "quagga_ospf6_file",
+                "<RC#7>"
+              ],
+              [
+                "quagga_isis_selected",
+                "true"
+              ],
+              [
+                "quagga_isis_terminal",
+                "false"
+              ],
+              [
+                "quagga_isis_active",
+                "false"
+              ],
+              [
+                "quagga_isis_file",
+                "<RC#8>"
+              ]
+            ],
+            "children": []
+          },
+          {
+            "tag": "router",
+            "attrs": [
+              [
+                "name",
+                "r2"
+              ],
+              [
+                "label",
+                ""
+              ],
+              [
+                "distrib",
+                "guignol-18474"
+              ],
+              [
+                "variant",
+                ""
+              ],
+              [
+                "kernel",
+                "6.12.95-i386"
+              ],
+              [
+                "show_unix_terminal",
+                "false"
+              ],
+              [
+                "rc_config_unix_active",
+                "false"
+              ],
+              [
+                "rc_config_unix_file",
+                "<RC#9>"
+              ],
+              [
+                "terminal",
+                "X HOST"
+              ],
+              [
+                "port_no",
+                "6"
+              ],
+              [
+                "quagga_zebra_selected",
+                "true"
+              ],
+              [
+                "quagga_zebra_terminal",
+                "false"
+              ],
+              [
+                "quagga_zebra_active",
+                "false"
+              ],
+              [
+                "quagga_zebra_file",
+                "<RC#10>"
+              ],
+              [
+                "quagga_rip_selected",
+                "true"
+              ],
+              [
+                "quagga_rip_terminal",
+                "false"
+              ],
+              [
+                "quagga_rip_active",
+                "false"
+              ],
+              [
+                "quagga_rip_file",
+                "<RC#11>"
+              ],
+              [
+                "quagga_ripng_selected",
+                "true"
+              ],
+              [
+                "quagga_ripng_terminal",
+                "false"
+              ],
+              [
+                "quagga_ripng_active",
+                "false"
+              ],
+              [
+                "quagga_ripng_file",
+                "<RC#12>"
+              ],
+              [
+                "quagga_ospf_selected",
+                "true"
+              ],
+              [
+                "quagga_ospf_terminal",
+                "false"
+              ],
+              [
+                "quagga_ospf_active",
+                "false"
+              ],
+              [
+                "quagga_ospf_file",
+                "<RC#13>"
+              ],
+              [
+                "quagga_bgp_selected",
+                "true"
+              ],
+              [
+                "quagga_bgp_terminal",
+                "false"
+              ],
+              [
+                "quagga_bgp_active",
+                "false"
+              ],
+              [
+                "quagga_bgp_file",
+                "<RC#14>"
+              ],
+              [
+                "quagga_ospf6_selected",
+                "true"
+              ],
+              [
+                "quagga_ospf6_terminal",
+                "false"
+              ],
+              [
+                "quagga_ospf6_active",
+                "false"
+              ],
+              [
+                "quagga_ospf6_file",
+                "<RC#15>"
+              ],
+              [
+                "quagga_isis_selected",
+                "true"
+              ],
+              [
+                "quagga_isis_terminal",
+                "false"
+              ],
+              [
+                "quagga_isis_active",
+                "false"
+              ],
+              [
+                "quagga_isis_file",
+                "<RC#16>"
+              ]
+            ],
+            "children": []
+          }
+        ]
+      }
+    ]
+  },
+  "rc_files": {
+    "r1/rc_config_unix_file": "echo hello from unix rc",
+    "r1/quagga_zebra_file": "!---\n! ZEBRA configuration file (Quagga port 2601)\n!---\n! IP routing manager\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\n!log file /var/quagga/zebra.log\n!\n!=== INTERFACE CONFIGURATION ===\n!interface IFNAME\n!  ip   address ADDRESS/PREFIX\n!  ipv6 address ADDRESS/PREFIX\n!  ..\n!exit\n!=== STATIC ROUTING ===\n!ip   forwarding\n!ipv6 forwarding\n!ip   route ADDRESS/PREFIX GATEWAY\n!ipv6 route ADDRESS/PREFIX GATEWAY\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!interface eth1\n!  ip   address 10.10.0.5/16\n!  ipv6 address 2001:db9::5/64\n!exit\n!ip   route 11.11.11.0/24 10.10.255.254\n!ipv6 route 2001:db8::/64 2001:db9::ff\n!---\n",
+    "r1/quagga_rip_file": "router rip",
+    "r1/quagga_ripng_file": "!---\n! RIPNG configuration file (Quagga port 2603)\n!---\n! RFC2080 (RIP protocol for IPv6)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\nrouter ripng\n!log file /var/quagga/ripngd.log\n!\n!  network ADDRESS/PREFIX\n!  network IFNAME\n!  route ADDRESS/PREFIX\n!\n",
+    "r1/quagga_ospf_file": "!---\n! OSPF configuration file (Quagga port 2604)\n!---\n! RFC2328 (OSPF is Open Shortest Path First v.2)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\nrouter ospf\n!log file /var/quagga/ospfd.log\n!\n!  network ADDRESS/PREFIX area ADDRESS\n!  area ADDRESS range ADDRESS/PREFIX [substitute ADDRESS/PREFIX]\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!  network 192.168.1.0/24 area 0.0.0.0\n!  network 10.0.0.0/8 area 0.0.0.10\n!  area 0.0.0.10 range 10.0.0.0/8 substitute 11.0.0.0/8\n!\n",
+    "r1/quagga_bgp_file": "!---\n! BGP configuration file (Quagga port 2605)\n!---\n! RFC1771, RFC2858 (BGP is Border Gateway Protocol v.4)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\n!log file /var/quagga/bgpd.log\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!! Example of a session to an upstream, advertising\n!! only one prefix to it:\n!\n!  router bgp 64512\n!  bgp router-id 10.236.87.1\n!  network 10.236.87.0/24\n!  neighbor upstream peer-group\n!  neighbor upstream remote-as 64515\n!  neighbor upstream capability dynamic\n!  neighbor upstream prefix-list pl-allowed-adv out\n!  neighbor 10.1.1.1 peer-group upstream\n!  neighbor 10.1.1.1 description ACME ISP\n!\n!  ip prefix-list pl-allowed-adv seq 5 permit 82.195.133.0/25\n!  ip prefix-list pl-allowed-adv seq 10 deny any\n!\n",
+    "r1/quagga_ospf6_file": "!---\n! OSPF6 configuration file (Quagga port 2606)\n!---\n! RFC2740 (OSPF6 is Open Shortest Path First v.3 for IPv6)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\nrouter ospf6\n!log file /var/quagga/ospf6d.log\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!! Example of for one interface and area:\n!\n!  interface eth0\n!    ipv6 ospf6 instance-id 0\n!\n!  router ospf6\n!    router-id 212.17.55.53\n!    area 0.0.0.0 range 2001:770:105:2::/64\n!    interface eth0 area 0.0.0.0\n!\n",
+    "r1/quagga_isis_file": "!---\n! ISIS configuration file (Quagga port 2608)\n!---\n! ISIS is Intermediate System to Intermediate System\n! ISO10589, RFC1195, RFC5308\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\n!log file /var/quagga/isisd.log\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!! A simple example, with MD5 authentication enabled:\n!\n!  interface eth0\n!  ip router isis FOO\n!  isis network point-to-point\n!  isis circuit-type level-2-only\n!\n!  router isis FOO\n!  net 47.0023.0000.0000.0000.0000.0000.0000.1900.0004.00\n!  metric-style wide\n!  is-type level-2-only\n!\n",
+    "r2/rc_config_unix_file": "",
+    "r2/quagga_zebra_file": "!---\n! ZEBRA configuration file (Quagga port 2601)\n!---\n! IP routing manager\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\n!log file /var/quagga/zebra.log\n!\n!=== INTERFACE CONFIGURATION ===\n!interface IFNAME\n!  ip   address ADDRESS/PREFIX\n!  ipv6 address ADDRESS/PREFIX\n!  ..\n!exit\n!=== STATIC ROUTING ===\n!ip   forwarding\n!ipv6 forwarding\n!ip   route ADDRESS/PREFIX GATEWAY\n!ipv6 route ADDRESS/PREFIX GATEWAY\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!interface eth1\n!  ip   address 10.10.0.5/16\n!  ipv6 address 2001:db9::5/64\n!exit\n!ip   route 11.11.11.0/24 10.10.255.254\n!ipv6 route 2001:db8::/64 2001:db9::ff\n!---\n",
+    "r2/quagga_rip_file": "!---\n! RIP configuration file (Quagga port 2602)\n!---\n! RFC2453, RFC1058 (RIP is Routing Information Protocol v.2)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\nrouter rip\n!log file /var/quagga/ripd.log\n!\n!  network ADDRESS/PREFIX\n!  network IFNAME\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!  network 10.0.0.0/8\n!  network eth0\n!\n",
+    "r2/quagga_ripng_file": "!---\n! RIPNG configuration file (Quagga port 2603)\n!---\n! RFC2080 (RIP protocol for IPv6)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\nrouter ripng\n!log file /var/quagga/ripngd.log\n!\n!  network ADDRESS/PREFIX\n!  network IFNAME\n!  route ADDRESS/PREFIX\n!\n",
+    "r2/quagga_ospf_file": "!---\n! OSPF configuration file (Quagga port 2604)\n!---\n! RFC2328 (OSPF is Open Shortest Path First v.2)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\nrouter ospf\n!log file /var/quagga/ospfd.log\n!\n!  network ADDRESS/PREFIX area ADDRESS\n!  area ADDRESS range ADDRESS/PREFIX [substitute ADDRESS/PREFIX]\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!  network 192.168.1.0/24 area 0.0.0.0\n!  network 10.0.0.0/8 area 0.0.0.10\n!  area 0.0.0.10 range 10.0.0.0/8 substitute 11.0.0.0/8\n!\n",
+    "r2/quagga_bgp_file": "!---\n! BGP configuration file (Quagga port 2605)\n!---\n! RFC1771, RFC2858 (BGP is Border Gateway Protocol v.4)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\n!log file /var/quagga/bgpd.log\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!! Example of a session to an upstream, advertising\n!! only one prefix to it:\n!\n!  router bgp 64512\n!  bgp router-id 10.236.87.1\n!  network 10.236.87.0/24\n!  neighbor upstream peer-group\n!  neighbor upstream remote-as 64515\n!  neighbor upstream capability dynamic\n!  neighbor upstream prefix-list pl-allowed-adv out\n!  neighbor 10.1.1.1 peer-group upstream\n!  neighbor 10.1.1.1 description ACME ISP\n!\n!  ip prefix-list pl-allowed-adv seq 5 permit 82.195.133.0/25\n!  ip prefix-list pl-allowed-adv seq 10 deny any\n!\n",
+    "r2/quagga_ospf6_file": "!---\n! OSPF6 configuration file (Quagga port 2606)\n!---\n! RFC2740 (OSPF6 is Open Shortest Path First v.3 for IPv6)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\nrouter ospf6\n!log file /var/quagga/ospf6d.log\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!! Example of for one interface and area:\n!\n!  interface eth0\n!    ipv6 ospf6 instance-id 0\n!\n!  router ospf6\n!    router-id 212.17.55.53\n!    area 0.0.0.0 range 2001:770:105:2::/64\n!    interface eth0 area 0.0.0.0\n!\n",
+    "r2/quagga_isis_file": "!---\n! ISIS configuration file (Quagga port 2608)\n!---\n! ISIS is Intermediate System to Intermediate System\n! ISO10589, RFC1195, RFC5308\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\n!log file /var/quagga/isisd.log\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!! A simple example, with MD5 authentication enabled:\n!\n!  interface eth0\n!  ip router isis FOO\n!  isis network point-to-point\n!  isis circuit-type level-2-only\n!\n!  router isis FOO\n!  net 47.0023.0000.0000.0000.0000.0000.0000.1900.0004.00\n!  metric-style wide\n!  is-type level-2-only\n!\n"
+  },
+  "rc_get": [
+    {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "field": "rip",
+      "enabled": true,
+      "content": "router rip",
+      "bytes": 10,
+      "selected": true,
+      "terminal": true,
+      "available": [
+        "rc_config_unix",
+        "zebra",
+        "rip",
+        "ripng",
+        "ospf",
+        "bgp",
+        "ospf6",
+        "isis"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+    },
+    {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "field": "ospf",
+      "enabled": false,
+      "content": "!---\n! OSPF configuration file (Quagga port 2604)\n!---\n! RFC2328 (OSPF is Open Shortest Path First v.2)\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\nrouter ospf\n!log file /var/quagga/ospfd.log\n!\n!  network ADDRESS/PREFIX area ADDRESS\n!  area ADDRESS range ADDRESS/PREFIX [substitute ADDRESS/PREFIX]\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!\n!  network 192.168.1.0/24 area 0.0.0.0\n!  network 10.0.0.0/8 area 0.0.0.10\n!  area 0.0.0.10 range 10.0.0.0/8 substitute 11.0.0.0/8\n!\n",
+      "bytes": 668,
+      "selected": false,
+      "terminal": false,
+      "available": [
+        "rc_config_unix",
+        "zebra",
+        "rip",
+        "ripng",
+        "ospf",
+        "bgp",
+        "ospf6",
+        "isis"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+    },
+    {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "field": "zebra",
+      "enabled": false,
+      "content": "!---\n! ZEBRA configuration file (Quagga port 2601)\n!---\n! IP routing manager\n! See: http://www.nongnu.org/quagga/docs/quagga.html\n!---\n! Note: leave passwords unchanged or change them in the same way for\n! all selected services (zebra, rip, ripng, ospf, bgp, ospf6, isis)\npassword zebra\nenable password zebra\n!log file /var/quagga/zebra.log\n!\n!=== INTERFACE CONFIGURATION ===\n!interface IFNAME\n!  ip   address ADDRESS/PREFIX\n!  ipv6 address ADDRESS/PREFIX\n!  ..\n!exit\n!=== STATIC ROUTING ===\n!ip   forwarding\n!ipv6 forwarding\n!ip   route ADDRESS/PREFIX GATEWAY\n!ipv6 route ADDRESS/PREFIX GATEWAY\n!\n!=== EXAMPLES (tip: uncomment and adapt) ===\n!interface eth1\n!  ip   address 10.10.0.5/16\n!  ipv6 address 2001:db9::5/64\n!exit\n!ip   route 11.11.11.0/24 10.10.255.254\n!ipv6 route 2001:db8::/64 2001:db9::ff\n!---\n",
+      "bytes": 809,
+      "selected": true,
+      "terminal": false,
+      "available": [
+        "rc_config_unix",
+        "zebra",
+        "rip",
+        "ripng",
+        "ospf",
+        "bgp",
+        "ospf6",
+        "isis"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+    }
+  ],
+  "rc_get_unix": {
+    "ok": true,
+    "component": "r1",
+    "kind": "router",
+    "field": "rc_config_unix",
+    "enabled": true,
+    "content": "echo hello from unix rc",
+    "bytes": 23,
+    "available": [
+      "rc_config_unix",
+      "zebra",
+      "rip",
+      "ripng",
+      "ospf",
+      "bgp",
+      "ospf6",
+      "isis"
+    ],
+    "hostfs": "<TMP>/<PWD#1>/router/hostfs/r1"
+  }
+}

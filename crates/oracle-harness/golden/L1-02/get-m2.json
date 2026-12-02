@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "component": "m2",
+  "kind": "machine",
+  "fields": {
+    "name": "m2",
+    "label": "second-label",
+    "memory": "96",
+    "distrib": "debian-trixie-16341",
+    "variant": "",
+    "kernel": "6.12.95",
+    "rc_config_active": "false",
+    "rc_config_file": "<RC#2>",
+    "console_no": "2",
+    "terminal": "X HOST",
+    "port_no": "1"
+  },
+  "omitted": []
+}

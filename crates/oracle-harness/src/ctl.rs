@@ -1,0 +1,127 @@
+// Client of the Marionnet control channel (`--control-socket`).
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Protocol (oracle: bin/control_server.ml): one request = one line of text, one reply = one
+// line of JSON, `{"ok":true,...}` or `{"ok":false,"error":<code>,"detail":<text>,...}`.
+// One connection per request, exactly as the oracle's own client (`mrnctl`) does.
+
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// A reply of the channel, parsed.
+#[derive(Debug, Clone)]
+pub struct Reply {
+    pub raw: String,
+    pub json: Value,
+}
+
+impl Reply {
+    pub fn ok(&self) -> bool {
+        self.json
+            .get("ok")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.json.get("error").and_then(Value::as_str)
+    }
+    pub fn get(&self, k: &str) -> Option<&Value> {
+        self.json.get(k)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Client {
+    pub socket: PathBuf,
+}
+
+/// The transport timeout for a request: the `--timeout=N` it carries plus a margin, else a
+/// default — the same rule as `mrnctl` (`transport_timeout_for`).
+pub fn transport_timeout_for(line: &str) -> Duration {
+    for tok in line.split_whitespace() {
+        if let Some(n) = tok.strip_prefix("--timeout=") {
+            if let Ok(n) = n.parse::<f64>() {
+                return Duration::from_secs_f64(n + 15.0);
+            }
+        }
+    }
+    Duration::from_secs(30)
+}
+
+impl Client {
+    pub fn new(socket: impl AsRef<Path>) -> Self {
+        Client {
+            socket: socket.as_ref().to_path_buf(),
+        }
+    }
+
+    /// Send one request; transport errors are `Err`, refusals are `Ok(Reply{ok:false})`.
+    pub fn request(&self, line: &str) -> Result<Reply, String> {
+        self.request_with_timeout(line, transport_timeout_for(line))
+    }
+
+    pub fn request_with_timeout(&self, line: &str, timeout: Duration) -> Result<Reply, String> {
+        if line.contains('\n') {
+            return Err("a request is one line".into());
+        }
+        let mut s = UnixStream::connect(&self.socket)
+            .map_err(|e| format!("connect {}: {e}", self.socket.display()))?;
+        s.set_read_timeout(Some(timeout)).ok();
+        s.set_write_timeout(Some(Duration::from_secs(10))).ok();
+        s.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
+        s.write_all(b"\n").map_err(|e| e.to_string())?;
+        s.flush().ok();
+        let mut r = BufReader::new(s);
+        let mut buf = Vec::new();
+        r.read_until(b'\n', &mut buf)
+            .map_err(|e| format!("no reply to `{line}` within {timeout:?}: {e}"))?;
+        if buf.is_empty() {
+            return Err(format!("connection closed without a reply to `{line}`"));
+        }
+        let raw = String::from_utf8_lossy(&buf)
+            .trim_end_matches('\n')
+            .to_string();
+        let json: Value = serde_json::from_str(&raw)
+            .map_err(|e| format!("reply to `{line}` is not JSON ({e}): {raw}"))?;
+        Ok(Reply { raw, json })
+    }
+
+    /// `request` + require `ok:true`.
+    pub fn ok(&self, line: &str) -> Result<Reply, String> {
+        let r = self.request(line)?;
+        if r.ok() {
+            Ok(r)
+        } else {
+            Err(format!("`{line}` refused: {}", r.raw))
+        }
+    }
+
+    /// Wait until the channel answers `status`.
+    pub fn wait_ready(
+        &self,
+        deadline: Duration,
+        alive: &mut dyn FnMut() -> bool,
+    ) -> Result<(), String> {
+        let t0 = Instant::now();
+        loop {
+            if self.socket.exists() {
+                if let Ok(r) = self.request_with_timeout("status", Duration::from_secs(5)) {
+                    if r.ok() {
+                        return Ok(());
+                    }
+                }
+            }
+            if !alive() {
+                return Err("the session died before its control channel answered".into());
+            }
+            if t0.elapsed() > deadline {
+                return Err(format!("control channel not ready after {deadline:?}"));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}

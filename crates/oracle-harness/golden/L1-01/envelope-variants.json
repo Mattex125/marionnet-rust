@@ -1,0 +1,149 @@
+{
+  "network-wrong-format": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/network-wrong-format.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 1,
+          "time": 1796205413.586,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: unexpected format \\\"marionnet/other\\\" (expecting \\\"marionnet/xforest\\\")\")",
+          "items": []
+        }
+      ]
+    },
+    "status_active": false,
+    "nodes": 0
+  },
+  "network-version-4": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/network-version-4.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 2,
+          "time": 1796205413.918,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: unsupported version 4 (this binary understands 3)\")",
+          "items": []
+        }
+      ]
+    },
+    "status_active": false,
+    "nodes": 0
+  },
+  "network-version-string": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/network-version-string.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 3,
+          "time": 1796205414.231,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: \\\"version\\\" should be an integer, found a string\")",
+          "items": []
+        }
+      ]
+    },
+    "status_active": false,
+    "nodes": 0
+  },
+  "network-not-object": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/network-not-object.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 4,
+          "time": 1796205414.538,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: expected an object, found an array\")",
+          "items": []
+        }
+      ]
+    },
+    "status_active": false,
+    "nodes": 0
+  },
+  "network-malformed": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/network-malformed.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 5,
+          "time": 1796205414.876,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: not a well-formed JSON text: Line 2, bytes -1-0:\\nUnexpected end of input\")",
+          "items": []
+        }
+      ]
+    },
+    "status_active": false,
+    "nodes": 0
+  },
+  "network-no-roots": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/network-no-roots.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 6,
+          "time": 1796205415.238,
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: missing member \\\"roots\\\" in the toplevel object\")",
+          "items": []
+        }
+      ]
+    },
+    "status_active": false,
+    "nodes": 0
+  },
+  "ifconfig-wrong-format": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/ifconfig-wrong-format.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "status_active": true,
+    "nodes": 9
+  },
+  "defects-malformed": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/defects-malformed.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "status_active": true,
+    "nodes": 9
+  },
+  "dotoptions-version-2": {
+    "open": {
+      "ok": true,
+      "file": "<WORK>/dotoptions-version-2.mar",
+      "nodes": 9,
+      "runnable": true,
+      "notifications": []
+    },
+    "status_active": true,
+    "nodes": 9
+  }
+}
