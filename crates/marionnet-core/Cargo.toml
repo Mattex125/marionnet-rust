@@ -1,0 +1,9 @@
+[package]
+name = "marionnet-core"
+description = "Headless engine of Marionnet (network model, .mar persistence, process orchestration, control channel)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]

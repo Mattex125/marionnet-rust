@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/marionnet-core", "crates/marionnet-gui", "crates/oracle-harness"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/OWNER/marionnet-rs"
+authors = ["marionnet-rs contributors"]
+rust-version = "1.80"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+flate2 = "1"
+tar = "0.4"
+tempfile = "3"
+base64 = "0.22"
