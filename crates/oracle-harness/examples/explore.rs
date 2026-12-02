@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 // Developer tool: play a command script against a fresh oracle session and print the replies
 // (and the spy trace). Usage:
 //   explore <script|-> [--spy] [--fake-kernels k1,k2] [--real] [--keep]

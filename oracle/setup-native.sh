@@ -75,8 +75,10 @@ log "/dev/net/tun"
 # The standard mode on Debian/Ubuntu is 0666: an unprivileged process (vde_switch -tap, the
 # UML kernel's eth42=tuntap) attaches to a tap it OWNS through it. Some containers create the
 # node 0600, which silently leaves every tap without carrier.
-[[ -c /dev/net/tun ]] || /usr/local/bin/marionnet-tun-device.sh create
-chmod 0666 /dev/net/tun
+# Not fatal: a `docker build' has no /dev/net/tun at all (the device is given at `docker run'
+# time, --device /dev/net/tun, with the mode of the host's node).
+{ [[ -c /dev/net/tun ]] || /usr/local/bin/marionnet-tun-device.sh create; } && chmod 0666 /dev/net/tun \
+  || echo "warning: no /dev/net/tun here; give it to the container at run time (mode 0666)" >&2
 
 log "permissions for $ORACLE_USER"
 chmod -R a+rX "$ORACLE_ROOT"

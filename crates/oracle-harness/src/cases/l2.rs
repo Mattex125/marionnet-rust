@@ -886,7 +886,7 @@ fn l2_17(ctx: &mut Ctx) -> R {
                 && c.argv.iter().any(|a| a == "--blink")
         })
         .filter_map(|c| c.raw.get("pid").and_then(Value::as_u64))
-        .last()
+        .next_back()
         .ok_or(Fault::Fail("no cable wirefilter".into()))? as u32;
     let t = mark(&s);
     unsafe { libc::kill(cable_pid as i32, libc::SIGKILL) };

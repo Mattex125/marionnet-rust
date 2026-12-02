@@ -57,7 +57,7 @@ pub fn read(path: &Path) -> Vec<Call> {
 
 /// Spawns (through setpriv) of the given program basename, in order, excluding the oracle's
 /// own capability probe (`setpriv --pdeathsig KILL -- /bin/true`).
-pub fn spawns_of<'a>(calls: &'a [Call], program: &str) -> Vec<Vec<String>> {
+pub fn spawns_of(calls: &[Call], program: &str) -> Vec<Vec<String>> {
     calls
         .iter()
         .filter(|c| c.tool == "setpriv")

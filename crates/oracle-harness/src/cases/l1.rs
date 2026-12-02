@@ -47,7 +47,8 @@ fn nreply(s: &Session, line: &str) -> Result<Value, Fault> {
 fn l1_01(ctx: &mut Ctx) -> R {
     let (s, base) = all_kinds(ctx, "base.mar")?;
     s.ok("close --no-save")?;
-    let variants: Vec<(&str, Box<dyn Fn(&Path) -> Result<(), Fault>>)> = vec![
+    type Edit = Box<dyn Fn(&Path) -> Result<(), Fault>>;
+    let variants: Vec<(&str, Edit)> = vec![
         (
             "network-wrong-format",
             Box::new(|r: &Path| {

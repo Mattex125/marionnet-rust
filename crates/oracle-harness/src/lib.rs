@@ -2,6 +2,9 @@
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+// Test scenarios build their options field by field, which reads better than one literal.
+#![allow(clippy::field_reassign_with_default)]
+
 pub mod cases;
 pub mod ctl;
 pub mod env;

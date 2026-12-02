@@ -107,7 +107,7 @@
       "+172.23.0.1"
     ],
     {
-      "uml.boot_parameters": "x11_display_number='0.0'\nethernet_interfaces_no='1'\nmac_address_eth0='<MAC#1>'\nmtu_eth0='1500'\nipv4_gateway_eth0=''\nipv6_address_eth0=''\nipv6_gateway_eth0=''\nip42='172.23.0.1'\nhost_ipv4_address_eth42='172.23.0.1'\nhost_ipv6_address_eth42=''\nhostname='m1'\ninit_system='systemd'\nhost_display_ip='172.23.0.254'\n",
+      "uml.boot_parameters": "x11_display_number='<DISPLAY#1>'\nethernet_interfaces_no='1'\nmac_address_eth0='<MAC#1>'\nmtu_eth0='1500'\nipv4_gateway_eth0=''\nipv6_address_eth0=''\nipv6_gateway_eth0=''\nip42='172.23.0.1'\nhost_ipv4_address_eth42='172.23.0.1'\nhost_ipv6_address_eth42=''\nhostname='m1'\ninit_system='systemd'\nhost_display_ip='172.23.0.254'\n",
       "uml.hostfs": [
         "boot_parameters",
         "marionnet-relay.00-journal",

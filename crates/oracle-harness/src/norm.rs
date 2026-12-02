@@ -93,7 +93,7 @@ impl Normalizer {
         if !f.is_empty() {
             self.literals.push((f, to.into()));
         }
-        self.literals.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        self.literals.sort_by_key(|l| std::cmp::Reverse(l.0.len()));
         self
     }
 
