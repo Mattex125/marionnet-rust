@@ -1,0 +1,13 @@
+{
+  "dual_stack": {
+    "address": true,
+    "mtu": true,
+    "mac": true,
+    "default_route": true,
+    "ping6": true
+  },
+  "ipv6_only": {
+    "interface_up": false,
+    "ping6": false
+  }
+}

@@ -23,15 +23,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 6,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3528"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -44,15 +44,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 8,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3569"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -65,15 +65,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 11,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3586"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -86,15 +86,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 13,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3596"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -107,15 +107,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 15,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3608"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -128,15 +128,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 17,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3621"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             }
@@ -144,34 +144,34 @@
           "lines": [
             "Port 0001 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0006 module unix prog   : vde_crosscable user=mrn pid=3528",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0002 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0008 module unix prog   : vde_crosscable user=mrn pid=3569",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0003 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0011 module unix prog   : vde_crosscable user=mrn pid=3586",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0004 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0013 module unix prog   : vde_crosscable user=mrn pid=3596",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0005 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0015 module unix prog   : vde_crosscable user=mrn pid=3608",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0006 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0017 module unix prog   : vde_crosscable user=mrn pid=3621"
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>"
           ]
         },
         {
@@ -261,11 +261,11 @@
               "vlan": 0,
               "rootswitch": true,
               "fstp_enabled": true,
-              "root": "<MAC#1>:ea:4c",
-              "designated": "<MAC#2>:ff:ff",
+              "root": "<BRID#1>",
+              "designated": "<BRID#2>",
               "rootport": 0,
               "cost": 0,
-              "age": 5,
+              "age": "<volatile>",
               "bonusport": 0,
               "bonuscost": 0,
               "ports": [
@@ -311,11 +311,11 @@
               "vlan": 20,
               "rootswitch": true,
               "fstp_enabled": true,
-              "root": "<MAC#1>:ea:4c",
-              "designated": "<MAC#2>:ff:ff",
+              "root": "<BRID#1>",
+              "designated": "<BRID#2>",
               "rootport": 0,
               "cost": 0,
-              "age": 5,
+              "age": "<volatile>",
               "bonusport": 0,
               "bonuscost": 0,
               "ports": []
@@ -323,9 +323,9 @@
           ],
           "lines": [
             "FST DATA VLAN 0000 ROOTSWITCH ",
-            " ++ root <MAC#1>:ea:4c",
-            " ++ designated <MAC#2>:ff:ff",
-            " ++ rootport 0000 cost 0 age 5 bonusport 0000 bonuscost 0",
+            " ++ root <BRID#1>",
+            " ++ designated <BRID#2>",
+            " ++ rootport 0000 cost 0 age <n> bonusport 0000 bonuscost 0",
             " -- Port 0001 tagged=0 portcost=20000000 role=Designated",
             " -- Port 0002 tagged=0 portcost=20000000 role=Designated",
             " -- Port 0003 tagged=0 portcost=20000000 role=Designated",
@@ -333,9 +333,9 @@
             " -- Port 0005 tagged=0 portcost=20000000 role=Designated",
             " -- Port 0006 tagged=0 portcost=20000000 role=Designated",
             "FST DATA VLAN 0020 ROOTSWITCH ",
-            " ++ root <MAC#1>:ea:4c",
-            " ++ designated <MAC#2>:ff:ff",
-            " ++ rootport 0000 cost 0 age 5 bonusport 0000 bonuscost 0"
+            " ++ root <BRID#1>",
+            " ++ designated <BRID#2>",
+            " ++ rootport 0000 cost 0 age <n> bonusport 0000 bonuscost 0"
           ]
         }
       ],
@@ -371,15 +371,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 6,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3528"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -392,15 +392,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 8,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3569"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -413,15 +413,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 11,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3586"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -434,15 +434,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 13,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3596"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -455,15 +455,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 15,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3608"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             },
@@ -476,15 +476,15 @@
                 "Unnamed",
                 "Allocatable"
               ],
-              "in_pkts": 0,
-              "in_bytes": 0,
-              "out_pkts": 2,
-              "out_bytes": 106,
+              "in_pkts": "<volatile>",
+              "in_bytes": "<volatile>",
+              "out_pkts": "<volatile>",
+              "out_bytes": "<volatile>",
               "endpoints": [
                 {
-                  "id": 17,
+                  "id": "<volatile>",
                   "module": "unix",
-                  "description": "vde_crosscable user=mrn pid=3621"
+                  "description": "vde_crosscable user=mrn pid=<pid>"
                 }
               ]
             }
@@ -492,34 +492,34 @@
           "lines": [
             "Port 0001 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0006 module unix prog   : vde_crosscable user=mrn pid=3528",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0002 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0008 module unix prog   : vde_crosscable user=mrn pid=3569",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0003 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0011 module unix prog   : vde_crosscable user=mrn pid=3586",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0004 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0013 module unix prog   : vde_crosscable user=mrn pid=3596",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0005 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0015 module unix prog   : vde_crosscable user=mrn pid=3608",
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>",
             "Port 0006 untagged_vlan=0000 ACTIVE - Unnamed Allocatable",
             " Current User: mrn Access Control: (User: NONE - Group: NONE)",
-            " IN:  pkts          0          bytes                    0",
-            " OUT: pkts          2          bytes                  106",
-            "  -- endpoint ID 0017 module unix prog   : vde_crosscable user=mrn pid=3621"
+            " IN:  pkts          <n>          bytes                    <n>",
+            " OUT: pkts          <n>          bytes                  <n>",
+            "  -- endpoint ID <n> module unix prog   : vde_crosscable user=mrn pid=<pid>"
           ]
         }
       ],
@@ -631,11 +631,11 @@
               "vlan": 0,
               "rootswitch": true,
               "fstp_enabled": true,
-              "root": "<MAC#1>:ea:4c",
-              "designated": "<MAC#2>:ff:ff",
+              "root": "<BRID#1>",
+              "designated": "<BRID#2>",
               "rootport": 0,
               "cost": 0,
-              "age": 5,
+              "age": "<volatile>",
               "bonusport": 0,
               "bonuscost": 0,
               "ports": [
@@ -681,11 +681,11 @@
               "vlan": 20,
               "rootswitch": true,
               "fstp_enabled": true,
-              "root": "<MAC#1>:ea:4c",
-              "designated": "<MAC#2>:ff:ff",
+              "root": "<BRID#1>",
+              "designated": "<BRID#2>",
               "rootport": 0,
               "cost": 0,
-              "age": 5,
+              "age": "<volatile>",
               "bonusport": 0,
               "bonuscost": 0,
               "ports": []
@@ -693,9 +693,9 @@
           ],
           "lines": [
             "FST DATA VLAN 0000 ROOTSWITCH ",
-            " ++ root <MAC#1>:ea:4c",
-            " ++ designated <MAC#2>:ff:ff",
-            " ++ rootport 0000 cost 0 age 5 bonusport 0000 bonuscost 0",
+            " ++ root <BRID#1>",
+            " ++ designated <BRID#2>",
+            " ++ rootport 0000 cost 0 age <n> bonusport 0000 bonuscost 0",
             " -- Port 0001 tagged=0 portcost=20000000 role=Designated",
             " -- Port 0002 tagged=0 portcost=20000000 role=Designated",
             " -- Port 0003 tagged=0 portcost=20000000 role=Designated",
@@ -703,9 +703,9 @@
             " -- Port 0005 tagged=0 portcost=20000000 role=Designated",
             " -- Port 0006 tagged=0 portcost=20000000 role=Designated",
             "FST DATA VLAN 0020 ROOTSWITCH ",
-            " ++ root <MAC#1>:ea:4c",
-            " ++ designated <MAC#2>:ff:ff",
-            " ++ rootport 0000 cost 0 age 5 bonusport 0000 bonuscost 0"
+            " ++ root <BRID#1>",
+            " ++ designated <BRID#2>",
+            " ++ rootport 0000 cost 0 age <n> bonusport 0000 bonuscost 0"
           ]
         }
       ],

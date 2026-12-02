@@ -69,7 +69,10 @@ impl Client {
     /// `--timeout` has a meaning of its own (exec, report, wait, wait-all).
     pub fn request(&self, line: &str) -> Result<Reply, String> {
         let verb = line.split_whitespace().next().unwrap_or("");
-        let line = if line.contains("--timeout=") || ["exec", "report", "wait", "wait-all"].contains(&verb) || verb.is_empty() {
+        let line = if line.contains("--timeout=")
+            || ["exec", "report", "wait", "wait-all"].contains(&verb)
+            || verb.is_empty()
+        {
             line.to_string()
         } else {
             format!("{line} --timeout=30")

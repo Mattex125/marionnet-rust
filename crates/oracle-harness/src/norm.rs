@@ -40,10 +40,14 @@ fn rules() -> &'static Vec<Rule> {
             r("SWAP", r"sparse-swap-[0-9A-Za-z]+", false),
             r("RC", r"\brc_config\.[0-9]+\b", false),
             r("COW", r"\b[0-9]+-[0-9]+-[0-9]+\.cow\b", false),
+            // STP bridge ids: 8 bytes (priority + a random MAC of the vde_switch)
+            r("BRID", r"(?i)\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b", false),
             r("MAC42", r"(?i)\b42:42(?::[0-9a-f]{2}){4}\b", false),
             r("MAC", r"(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", false),
             r("IP6LL", r"(?i)\bfe80::[0-9a-f:]+\b", false),
             r("TAP", r"\bmtap[0-9]+-[0-9]+\b", false),
+            // the X display of the session (one Xvfb per session)
+            r("DISPLAY", r"(x11_display_number=')[0-9]+\.[0-9]+", true),
             // NAT bridges are named after the owner pid and an instance number
             r("BRIDGE", r"\bmnbr[0-9]+(?:-[0-9]+)?\b", false),
             r("UMID", r"\buml-[0-9]+\b", false),
@@ -94,7 +98,10 @@ impl Normalizer {
     }
 
     pub fn masking() -> Self {
-        Normalizer { mask: true, ..Default::default() }
+        Normalizer {
+            mask: true,
+            ..Default::default()
+        }
     }
 
     fn token(&mut self, class: &'static str, value: &str) -> String {

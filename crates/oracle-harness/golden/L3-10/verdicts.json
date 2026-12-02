@@ -1,0 +1,5 @@
+{
+  "lease_in_range": true,
+  "host_reachable": true,
+  "no_leftovers": true
+}

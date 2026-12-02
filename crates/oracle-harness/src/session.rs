@@ -433,6 +433,35 @@ impl Session {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
+        // Host network state a killed session cannot undo by itself: its NAT bridges (collected
+        // by the gate's own `gc', which removes those of dead owners) and its taps.
+        if std::path::Path::new("/usr/local/bin/marionnet-natbridge.sh").exists() {
+            let _ = Command::new("runuser")
+                .args([
+                    "-u",
+                    &self.env.run_user,
+                    "--",
+                    "/usr/local/bin/marionnet-natbridge.sh",
+                    "gc",
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        if let Ok(out) = Command::new("ip").args(["-o", "link", "show"]).output() {
+            let prefix = format!("mtap{}-", self.pid);
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                if let Some(name) = line
+                    .split(": ")
+                    .nth(1)
+                    .map(|n| n.split('@').next().unwrap_or(n))
+                {
+                    if name.starts_with(&prefix) {
+                        let _ = Command::new("ip").args(["link", "del", name]).status();
+                    }
+                }
+            }
+        }
         if let Some(mut x) = self.xvfb.take() {
             let _ = x.kill();
             let _ = x.wait();

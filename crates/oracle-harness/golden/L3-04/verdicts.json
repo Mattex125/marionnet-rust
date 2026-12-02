@@ -1,0 +1,6 @@
+{
+  "connectivity": true,
+  "no_duplicates": true,
+  "loop_broken_by_alternate": true,
+  "one_root": true
+}
