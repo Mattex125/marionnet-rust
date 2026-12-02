@@ -2517,13 +2517,13 @@ fn forbidden_unless_modifiable(st: &State, name: &str, participle: &str) -> Opti
     })
 }
 
-/// The NAT and LAN bridges are the next step of the port (3.6): until they land, an action
-/// that would start one is refused explicitly.
+/// A defensive guard: every kind of component is simulated since step 3.6, so this refusal
+/// is only reached by a kind added to the model without a simulation.
 fn not_simulated(name: &str) -> Reply {
     err(
         "internal",
         format!(
-            "{}: bridges (NAT and LAN) are not simulated yet by marionnet-rs, so this cannot be started",
+            "{}: this kind of component is not simulated by marionnet-rs, so it cannot be started",
             q(name)
         ),
     )

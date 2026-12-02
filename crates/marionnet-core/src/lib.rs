@@ -13,10 +13,16 @@
 //! - [`project`]: the session state (open project, working directory, notifications).
 //! - [`control`]: the control channel (`--control-socket`), verb for verb the oracle's.
 //! - [`ocaml`], [`net`]: what the oracle's messages inherit from OCaml and `ocamlbricks`.
+//! - [`life`], [`sim`], [`vm`], [`uml`], [`history`]: the simulation level (VDE processes,
+//!   UML guests, COW states).
+//! - [`host`], [`bridge`]: the privileged boundary (the oracle's gate scripts) and the two
+//!   bridges built on it.
 
+pub mod bridge;
 pub mod config;
 pub mod control;
 pub mod history;
+pub mod host;
 pub mod inventory;
 pub mod life;
 pub mod model;

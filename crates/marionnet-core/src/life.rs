@@ -69,6 +69,8 @@ pub struct NodeDevice {
     pub uml: Option<crate::uml::Uml>,
     /// The accessories a guest's device built and its start spawns (Quagga terminals).
     pub pending_accessories: Vec<(String, Vec<String>)>,
+    /// The tap and the host bridge of a NAT or LAN bridge.
+    pub bridge: Option<crate::bridge::BridgeState>,
     pub hublets: Vec<Process>,
     pub hublet_sockets: Vec<PathBuf>,
     pub main: Option<Process>,
@@ -87,11 +89,18 @@ pub struct SimState {
     pub runner: Sender<Task>,
 }
 
-/// The kinds whose simulation is ported so far (VDE only).
+/// The kinds whose simulation is ported: all of them.
 pub fn supported(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Switch | Kind::Hub | Kind::Cloud | Kind::WorldGateway | Kind::Machine | Kind::Router
+        Kind::Switch
+            | Kind::Hub
+            | Kind::Cloud
+            | Kind::WorldGateway
+            | Kind::Machine
+            | Kind::Router
+            | Kind::NatBridge
+            | Kind::WorldBridge
     )
 }
 
@@ -208,6 +217,9 @@ pub fn create_node(st: &mut State, name: &str) {
     if kind.is_vm() {
         crate::vm::prepare(st, name, &mut dev);
     }
+    if crate::bridge::is_bridge(kind) {
+        crate::bridge::prepare(st, name, kind, &mut dev);
+    }
     if let Some(s) = sim_of(st) {
         s.nodes.insert(name.to_string(), dev);
     }
@@ -251,6 +263,10 @@ fn spawn_node_processes(st: &mut State, name: &str) {
     let n = st.net.nodes[i].clone();
     if n.kind.is_vm() {
         crate::vm::spawn(st, name);
+        return;
+    }
+    if crate::bridge::is_bridge(n.kind) {
+        crate::bridge::spawn(st, name);
         return;
     }
     let Some(sp) = spawner(st) else { return };
@@ -412,6 +428,15 @@ fn terminate_node_processes(st: &mut State, name: &str) {
         crate::vm::poweroff_in_place(st, name);
         return;
     }
+    if st
+        .net
+        .node_index(name)
+        .map(|i| crate::bridge::is_bridge(st.net.nodes[i].kind))
+        .unwrap_or(false)
+    {
+        crate::bridge::terminate(st, name);
+        return;
+    }
     let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
         return;
     };
@@ -461,6 +486,11 @@ pub fn suspend_node(st: &mut State, name: &str) {
         st.net.nodes[i].state = DevState::Sleeping;
         return;
     }
+    if crate::bridge::is_bridge(kind) {
+        crate::bridge::terminate(st, name);
+        st.net.nodes[i].state = DevState::Sleeping;
+        return;
+    }
     if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
         if kind == Kind::Cloud {
             terminate_all(std::mem::take(&mut d.internals));
@@ -489,7 +519,7 @@ pub fn resume_node(st: &mut State, name: &str) {
         crate::vm::resume(st, name);
         return;
     }
-    if kind == Kind::Cloud {
+    if kind == Kind::Cloud || crate::bridge::is_bridge(kind) {
         spawn_node_processes(st, name);
         return;
     }

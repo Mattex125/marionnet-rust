@@ -291,6 +291,21 @@ pub fn vde_switch_args(
     a
 }
 
+/// The `vde_switch` of a bridge (`bridge_hub_process`): a switch (not a hub) whose first
+/// port is the host tap.
+pub fn bridge_hub_args(tap: &str, port_no: usize, socket: &Path) -> Vec<String> {
+    vec![
+        "-tap".into(),
+        tap.into(),
+        "-n".into(),
+        (port_no + 1).to_string(),
+        "-mod".into(),
+        "777".into(),
+        "-unix".into(),
+        socket.display().to_string(),
+    ]
+}
+
 /// One direction of a wirefilter, as the defects treeview gives it.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Defects {
