@@ -100,7 +100,7 @@ fn parse_ping(out: &str) -> Option<Ping> {
         if let Some(v) = l.split('=').nth(1) {
             let xs: Vec<f64> = v
                 .trim()
-                .split(|c| c == '/' || c == ' ')
+                .split(['/', ' '])
                 .filter_map(|x| x.parse().ok())
                 .collect();
             if xs.len() >= 2 {
@@ -1016,3 +1016,25 @@ pub static CASES: &[Case] = &[
 
 #[allow(dead_code)]
 fn _unused(_: Value) {}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_ping;
+
+    #[test]
+    fn parses_iputils_ping() {
+        let out = "PING 10.0.0.2 (10.0.0.2) 56(84) bytes of data.\n\n--- 10.0.0.2 ping statistics ---\n\
+                   100 packets transmitted, 68 received, +31 duplicates, 32% packet loss, time 19800ms\n\
+                   rtt min/avg/max/mdev = 0.921/82.330/199.102/55.230 ms\n";
+        let p = parse_ping(out).unwrap();
+        assert_eq!((p.sent, p.received, p.duplicates), (100, 68, 31));
+        assert!((p.rtt_min - 0.921).abs() < 1e-9 && (p.rtt_avg - 82.33).abs() < 1e-9);
+    }
+
+    #[test]
+    fn parses_busybox_ping() {
+        let out = "--- 10.0.1.4 ping statistics ---\n5 packets transmitted, 0 packets received, 100% packet loss\n";
+        let p = parse_ping(out).unwrap();
+        assert_eq!((p.sent, p.received), (5, 0));
+    }
+}

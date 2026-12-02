@@ -221,6 +221,9 @@ fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
     }
 }
 
+/// What a case thread hands back: (result, skipped?, goldens checked, notes).
+type CaseOutcome = (Result<(), String>, bool, usize, Vec<String>);
+
 pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     let t0 = Instant::now();
     let mut res = Result_ {
@@ -245,8 +248,7 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     let golden_dir = cfg.golden_dir.clone();
     let id = case.id;
     let run = case.run;
-    let out: Arc<Mutex<Option<(Result<(), String>, bool, usize, Vec<String>)>>> =
-        Arc::new(Mutex::new(None));
+    let out: Arc<Mutex<Option<CaseOutcome>>> = Arc::new(Mutex::new(None));
     let out2 = out.clone();
     let h = std::thread::Builder::new()
         .name(id.to_string())
