@@ -81,6 +81,13 @@ log "/dev/net/tun"
 { [[ -c /dev/net/tun ]] || /usr/local/bin/marionnet-tun-device.sh create; } && chmod 0666 /dev/net/tun \
   || echo "warning: no /dev/net/tun here; give it to the container at run time (mode 0666)" >&2
 
+# IPv4 forwarding on, as on the host where the goldens were recorded: the NAT gate turns it
+# on (`priv forward-on') only when it finds it off, and turns it back off at `down', so the
+# L2-14 trace depends on it. A reboot resets it to 0.
+log "net.ipv4.ip_forward=1"
+sysctl -q -w net.ipv4.ip_forward=1 \
+  || echo "warning: cannot set net.ipv4.ip_forward (the L2-14 trace expects it on)" >&2
+
 log "permissions for $ORACLE_USER"
 chmod -R a+rX "$ORACLE_ROOT"
 cat > "$ORACLE_ROOT/env.sh" <<EOF

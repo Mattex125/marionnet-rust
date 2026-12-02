@@ -2,6 +2,7 @@
 // Developer tool: play a command script against a fresh oracle session and print the replies
 // (and the spy trace). Usage:
 //   explore <script|-> [--l2] [--spy] [--fake-kernels k1,k2] [--real] [--keep] [--backend oracle|rust]
+//           [--arg A]... [--env K=V]...
 // Lines starting with `!sh ` are run by the shell (with $W = work dir, $S = session dir);
 // `!sleep N` sleeps.
 use oracle_harness::{env::Env, session::*};
@@ -27,6 +28,12 @@ fn main() {
     for (i, x) in a.iter().enumerate() {
         if x == "--arg" {
             o.extra_args.push(a[i + 1].clone());
+        }
+        // --env K=V: an extra variable of the session (e.g. a stubbed bridge script)
+        if x == "--env" {
+            if let Some((k, v)) = a[i + 1].split_once('=') {
+                o.extra_env.push((k.to_string(), v.to_string()));
+            }
         }
     }
     let env = Env::discover();

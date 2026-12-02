@@ -58,7 +58,7 @@ pub fn run(cmd: &str) -> (String, bool) {
     }
 }
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 

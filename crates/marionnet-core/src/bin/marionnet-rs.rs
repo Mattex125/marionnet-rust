@@ -114,6 +114,8 @@ fn session(server: Arc<Server>, stream: UnixStream) {
         if let After::Quit = after {
             let mut st = server.state.lock().unwrap_or_else(|p| p.into_inner());
             st.close();
+            // what the close did not give back (the `at_exit` of the two bridge hosts)
+            marionnet_core::host::at_exit();
             std::process::exit(0);
         }
     }
