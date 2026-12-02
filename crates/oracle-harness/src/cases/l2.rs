@@ -493,7 +493,35 @@ fn l2_09(ctx: &mut Ctx) -> R {
     stop(&s, "r1")?;
     settle();
     ctx.golden("router-stop", &trace_since(&s, t, &[]))?;
+    // The rc file the relay runs in the guest, whole: where the Quagga files go (`cat >` for a
+    // selected service, `mv -f … .backup` for one which is not). Added after Step 3.7 found a
+    // port writing them relative to the relay's directory, which only real guests noticed.
+    play(&s, "add router r2")?;
+    s.ok("rc-set r2 router rip --field=quagga_rip --enable")?;
+    s.ok("rc-set r2 --field=quagga_bgp --unselect")?;
+    start(&s, "r2")?;
+    let rcfile = find_file(&s.dir, "marionnet-relay.rcfile", "/r2/")
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .ok_or(Fault::Fail("no marionnet-relay.rcfile in the hostfs of r2".into()))?;
+    ctx.golden("router-rcfile", &json!(rcfile.lines().collect::<Vec<_>>()))?;
     Ok(())
+}
+
+/// The first file named `name` under `dir` whose path contains `within`.
+fn find_file(dir: &std::path::Path, name: &str, within: &str) -> Option<std::path::PathBuf> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if let Some(f) = find_file(&p, name, within) {
+                return Some(f);
+            }
+        } else if p.file_name().map(|n| n == name).unwrap_or(false)
+            && p.display().to_string().contains(within)
+        {
+            return Some(p);
+        }
+    }
+    None
 }
 
 fn proc_state(pid: u32) -> char {

@@ -46,10 +46,22 @@ bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt
 | 3.4 | simulation level, VDE part: spawner (`setpriv --pdeathsig KILL`), switches, hubs, clouds, world gateways (`vde_switch`, hublets, `wirefilter`, `slirpvde`), cables, defects, suspend/resume, unexpected deaths, `switch-info` | L2-01..06, L2-16, L2-17, L2-20 |
 | 3.5 | UML machines and routers: history state + COW at device creation (sparse copy from the nearest ancestor), ghost tap on eth42, hostfs content (`boot_parameters`, relay, rc files, Quagga configs), kernel argv as the oracle's, Quagga telnet xterms, mconsole (`cad`×5 / `halt`×3 on errors only, 75 s deferred hierarchy kill), poweroff (`sysrq e`, `sysrq i`, `halt`), restart, suspend/resume, `exec` and `report` through the hostfs protocol, `history-start`, save excluding old states | L2-07..13, L2-18, L2-19 (L2: 18/21, the three bridge cases are 3.6) |
 | 3.6 | the privileged boundary through the oracle's own gates: NAT bridges (`marionnet-natbridge.sh`: privilege probe, instance numbers, `up`/`down`, the warning that names the cause and its remedy, `marionnet-no-such-bridge` when no bridge could be built), LAN bridges (`marionnet-lanbridge.sh`, or the bridge configured with `MARIONNET_BRIDGE`), bridged taps (`marionnet-tap.sh create-bridged`), and the bridges given back at `quit` | L2-14, L2-15, L2-21 (**L2 21/21**) |
-| next | end to end with real guests (3.7) | L3 |
+| 3.7 | end to end with real UML guests: the console companion `marionnet_uml_port_helper` (a Rust port of the oracle's, installed beside `marionnet-rs`), the exam locks of the control channel (`quit`, `poweroff`, `poweroff-all`, `--no-save`, `del` of a component which has run), the Quagga files written where the guest expects them | **L3 17/17 + 1 SKIP** (L3-18 needs a host without AMX) |
 
-Every kind of component runs for real: switches, hubs, clouds, world gateways, cables, UML
-machines and routers, NAT bridges and LAN bridges. Every verb answers as the oracle does.
+**Phase 3 is complete: the headless core passes the whole differential suite** — L1 21/21,
+L2 21/21, L3 17/17 (+ L3-18 skipped on this AMX host), two consecutive rounds each, against
+the same goldens as the oracle. Every kind of component runs for real (switches, hubs, clouds,
+world gateways, cables, UML machines and routers, NAT and LAN bridges), and every verb of the
+control channel answers as the oracle does.
+
+Known gap, observed by no case of the suite: in exam mode the oracle archives, at the graceful
+stop of a machine or router, its report, command history and recorded consoles into the
+project's documents; `marionnet-rs` does not do it yet (the journals themselves are recorded
+and served by `log`).
+
+The binaries are `marionnet-rs` and its companion `marionnet_uml_port_helper`, which must be
+installed in the same directory (without it the consoles of the guests never open, and guests
+whose init writes to its console do not finish their boot).
 
 When a golden comparison fails, `MRN_DUMP_DIR=<dir>` makes `mrn-suite check` keep the
 mismatching observation as `<dir>/<case>/<name>.json`, for a full `diff` against the golden.
@@ -67,7 +79,7 @@ printf 'new /tmp/lab.mar\nadd switch s1\nadd hub h1\nconnect c1 s1:port1 h1:port
 cargo build --release
 sudo ./target/release/mrn-suite check --repeat 2     # the oracle against the goldens, twice
 sudo MARIONNET_RS_BIN=$PWD/target/release/marionnet-rs \
-     ./target/release/mrn-suite check --backend rust --level L2   # the port, same goldens
+     ./target/release/mrn-suite check --backend rust --repeat 2   # the port, same goldens
 sudo ./target/release/mrn-suite --list
 ```
 

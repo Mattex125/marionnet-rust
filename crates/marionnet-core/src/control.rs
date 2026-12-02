@@ -577,10 +577,13 @@ impl Server {
             }
             "help" => cmd_help(r.arg_opt(0)),
             "quit" => {
+                if let Some(r) = self.exam_refusal_of_quit() {
+                    return (r, After::Continue);
+                }
                 return (
                     ok(fields!["quitting" => J::B(true), "pid" => J::I(std::process::id() as i64)]),
                     After::Quit,
-                )
+                );
             }
             v => unknown_command(v),
         };
@@ -620,7 +623,7 @@ impl Server {
             .net
             .nodes
             .iter()
-            .map(elig_node)
+            .map(|n| elig_node(&st.net, n))
             .filter(|e| kind.map(|k| e.kind == k).unwrap_or(true))
             .filter(|e| can.map(|a| e.allowed().contains(&a)).unwrap_or(true))
             .collect();
@@ -638,7 +641,7 @@ impl Server {
             .net
             .nodes
             .iter()
-            .map(elig_node)
+            .map(|n| elig_node(&st.net, n))
             .chain(st.net.cables.iter().map(elig_cable))
             .collect();
         if name.is_empty() {
@@ -759,6 +762,16 @@ impl Server {
         let Some((kind, _)) = st.net.fields_of(name) else {
             return unknown_node(name);
         };
+        if let Some(i) = st.net.node_index(name) {
+            let n = &st.net.nodes[i];
+            let has_left_traces = n.ever_started || st.net.history_states_named(name) > 1;
+            if !crate::config::options().delete_allowed() && has_left_traces && n.state.can_modify() {
+                return err(
+                    "forbidden_in_exam_mode",
+                    format!("{} has already run: removing it in exam mode would throw away its disk states, its hostfs and its journals. Restart Marionnet with --exam-allow-delete to allow it.", q(name)),
+                );
+            }
+        }
         if let Some(r) = forbidden_unless_modifiable(&st, name, "deleted") {
             return r;
         }
@@ -1773,6 +1786,9 @@ impl Server {
         if !st.active() {
             return Ok(None);
         }
+        if crate::config::options().exam && policy == Some(false) {
+            return Err(err_with("forbidden_in_exam_mode", "--no-save is refused in exam mode: the session archives (report, command history, recorded consoles) reach the .mar through the save only. Use --save.", extra(st)));
+        }
         if policy.is_none() && !st.saved() {
             return Err(err_with("unsaved_changes", "the project has unsaved changes: pass --save or --no-save to say what to do with them", extra(st)));
         }
@@ -1905,9 +1921,42 @@ impl Server {
 
     // ---- life cycle --------------------------------------------------------------------
 
+    /// `cmd_quit` in exam mode: refused while a project is open and something still runs or
+    /// the project carries unsaved changes (`close --save` first, then `quit`).
+    fn exam_refusal_of_quit(&self) -> Option<Reply> {
+        if !crate::config::options().exam {
+            return None;
+        }
+        let st = self.st();
+        if !st.active() {
+            return None;
+        }
+        let running = st
+            .net
+            .nodes
+            .iter()
+            .any(|n| matches!(n.state, DevState::On | DevState::Sleeping));
+        let saved = st.saved();
+        if !running && saved {
+            return None;
+        }
+        let why = match (running, saved) {
+            (true, true) => "components are still running",
+            (true, false) => "components are still running, and the project has unsaved changes",
+            _ => "the project has unsaved changes",
+        };
+        Some(err(
+            "forbidden_in_exam_mode",
+            format!("quitting now would throw the exam copy away ({why}): quitting cuts the power of every running component and saves nothing. Run \"close --save\" first, then quit."),
+        ))
+    }
+
     fn cmd_transition(&self, action: &str, name: &str) -> Reply {
         if name.is_empty() {
             return bad(format!("{action} expects the name of a component"));
+        }
+        if let Some(r) = exam_refusal_of_action(action) {
+            return r;
         }
         let st = self.st();
         let accepted = || {
@@ -1996,6 +2045,9 @@ impl Server {
     }
 
     fn cmd_transition_all(&self, action: &str) -> Reply {
+        if let Some(r) = exam_refusal_of_action(action) {
+            return r;
+        }
         let st = self.st();
         let selected: Vec<(String, Kind)> = st
             .net
@@ -2517,6 +2569,18 @@ fn forbidden_unless_modifiable(st: &State, name: &str, participle: &str) -> Opti
     })
 }
 
+/// `exam_refusal_of_action`: an ungraceful power cut is refused in exam mode, naming the
+/// gesture which works (the exam copy is archived by the graceful shutdown only).
+fn exam_refusal_of_action(action: &str) -> Option<Reply> {
+    (matches!(action, "poweroff" | "poweroff-all") && !crate::config::options().poweroff_allowed())
+        .then(|| {
+            err(
+                "forbidden_in_exam_mode",
+                format!("{} is refused in exam mode: an ungraceful power cut would throw away the session report, the command history and the recorded consoles, which are archived by the graceful shutdown only. Use \"stop\" (or \"shutdown-all\") instead.", q(action)),
+            )
+        })
+}
+
 /// A defensive guard: every kind of component is simulated since step 3.6, so this refusal
 /// is only reached by a kind added to the model without a simulation.
 fn not_simulated(name: &str) -> Reply {
@@ -2819,7 +2883,7 @@ impl Elig {
     }
 }
 
-fn elig_node(n: &crate::model::Node) -> Elig {
+fn elig_node(net: &Network, n: &crate::model::Node) -> Elig {
     let s = n.state;
     Elig {
         name: n.name.clone(),
@@ -2827,12 +2891,12 @@ fn elig_node(n: &crate::model::Node) -> Elig {
         state: s.script_name(),
         can: vec![
             ("set", s.can_modify()),
-            ("del", s.can_modify()),
+            ("del", s.can_modify() && (crate::config::options().delete_allowed() || !(n.ever_started || net.history_states_named(&n.name) > 1))),
             ("start", s.can_startup()),
             ("stop", s.can_gracefully_shutdown()),
             ("suspend", s.can_suspend()),
             ("resume", s.can_resume()),
-            ("poweroff", s.can_gracefully_shutdown()),
+            ("poweroff", crate::config::options().poweroff_allowed() && s.can_gracefully_shutdown()),
             ("restart", s.can_gracefully_shutdown()),
         ],
     }

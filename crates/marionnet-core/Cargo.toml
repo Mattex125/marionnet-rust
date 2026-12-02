@@ -16,5 +16,10 @@ libc = "0.2"
 name = "marionnet-rs"
 path = "src/bin/marionnet-rs.rs"
 
+# The companion of the UML consoles, installed beside marionnet-rs (`companion_binary_path`).
+[[bin]]
+name = "marionnet_uml_port_helper"
+path = "src/bin/marionnet_uml_port_helper.rs"
+
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -64,6 +64,14 @@ impl Network {
         Some(best.clone())
     }
 
+    /// `number_of_states_with_name`: the rows of a component, its blank root included.
+    pub fn history_states_named(&self, name: &str) -> usize {
+        preorder(&self.history.rows)
+            .into_iter()
+            .filter(|r| r.name() == Some(name))
+            .count()
+    }
+
     /// `add_state_for_device`: a new state under the most recent one; returns its COW file
     /// name (relative to `states/`).
     pub fn history_add_state(&mut self, name: &str) -> Option<String> {

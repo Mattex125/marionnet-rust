@@ -44,11 +44,15 @@ fn router_rcfile(n: &crate::model::Node) -> Option<String> {
         } else {
             crate::model::quagga_default_content(q.acronym).to_string()
         };
-        let file = QUAGGA_PORTS
-            .iter()
-            .find(|(a, _, _)| *a == q.acronym)
-            .map(|(_, f, _)| *f)
-            .unwrap_or("");
+        // `config_file_of_lowercase_acronym`: "zebra" -> "/etc/quagga/zebra.conf"
+        let file = format!(
+            "/etc/quagga/{}",
+            QUAGGA_PORTS
+                .iter()
+                .find(|(a, _, _)| *a == q.acronym)
+                .map(|(_, f, _)| *f)
+                .unwrap_or("")
+        );
         xs.push(if q.selected {
             format!("cat >{file} <<EOF\n{content}\nEOF")
         } else {
