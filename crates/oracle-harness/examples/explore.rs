@@ -1,7 +1,7 @@
 #![allow(clippy::field_reassign_with_default)]
 // Developer tool: play a command script against a fresh oracle session and print the replies
 // (and the spy trace). Usage:
-//   explore <script|-> [--spy] [--fake-kernels k1,k2] [--real] [--keep] [--backend oracle|rust]
+//   explore <script|-> [--l2] [--spy] [--fake-kernels k1,k2] [--real] [--keep] [--backend oracle|rust]
 // Lines starting with `!sh ` are run by the shell (with $W = work dir, $S = session dir);
 // `!sleep N` sleeps.
 use oracle_harness::{env::Env, session::*};
@@ -14,8 +14,13 @@ fn main() {
     } else {
         script = std::fs::read_to_string(&a[0]).unwrap();
     }
-    let mut o = LaunchOpts::default();
-    o.spy = a.iter().any(|x| x == "--spy");
+    // --l2: the launch options of the L2 cases (spy, fake kernels, stubbed sudo)
+    let mut o = if a.iter().any(|x| x == "--l2") {
+        oracle_harness::cases::l2::l2_opts()
+    } else {
+        LaunchOpts::default()
+    };
+    o.spy = o.spy || a.iter().any(|x| x == "--spy");
     if let Some(i) = a.iter().position(|x| x == "--fake-kernels") {
         o.kernels = Kernels::Fake(a[i + 1].split(',').map(String::from).collect());
     }

@@ -1,0 +1,190 @@
+// The history of the disk states of machines and routers (copy-on-write files).
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Ported from the oracle's `treeview_history.ml` and `cow_files.ml`. Every start of a
+//! machine or a router writes into a NEW copy-on-write file: a state, child of the most recent
+//! one, whose content is copied (`cp --sparse=always`) from the nearest ancestor that has a
+//! file on disk (or from the variant the component boots, or from nothing). The root of each
+//! component is a fictive state: the pristine filesystem.
+
+use crate::model::Network;
+use crate::treeview::{Item, Row, HIGHLIGHT, NAME, TYPE};
+use std::path::PathBuf;
+
+/// `UnixExtra.date ~dot:" " ()`: `YYYY-MM-DD HH:MM:SS`, local time.
+pub fn date_now() -> String {
+    let (y, mo, d, h, mi, s) = crate::sim::localtime_now();
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
+}
+
+const FILE: &str = "File name";
+const STAMP: &str = "Timestamp";
+
+/// Pre-order (depth first, left to right), as `Forest.to_list`.
+fn preorder(rows: &[Row]) -> Vec<&Row> {
+    let mut out = vec![];
+    fn go<'a>(rows: &'a [Row], out: &mut Vec<&'a Row>) {
+        for r in rows {
+            out.push(r);
+            go(&r.children, out);
+        }
+    }
+    go(rows, &mut out);
+    out
+}
+
+fn parent_of<'a>(rows: &'a [Row], id: &str) -> Option<&'a Row> {
+    for r in rows {
+        if r.children.iter().any(|c| c.id == id) {
+            return Some(r);
+        }
+        if let Some(p) = parent_of(&r.children, id) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+impl Network {
+    /// `get_the_most_recent_state_with_name`: the greatest timestamp (`-` for a root), the
+    /// last one among equals.
+    pub fn history_most_recent(&self, name: &str) -> Option<Row> {
+        let rows: Vec<&Row> = preorder(&self.history.rows)
+            .into_iter()
+            .filter(|r| r.name() == Some(name))
+            .collect();
+        let mut best = *rows.first()?;
+        for r in rows {
+            if best.str(STAMP) > r.str(STAMP) {
+                continue;
+            }
+            best = r;
+        }
+        Some(best.clone())
+    }
+
+    /// `add_state_for_device`: a new state under the most recent one; returns its COW file
+    /// name (relative to `states/`).
+    pub fn history_add_state(&mut self, name: &str) -> Option<String> {
+        let parent = self.history_most_recent(name)?;
+        let cow = self.fresh_cow_name();
+        let ids: Vec<String> = preorder(&self.history.rows)
+            .into_iter()
+            .filter(|r| r.name() == Some(name))
+            .map(|r| r.id.clone())
+            .collect();
+        for id in ids {
+            self.history.set_field(&id, HIGHLIGHT, Item::Check(false));
+        }
+        let fields = vec![
+            (NAME, Item::Str(name.to_string())),
+            ("Comment", Item::Str("[no comment]".into())),
+            (TYPE, Item::Icon(parent.icon(TYPE))),
+            ("Activation scenario", Item::Str("[no scenario]".into())),
+            (STAMP, Item::Str(date_now())),
+            ("Prefixed filesystem", Item::Str(parent.str("Prefixed filesystem"))),
+            (FILE, Item::Str(cow.clone())),
+        ];
+        let rng = &mut self.rng;
+        let id = self.history.add_row(Some(&parent.id), fields, rng);
+        self.history.set_field(&id, HIGHLIGHT, Item::Check(true));
+        Some(cow)
+    }
+
+    pub fn history_row_of_cow(&self, cow: &str) -> Option<Row> {
+        preorder(&self.history.rows)
+            .into_iter()
+            .find(|r| r.str(FILE) == cow)
+            .cloned()
+    }
+
+    /// The source of the copy that a new state needs: the nearest ancestor with a file, else
+    /// the variant the component boots (`None`: nothing to copy).
+    pub fn history_cow_source(&self, cow: &str, variant: Option<PathBuf>) -> Option<PathBuf> {
+        let dir = self.states_dir();
+        let mut current = self.history_row_of_cow(cow)?;
+        loop {
+            match parent_of(&self.history.rows, &current.id) {
+                None => return variant,
+                Some(p) => {
+                    let f = dir.join(p.str(FILE));
+                    if !p.str(FILE).is_empty() && f.exists() {
+                        return Some(f);
+                    }
+                    current = p.clone();
+                }
+            }
+        }
+    }
+
+    /// `get_all_row_ids_except_root_and_the_most_recent_ones`.
+    fn history_old_state_ids(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .history
+            .rows
+            .iter()
+            .filter_map(|r| r.name().map(String::from))
+            .collect();
+        names.dedup();
+        let mut out = vec![];
+        for name in names {
+            let roots: Vec<String> = self
+                .history
+                .rows
+                .iter()
+                .filter(|r| r.name() == Some(name.as_str()))
+                .map(|r| r.id.clone())
+                .collect();
+            let recent = self.history_most_recent(&name).map(|r| r.id);
+            for r in preorder(&self.history.rows) {
+                if r.name() == Some(name.as_str())
+                    && !roots.contains(&r.id)
+                    && Some(&r.id) != recent.as_ref()
+                {
+                    out.push(r.id.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// `get_files_may_not_be_saved`: the files of the old states, left out of the archive.
+    pub fn history_files_not_saved(&self) -> Vec<String> {
+        if crate::config::keep_all_snapshots_when_saving() {
+            return vec![];
+        }
+        let dir = self.states_dir();
+        let old = self.history_old_state_ids();
+        preorder(&self.history.rows)
+            .into_iter()
+            .filter(|r| old.contains(&r.id))
+            .map(|r| r.str(FILE))
+            .filter(|f| !f.is_empty() && dir.join(f).exists())
+            .collect()
+    }
+
+    /// The history as saved: the old states left out, their children moved up.
+    pub fn history_for_saving(&self) -> crate::treeview::Treeview {
+        let mut tv = self.history.clone();
+        if crate::config::keep_all_snapshots_when_saving() {
+            return tv;
+        }
+        let old = self.history_old_state_ids();
+        fn prune(rows: Vec<Row>, old: &[String]) -> Vec<Row> {
+            let mut out = vec![];
+            for mut r in rows {
+                let children = prune(std::mem::take(&mut r.children), old);
+                if old.contains(&r.id) {
+                    out.extend(children);
+                } else {
+                    r.children = children;
+                    out.push(r);
+                }
+            }
+            out
+        }
+        tv.rows = prune(std::mem::take(&mut tv.rows), &old);
+        tv
+    }
+}

@@ -44,11 +44,15 @@ bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt
 | 3.2 | network model, treeviews, project life cycle, and the `--control-socket` server with the oracle's 44 verbs and error texts (`marionnet-rs`) | **L1 green on both backends** |
 | 3.3 | bidirectional `.mar` interoperability: L1-16 both ways, and the L1-20 matrix (15 projects × 2 directions × 3 hops, models and archive contents compared) | L1-16, L1-20 |
 | 3.4 | simulation level, VDE part: spawner (`setpriv --pdeathsig KILL`), switches, hubs, clouds, world gateways (`vde_switch`, hublets, `wirefilter`, `slirpvde`), cables, defects, suspend/resume, unexpected deaths, `switch-info` | L2-01..06, L2-16, L2-17, L2-20 |
-| next | UML machines and routers (3.5), NAT/LAN bridges through the gates (3.6), end to end (3.7) | other L2, L3 |
+| 3.5 | UML machines and routers: history state + COW at device creation (sparse copy from the nearest ancestor), ghost tap on eth42, hostfs content (`boot_parameters`, relay, rc files, Quagga configs), kernel argv as the oracle's, Quagga telnet xterms, mconsole (`cad`×5 / `halt`×3 on errors only, 75 s deferred hierarchy kill), poweroff (`sysrq e`, `sysrq i`, `halt`), restart, suspend/resume, `exec` and `report` through the hostfs protocol, `history-start`, save excluding old states | L2-07..13, L2-18, L2-19 (L2: 18/21, the three bridge cases are 3.6) |
+| next | NAT/LAN bridges through the gates (3.6), end to end (3.7) | L2-14, L2-15, L2-21, L3 |
 
-Switches, hubs, clouds, world gateways and cables run for real. Until UML machines, routers
-and bridges are ported, starting one of them (`start`, `start-all`, `history-start`) is
+Switches, hubs, clouds, world gateways, cables, UML machines and routers run for real. Until
+the NAT and LAN bridges are ported (3.6), starting one of them (`start`, `start-all`) is
 refused explicitly with the error code `internal`; every other verb answers as the oracle does.
+
+When a golden comparison fails, `MRN_DUMP_DIR=<dir>` makes `mrn-suite check` keep the
+mismatching observation as `<dir>/<case>/<name>.json`, for a full `diff` against the golden.
 
 ```bash
 cargo build --release

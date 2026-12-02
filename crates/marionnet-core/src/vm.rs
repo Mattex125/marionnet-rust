@@ -1,0 +1,306 @@
+// Machines and routers: the device of a User-Mode Linux guest.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Ported from `machine_or_router` (`simulation_level.ml`) and the `make_simulated_device`
+//! of `machine.ml` and `router.ml`. A guest with n interfaces has 2n hublets: the outer ones
+//! (0..n-1) are where cables plug, the inner ones (n..2n-1) are where the kernel plugs, and
+//! one wirefilter per interface joins inner to outer with the port's defects. Creating the
+//! device opens a new state in the history (a new COW file), creates the ghost tap and
+//! writes the hostfs directory; starting it spawns the kernel and the wirefilters; a machine
+//! or a router loses its device at every stop (the next start gets a new COW file).
+
+use crate::life::{NodeDevice, Shared};
+use crate::model::{DevState, Kind, QUAGGA};
+use crate::project::State;
+use crate::sim::{self, Defects, Process};
+use crate::uml::{Guest, Iface, Uml};
+use std::time::{Duration, Instant};
+
+/// The oracle reports a stopping guest as `on` for a while (its stop runs as a task with a
+/// progress dialog on the GTK thread), even when the guest dies at once; scripts — and the
+/// restart golden of L2-11 — see that state for about 1.5 s (2.5 s here, a margin for loaded hosts). Quirk Q-27.
+pub const STOP_MIN_SECONDS: f64 = 2.5;
+
+const QUAGGA_PORTS: [(&str, &str, u16); 7] = [
+    ("zebra", "zebra.conf", 2601),
+    ("rip", "ripd.conf", 2602),
+    ("ripng", "ripngd.conf", 2603),
+    ("ospf", "ospfd.conf", 2604),
+    ("bgp", "bgpd.conf", 2605),
+    ("ospf6", "ospf6d.conf", 2606),
+    ("isis", "isisd.conf", 2608),
+];
+
+/// The router's rc file: its unix script, then one stanza per Quagga service.
+fn router_rcfile(n: &crate::model::Node) -> Option<String> {
+    let mut xs: Vec<String> = vec![];
+    if let Some(rc) = n.rc.as_ref().filter(|rc| rc.active) {
+        xs.push(rc.content.clone());
+    }
+    for q in &n.quagga {
+        let content = if q.rc.active {
+            q.rc.content.clone()
+        } else {
+            crate::model::quagga_default_content(q.acronym).to_string()
+        };
+        let file = QUAGGA_PORTS
+            .iter()
+            .find(|(a, _, _)| *a == q.acronym)
+            .map(|(_, f, _)| *f)
+            .unwrap_or("");
+        xs.push(if q.selected {
+            format!("cat >{file} <<EOF\n{content}\nEOF")
+        } else {
+            format!("if [[ -e '{file}' ]]; then mv -f {file} {file}.backup; fi")
+        });
+    }
+    (!xs.is_empty()).then(|| xs.join("\n"))
+}
+
+fn ifaces_of(st: &State, name: &str, port_no: i64) -> Vec<Iface> {
+    let tv = &st.net.ifconfig;
+    let root = tv.root(name);
+    (0..port_no as usize)
+        .map(|i| {
+            let row = root.and_then(|r| {
+                r.children
+                    .iter()
+                    .find(|c| c.name() == Some(&format!("eth{i}")))
+                    .or_else(|| r.children.iter().find(|c| c.name() == Some(&format!("port{i}"))))
+            });
+            let f = |h: &str| row.map(|r| r.str(h)).unwrap_or_default();
+            Iface {
+                mac: f("MAC address"),
+                mtu: f("MTU"),
+                ipv4: f("IPv4 address"),
+                ipv4_gateway: f("IPv4 gateway"),
+                ipv6: f("IPv6 address"),
+                ipv6_gateway: f("IPv6 gateway"),
+            }
+        })
+        .collect()
+}
+
+/// The part of `create_right_now` proper to a guest: after the hublets are up, a new history
+/// state, the `uml_process` constructor, and (routers) the Quagga terminals.
+pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
+    let Some(i) = st.net.node_index(name) else { return };
+    let n = st.net.nodes[i].clone();
+    let router = n.kind == Kind::Router;
+    let inst = st.net.installations(n.kind).clone();
+    let Some(cow) = st.net.history_add_state(name) else { return };
+    let variant = n.variant.as_ref().and_then(|v| {
+        inst.path_of(&n.epithet)
+            .map(|p| std::path::PathBuf::from(format!("{}_variants", p.display())).join(v))
+    });
+    let source = st.net.history_cow_source(&cow, variant);
+    let fs = inst.get(&n.epithet).cloned().unwrap_or_default();
+    let half = n.port_no as usize;
+    let g = Guest {
+        umid: name.to_string(),
+        id: n.id,
+        router,
+        kernel_file: inst.kernel_realpath(&n.kernel),
+        kernel_console_arguments: inst.kernel_console_arguments(&n.epithet, &n.kernel),
+        init_system: fs.init_system.clone(),
+        ghostification: fs.ghostification.clone(),
+        relay_script: fs.relay_script.clone(),
+        rcfile_content: if router {
+            router_rcfile(&n)
+        } else {
+            n.rc.as_ref().filter(|rc| rc.active).map(|rc| rc.content.clone())
+        },
+        filesystem_file: inst.filesystem_realpath(&n.epithet).unwrap_or_default(),
+        cow_file: st.net.states_dir().join(&cow),
+        hostfs: st.net.hostfs_of(name),
+        working_dir: st.net.working_dir.clone(),
+        ifaces: ifaces_of(st, name, n.port_no),
+        hublet_sockets: dev.hublet_sockets.iter().skip(half).cloned().collect(),
+        memory: if router { 128 } else { n.memory },
+        console_no: if router { 1 } else { n.console_no },
+        console: if router { "none".into() } else { "xterm".into() },
+        show_unix_terminal: router && n.show_unix_terminal,
+    };
+    let uml = Uml::prepare(&g, source, &mut st.net.rng);
+    if router {
+        for q in n.quagga.iter().filter(|q| q.terminal) {
+            let port = QUAGGA_PORTS
+                .iter()
+                .find(|(a, _, _)| *a == q.acronym)
+                .map(|(_, _, p)| *p)
+                .unwrap_or(2601);
+            // `telnet_process ~delay:2.`: the delay is spent in its constructor
+            std::thread::sleep(Duration::from_secs(2));
+            dev.pending_accessories.push((
+                "xterm".into(),
+                vec![
+                    "-T".into(),
+                    format!(
+                        "{name} Quagga terminal (CISCO-IOS-like {})",
+                        q.acronym.to_uppercase()
+                    ),
+                    "-e".into(),
+                    format!("marionnet_telnet.sh {} {port} 45", uml.ip42),
+                ],
+            ));
+        }
+    }
+    dev.uml = Some(uml);
+    let _ = QUAGGA;
+}
+
+/// `spawn_processes` of a guest: the kernel and the interface wirefilters (in parallel in
+/// the oracle), then the accessories.
+pub fn spawn(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else { return };
+    let half = st.net.nodes[i].port_no as usize;
+    let Some(sp) = st.sim.as_ref().map(|s| s.spawner.clone()) else { return };
+    let defects: Vec<(Defects, Defects)> = (0..half)
+        .map(|k| crate::life::port_defects(&st.net.defects, name, k))
+        .collect();
+    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else { return };
+    let wirefilter = format!("{}wirefilter", sim::vde_prefix());
+    let sockets = d.hublet_sockets.clone();
+    let mut internals = vec![];
+    for (k, (inward, outward)) in defects.iter().enumerate() {
+        // left end: the inner hublet; right end: the outer one
+        let args = sim::wirefilter_args(None, outward, inward, &sockets[half + k], &sockets[k]);
+        if let Ok(p) = sp.spawn(&wirefilter, &args) {
+            internals.push(p);
+        }
+    }
+    if let Some(u) = d.uml.as_mut() {
+        let _ = u.spawn(&sp);
+    }
+    d.internals = internals;
+    for (prog, args) in d.pending_accessories.clone() {
+        if let Ok(p) = sp.spawn(&prog, &args) {
+            p.stop_monitoring();
+            d.accessories.push(p);
+        }
+    }
+}
+
+fn take_processes(st: &mut State, name: &str) -> Option<(Option<Uml>, Vec<Process>, Vec<Process>)> {
+    let d = st.sim.as_mut()?.nodes.get_mut(name)?;
+    Some((
+        d.uml.take(),
+        std::mem::take(&mut d.internals),
+        std::mem::take(&mut d.accessories),
+    ))
+}
+
+fn terminate_list(ps: Vec<Process>) {
+    let hs: Vec<_> = ps
+        .into_iter()
+        .map(|p| std::thread::spawn(move || p.terminate()))
+        .collect();
+    for h in hs {
+        let _ = h.join();
+    }
+}
+
+/// The processes of a guest, terminated: gracefully (mconsole `cad`, …) or not.
+fn terminate(uml: Option<Uml>, internals: Vec<Process>, accessories: Vec<Process>, graceful: bool) {
+    terminate_list(accessories);
+    let h = std::thread::spawn(move || {
+        if let Some(mut u) = uml {
+            if graceful {
+                u.gracefully_terminate();
+            } else {
+                u.terminate();
+            }
+        }
+    });
+    terminate_list(internals);
+    let _ = h.join();
+}
+
+/// Stop (or power off) a guest, with the session locked all along (closing a project).
+pub fn shutdown_locked(st: &mut State, name: &str, graceful: bool) {
+    if let Some((u, i, a)) = take_processes(st, name) {
+        terminate(u, i, a, graceful);
+    }
+    if let Some(i) = st.net.node_index(name) {
+        st.net.nodes[i].state = DevState::Off;
+    }
+    crate::life::destroy_node(st, name);
+}
+
+/// A task: stop (or power off) a guest WITHOUT holding the session lock while the guest
+/// shuts down (a guest may take up to the 75 s of the deferred kill).
+pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool) {
+    let t0 = Instant::now();
+    let taken = {
+        let mut st = crate::life::lock(sh);
+        let Some(i) = st.net.node_index(name) else { return };
+        match st.net.nodes[i].state {
+            DevState::Sleeping => {
+                crate::life::resume_node(&mut st, name);
+            }
+            DevState::On => {}
+            _ => return,
+        }
+        take_processes(&mut st, name)
+    };
+    if let Some((u, i, a)) = taken {
+        terminate(u, i, a, graceful);
+    }
+    if graceful {
+        let left = STOP_MIN_SECONDS - t0.elapsed().as_secs_f64();
+        if left > 0.0 {
+            std::thread::sleep(Duration::from_secs_f64(left));
+        }
+    }
+    let mut st = crate::life::lock(sh);
+    if let Some(i) = st.net.node_index(name) {
+        if st.net.nodes[i].state.can_gracefully_shutdown() {
+            st.net.nodes[i].state = DevState::Off;
+        }
+    }
+    crate::life::destroy_node(&mut st, name);
+}
+
+pub fn suspend(st: &mut State, name: &str) {
+    if let Some(d) = st.sim.as_ref().and_then(|s| s.nodes.get(name)) {
+        for p in &d.accessories {
+            p.stop();
+        }
+        if let Some(p) = d.uml.as_ref().and_then(|u| u.process.as_ref()) {
+            p.stop();
+        }
+    }
+}
+
+pub fn resume(st: &mut State, name: &str) {
+    if let Some(d) = st.sim.as_ref().and_then(|s| s.nodes.get(name)) {
+        if let Some(p) = d.uml.as_ref().and_then(|u| u.process.as_ref()) {
+            p.cont();
+        }
+        for p in d.accessories.iter().rev() {
+            p.cont();
+        }
+    }
+}
+
+/// Is `pid` the kernel of this device?
+pub fn owns_kernel(d: &NodeDevice, pid: u32) -> bool {
+    d.uml
+        .as_ref()
+        .and_then(|u| u.process.as_ref())
+        .map(|p| p.pid == pid)
+        .unwrap_or(false)
+}
+
+/// Power off the guest of a device whose node is being destroyed (lock held).
+pub fn poweroff_in_place(st: &mut State, name: &str) {
+    if let Some((u, i, a)) = take_processes(st, name) {
+        terminate(u, i, a, false);
+    }
+}
+
+/// The kinds which run a guest.
+pub fn is_guest(kind: Kind) -> bool {
+    kind.is_vm()
+}

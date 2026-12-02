@@ -20,6 +20,13 @@ pub struct Filesystem {
     pub supported_kernels: Vec<String>,
     pub memory_suggested: Option<i64>,
     pub variants: Vec<String>,
+    /// `INIT_SYSTEM` (default `sysv`) and `GHOSTIFICATION` (default `ethghost`).
+    pub init_system: String,
+    pub ghostification: String,
+    /// `<filesystem>.relay`, deposited in the hostfs of the guests when present.
+    pub relay_script: Option<PathBuf>,
+    /// The console parameters of each supported kernel (`SUPPORTED_KERNELS` statements).
+    pub kernel_params: Vec<(String, Option<String>)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -29,6 +36,7 @@ pub struct Installations {
     pub filesystems: Vec<Filesystem>,
     pub kernels: Vec<String>,
     pub default_filesystem: Option<String>,
+    pub kernels_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -93,10 +101,46 @@ fn conf_value(text: &str, key: &str) -> Option<String> {
 
 /// `SUPPORTED_KERNELS`: statements `[EPITHET]` or `/REGEXP/`, each possibly followed by
 /// console parameters; the kernels they select, in order, without repetition.
+#[cfg(test)]
 fn supported_kernels(spec: Option<&str>, kernels: &[String]) -> Vec<String> {
+    supported_kernels_with_params(spec, kernels)
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// The kernels selected by `SUPPORTED_KERNELS`, each with the console parameters written
+/// after its statement (if any).
+fn supported_kernels_with_params(
+    spec: Option<&str>,
+    kernels: &[String],
+) -> Vec<(String, Option<String>)> {
     let Some(spec) = spec else {
-        return kernels.to_vec();
+        return kernels.iter().map(|k| (k.clone(), None)).collect();
     };
+    let mut groups: Vec<(String, Vec<String>)> = vec![];
+    for tok in spec.split_whitespace() {
+        let is_statement = (tok.starts_with('[') && tok.ends_with(']'))
+            || (tok.len() > 2 && tok.starts_with('/') && tok.ends_with('/'));
+        if is_statement {
+            groups.push((tok.to_string(), vec![]));
+        } else if let Some(g) = groups.last_mut() {
+            g.1.push(tok.to_string());
+        }
+    }
+    let mut out: Vec<(String, Option<String>)> = vec![];
+    for (tok, params) in groups {
+        let params = (!params.is_empty()).then(|| params.join(" "));
+        for k in supported_kernels_raw(&tok, kernels) {
+            if !out.iter().any(|(x, _)| *x == k) {
+                out.push((k, params.clone()));
+            }
+        }
+    }
+    out
+}
+
+fn supported_kernels_raw(spec: &str, kernels: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for tok in spec.split_whitespace() {
         let selected: Vec<String> =
@@ -128,6 +172,7 @@ fn installations(
     fs_list: &BTreeMap<String, PathBuf>,
     kernels: &[String],
     default_var: &str,
+    kernels_dir: &Path,
 ) -> Installations {
     let mut filesystems = vec![];
     for (name, path) in fs_list {
@@ -144,8 +189,9 @@ fn installations(
             continue;
         }
         let conf = std::fs::read_to_string(format!("{}.conf", path.display())).unwrap_or_default();
-        let supported =
-            supported_kernels(conf_value(&conf, "SUPPORTED_KERNELS").as_deref(), kernels);
+        let kernel_params =
+            supported_kernels_with_params(conf_value(&conf, "SUPPORTED_KERNELS").as_deref(), kernels);
+        let supported: Vec<String> = kernel_params.iter().map(|(k, _)| k.clone()).collect();
         if supported.is_empty() {
             continue;
         }
@@ -161,12 +207,18 @@ fn installations(
             })
             .unwrap_or_default();
         variants.sort();
+        let relay = PathBuf::from(format!("{}.relay", path.display()));
         filesystems.push(Filesystem {
             epithet: epithet.to_string(),
             path: path.clone(),
             supported_kernels: supported,
             memory_suggested,
             variants,
+            init_system: conf_value(&conf, "INIT_SYSTEM").unwrap_or_else(|| "sysv".into()),
+            ghostification: conf_value(&conf, "GHOSTIFICATION")
+                .unwrap_or_else(|| "ethghost".into()),
+            relay_script: relay.is_file().then_some(relay),
+            kernel_params,
         });
     }
     let wanted = std::env::var(default_var).unwrap_or_else(|_| "default".into());
@@ -180,6 +232,7 @@ fn installations(
         filesystems,
         kernels: kernels.to_vec(),
         default_filesystem,
+        kernels_dir: kernels_dir.to_path_buf(),
     }
 }
 
@@ -193,7 +246,13 @@ impl Inventory {
             "MARIONNET_FILESYSTEMS_PATH",
             "/usr/local/share/marionnet/filesystems",
         );
-        let kernels: Vec<String> = listing(&kdirs)
+        let klist = listing(&kdirs);
+        let kernels_dir = klist
+            .values()
+            .next()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| kdirs[0].clone());
+        let kernels: Vec<String> = klist
             .into_iter()
             .filter(|(n, p)| {
                 n.starts_with("linux-")
@@ -210,8 +269,15 @@ impl Inventory {
                 &fs_list,
                 &kernels,
                 "MARIONNET_MACHINE_FILESYSTEM",
+                &kernels_dir,
             ),
-            router: installations("router-", &fs_list, &kernels, "MARIONNET_ROUTER_FILESYSTEM"),
+            router: installations(
+                "router-",
+                &fs_list,
+                &kernels,
+                "MARIONNET_ROUTER_FILESYSTEM",
+                &kernels_dir,
+            ),
             kernels_dir: kdirs[0].clone(),
             filesystems_dir: fdirs[0].clone(),
         }
@@ -256,6 +322,24 @@ impl Installations {
     }
     pub fn path_of(&self, epithet: &str) -> Option<&Path> {
         self.get(epithet).map(|f| f.path.as_path())
+    }
+    /// `realpath_of_epithet` of a filesystem (symbolic links resolved).
+    pub fn filesystem_realpath(&self, epithet: &str) -> Option<PathBuf> {
+        let p = self.path_of(epithet)?;
+        Some(std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()))
+    }
+    /// The file of a kernel (`<kernels dir>/linux-<epithet>`, symbolic links resolved).
+    pub fn kernel_realpath(&self, kernel: &str) -> PathBuf {
+        let p = self.kernels_dir.join(format!("linux-{kernel}"));
+        std::fs::canonicalize(&p).unwrap_or(p)
+    }
+    /// `get_kernel_console_arguments`.
+    pub fn kernel_console_arguments(&self, epithet: &str, kernel: &str) -> Option<String> {
+        self.get(epithet)?
+            .kernel_params
+            .iter()
+            .find(|(k, _)| k == kernel)
+            .and_then(|(_, p)| p.clone())
     }
 }
 
