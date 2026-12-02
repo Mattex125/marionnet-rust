@@ -207,7 +207,7 @@ pub fn mar_documents(m: &Mar, n: &mut Normalizer) -> Result<Value, Fault> {
 
 /// `gui_callbacks_disable` (dotoptions) is a GUI debounce flag that the oracle resets 500 ms
 /// after a drawing change (bin/sketch.ml): its persisted value depends on WHEN the save
-/// happens. Quirk Q-03 (docs/QUIRKS.md): masked in every comparison.
+/// happens. Masked in every comparison.
 pub fn mask_dotoptions(doc: &mut Value) {
     if let Some(attrs) = doc["roots"][0]["attrs"].as_array_mut() {
         for a in attrs.iter_mut() {

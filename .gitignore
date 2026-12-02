@@ -1,3 +1,38 @@
-/target
+# --- Rust / Cargo ---
+/target/
+**/*.rs.bk
+*.pdb
+
+# --- Local, never published ---
+# Internal working documents (analysis reports, plans, measurement notes).
+/docs/
+# Reports written by `mrn-suite` (one JSON per run).
 /results/
+# Sessions kept with MRN_KEEP=1, scratch directories, local overrides.
+/scratch/
+.env
+.env.*
+*.local
+
+# --- Artefacts that must never be committed ---
+# Project archives and UML resources produced or downloaded locally (the goldens are JSON).
+/*.mar
+*.cow
+*.tar.xz
+*.tar.gz
+# Logs and core dumps
+*.log
+core
+core.[0-9]*
+vgcore.*
+
+# --- Editors and OS ---
+.idea/
+.vscode/
 *.swp
+*.swo
+*~
+.#*
+\#*\#
+.DS_Store
+Thumbs.db

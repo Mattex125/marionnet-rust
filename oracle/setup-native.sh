@@ -1,7 +1,8 @@
 #!/bin/bash
 # Build and install the OCaml Marionnet oracle (frozen at a13af26) on this machine.
 #
-# The original clone (ORACLE_SRC_ORIGIN, default /home/user/marionnet) is NEVER modified:
+# The source (ORACLE_SRC_ORIGIN: the official repository by default, or a local clone) is NEVER
+# modified:
 # the build happens in a private clone under $ORACLE_ROOT/src, which keeps the full history
 # (Marionnet derives its version number from `git rev-list --count`).
 #
@@ -13,7 +14,7 @@
 set -euo pipefail
 
 ORACLE_COMMIT="${ORACLE_COMMIT:-a13af2613ab4519ba5b288ada17d49012366f779}"
-ORACLE_SRC_ORIGIN="${ORACLE_SRC_ORIGIN:-/home/user/marionnet}"
+ORACLE_SRC_ORIGIN="${ORACLE_SRC_ORIGIN:-https://git.launchpad.net/marionnet}"
 ORACLE_ROOT="${ORACLE_ROOT:-/opt/oracle}"
 ORACLE_USER="${ORACLE_USER:-mrn}"
 OCAML_VERSION="5.4.1"

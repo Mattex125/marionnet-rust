@@ -9,7 +9,7 @@
 // comparison sensitive to the *structure* of the random choices (which port got which
 // address) while ignoring their values.
 //
-// Sources of non-determinism in the oracle (docs/FASE1-REPORT.md § 0.5, § 5.0):
+// Sources of non-determinism in the oracle:
 // random MACs (02:04:06:… for guest ports, 42:42:… for eth42), temp names of the project
 // working directory, of VDE sockets, swap and COW files, UML umids, tap names, pids,
 // timestamps, exec nonces, the obsolete random field of ifconfig-counters.

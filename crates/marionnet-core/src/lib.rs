@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Phase 2: intentionally empty. The implementation starts in Phase 3, module by module,
-// each one gated by the differential suite of `oracle-harness` (see docs/).
+// each one gated by the differential suite of `oracle-harness`
 
 //! Headless engine of the Rust port of Marionnet.
 //!
