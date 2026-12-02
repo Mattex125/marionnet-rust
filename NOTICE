@@ -1,0 +1,19 @@
+marionnet-rs — a Rust port of Marionnet, a virtual network laboratory.
+
+This work is a rewrite of Marionnet (https://www.marionnet.org,
+https://git.launchpad.net/marionnet), written by reading its source code and using it
+as a behavioural oracle. It is therefore distributed under the same licence family:
+the GNU General Public License, version 2 or (at your option) any later version.
+See LICENSE.
+
+Original Marionnet:
+  Copyright (C) 2007-2026  Jean-Vincent Loddo
+  Copyright (C) 2007-2013  Luca Saiu
+  Copyright (C) 2023-2026  Université Sorbonne Paris Nord
+  and the contributors listed in its AUTHORS and THANKS files.
+
+The privileged helper scripts ("gates") of the original project are reused unmodified at
+run time; they are not copied into this repository.
+
+Oracle used for differential testing: git.launchpad.net/marionnet @
+a13af2613ab4519ba5b288ada17d49012366f779 (2026-11-09, r1059).
