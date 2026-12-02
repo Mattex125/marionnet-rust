@@ -1,4 +1,4 @@
-// The registry of the differential cases (docs/FASE1-REPORT.md § 5).
+// The registry of the differential cases.
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 

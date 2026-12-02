@@ -1,4 +1,4 @@
-// Level 1 — the .mar format and the control-channel contract (docs/FASE1-REPORT.md § 5.1).
+// Level 1 — the .mar format and the control-channel contract.
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

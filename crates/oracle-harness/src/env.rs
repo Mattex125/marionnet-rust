@@ -83,7 +83,7 @@ impl Env {
                 .unwrap_or_else(|| PathBuf::from("/tmp/mrn-harness")),
             oracle_src: var("MARIONNET_ORACLE_SRC")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("/home/user/marionnet")),
+                .unwrap_or_else(|| PathBuf::from("/opt/oracle/src")),
         }
     }
 

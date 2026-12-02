@@ -53,7 +53,8 @@ pub enum Need {
     Internet,
     /// The published x86_64 UML kernel (linux-6.12.95) can run guests here. It cannot on hosts
     /// whose CPU has AMX (large XSAVE state): its guests panic at init with
-    /// "ptrace set fp regs failed, errno = 14" (measured on this machine, docs/ORACLE.md).
+    /// "ptrace set fp regs failed, errno = 14" (measured on an
+    /// Intel Xeon Sapphire Rapids host).
     Uml64,
 }
 

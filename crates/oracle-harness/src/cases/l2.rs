@@ -1,4 +1,4 @@
-// Level 2 — command spying (docs/FASE1-REPORT.md § 5.2).
+// Level 2 — command spying.
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

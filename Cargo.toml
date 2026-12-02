@@ -6,7 +6,7 @@ members = ["crates/marionnet-core", "crates/marionnet-gui", "crates/oracle-harne
 version = "0.0.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
-repository = "https://github.com/OWNER/marionnet-rs"
+repository = "https://github.com/Mattex125/marionnet-rust"
 authors = ["marionnet-rs contributors"]
 rust-version = "1.80"
 
