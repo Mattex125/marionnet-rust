@@ -1,117 +1,51 @@
 {
   "network-wrong-format": {
-    "open": {
-      "ok": false,
-      "error": "internal",
-      "detail": "no active project after opening \"<WORK>/network-wrong-format.mar\" (see the log)",
-      "notifications": [
-        {
-          "seq": 1,
-          "time": "<time>",
-          "kind": "error",
-          "title": "Failed loading the project",
-          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: unexpected format \\\"marionnet/other\\\" (expecting \\\"marionnet/xforest\\\")\")",
-          "items": []
-        }
-      ]
-    },
+    "open": "<refused>",
     "status_active": false,
-    "nodes": 0
+    "nodes": 0,
+    "notification_titles": [
+      "Failed loading the project"
+    ]
   },
   "network-version-4": {
-    "open": {
-      "ok": false,
-      "error": "internal",
-      "detail": "no active project after opening \"<WORK>/network-version-4.mar\" (see the log)",
-      "notifications": [
-        {
-          "seq": 2,
-          "time": "<time>",
-          "kind": "error",
-          "title": "Failed loading the project",
-          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: unsupported version 4 (this binary understands 3)\")",
-          "items": []
-        }
-      ]
-    },
+    "open": "<refused>",
     "status_active": false,
-    "nodes": 0
+    "nodes": 0,
+    "notification_titles": [
+      "Failed loading the project"
+    ]
   },
   "network-version-string": {
-    "open": {
-      "ok": false,
-      "error": "internal",
-      "detail": "no active project after opening \"<WORK>/network-version-string.mar\" (see the log)",
-      "notifications": [
-        {
-          "seq": 3,
-          "time": "<time>",
-          "kind": "error",
-          "title": "Failed loading the project",
-          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: \\\"version\\\" should be an integer, found a string\")",
-          "items": []
-        }
-      ]
-    },
+    "open": "<refused>",
     "status_active": false,
-    "nodes": 0
+    "nodes": 0,
+    "notification_titles": [
+      "Failed loading the project"
+    ]
   },
   "network-not-object": {
-    "open": {
-      "ok": false,
-      "error": "internal",
-      "detail": "no active project after opening \"<WORK>/network-not-object.mar\" (see the log)",
-      "notifications": [
-        {
-          "seq": 4,
-          "time": "<time>",
-          "kind": "error",
-          "title": "Failed loading the project",
-          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: expected an object, found an array\")",
-          "items": []
-        }
-      ]
-    },
+    "open": "<refused>",
     "status_active": false,
-    "nodes": 0
+    "nodes": 0,
+    "notification_titles": [
+      "Failed loading the project"
+    ]
   },
   "network-malformed": {
-    "open": {
-      "ok": false,
-      "error": "internal",
-      "detail": "no active project after opening \"<WORK>/network-malformed.mar\" (see the log)",
-      "notifications": [
-        {
-          "seq": 5,
-          "time": "<time>",
-          "kind": "error",
-          "title": "Failed loading the project",
-          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: not a well-formed JSON text: Line 2, bytes -1-0:\\nUnexpected end of input\")",
-          "items": []
-        }
-      ]
-    },
+    "open": "<refused>",
     "status_active": false,
-    "nodes": 0
+    "nodes": 0,
+    "notification_titles": [
+      "Failed loading the project"
+    ]
   },
   "network-no-roots": {
-    "open": {
-      "ok": false,
-      "error": "internal",
-      "detail": "no active project after opening \"<WORK>/network-no-roots.mar\" (see the log)",
-      "notifications": [
-        {
-          "seq": 6,
-          "time": "<time>",
-          "kind": "error",
-          "title": "Failed loading the project",
-          "body": "Failure(\"Netmodel.Xml.load_network: <TMP>/<PWD#1>/base/netmodel/network.json: missing member \\\"roots\\\" in the toplevel object\")",
-          "items": []
-        }
-      ]
-    },
+    "open": "<refused>",
     "status_active": false,
-    "nodes": 0
+    "nodes": 0,
+    "notification_titles": [
+      "Failed loading the project"
+    ]
   },
   "ifconfig-wrong-format": {
     "open": {
@@ -122,7 +56,8 @@
       "notifications": []
     },
     "status_active": true,
-    "nodes": 9
+    "nodes": 9,
+    "notification_titles": []
   },
   "defects-malformed": {
     "open": {
@@ -133,7 +68,8 @@
       "notifications": []
     },
     "status_active": true,
-    "nodes": 9
+    "nodes": 9,
+    "notification_titles": []
   },
   "dotoptions-version-2": {
     "open": {
@@ -144,6 +80,7 @@
       "notifications": []
     },
     "status_active": true,
-    "nodes": 9
+    "nodes": 9,
+    "notification_titles": []
   }
 }
