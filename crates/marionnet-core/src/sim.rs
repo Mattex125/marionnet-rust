@@ -241,8 +241,11 @@ pub fn reserve_socket_name(dir: &Path, prefix: &str, rng: &mut Rng) -> PathBuf {
 
 /// Is a listening socket bound to this path (`grep <path> /proc/net/unix`)?
 pub fn socket_exists(path: &Path) -> bool {
-    std::fs::read_to_string("/proc/net/unix")
-        .map(|t| t.contains(&path.display().to_string()))
+    // Bytes, not a string: a running UML kernel binds abstract sockets whose names are binary,
+    // so the table is not UTF-8 any more once a guest runs (the oracle greps it). Quirk Q-33.
+    let needle = path.as_os_str().as_encoded_bytes();
+    std::fs::read("/proc/net/unix")
+        .map(|t| !needle.is_empty() && t.windows(needle.len()).any(|w| w == needle))
         .unwrap_or(false)
 }
 

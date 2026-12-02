@@ -13,6 +13,8 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub exam: bool,
+    /// `--exam-allow-delete`: in exam mode, components which have already run may be removed.
+    pub exam_allow_delete: bool,
     pub debug: bool,
     pub console_log: bool,
     pub terminal_log: bool,
@@ -24,11 +26,23 @@ impl Options {
         let exam = has("--exam");
         Options {
             exam,
+            exam_allow_delete: has("--exam-allow-delete"),
             debug: has("--debug") || variable("MARIONNET_DEBUG").as_deref() == Some("true"),
             // the exam mode records consoles and terminals
             console_log: exam || has("--console-log"),
             terminal_log: exam || has("--terminal-log"),
         }
+    }
+}
+
+impl Options {
+    /// `Initialization.are_we_allowed_to_poweroff`.
+    pub fn poweroff_allowed(&self) -> bool {
+        !self.exam
+    }
+    /// `Initialization.are_we_allowed_to_delete`.
+    pub fn delete_allowed(&self) -> bool {
+        !self.exam || self.exam_allow_delete
     }
 }
 
