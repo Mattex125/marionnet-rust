@@ -143,6 +143,7 @@ name = "marionnet-core"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "libc",
  "regex",
  "serde_json",
  "tempfile",

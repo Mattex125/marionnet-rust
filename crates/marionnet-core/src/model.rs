@@ -137,19 +137,49 @@ pub struct Quagga {
     pub rc: RcScript,
 }
 
+/// The simulated device of a component (`Simulated_device` of the oracle): `NoDevice` (no
+/// process at all), `Off` (a node keeps its hublets), `On`, `Sleeping`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DevState {
+    NoDevice,
     Off,
+    On,
+    Sleeping,
 }
 
 impl DevState {
+    /// The state the control channel publishes.
     pub fn script_name(self) -> &'static str {
-        "off"
+        match self {
+            DevState::NoDevice | DevState::Off => "off",
+            DevState::On => "on",
+            DevState::Sleeping => "sleeping",
+        }
+    }
+    pub fn has_device(self) -> bool {
+        self != DevState::NoDevice
+    }
+    pub fn can_startup(self) -> bool {
+        matches!(self, DevState::NoDevice | DevState::Off)
+    }
+    pub fn can_modify(self) -> bool {
+        self.can_startup()
+    }
+    pub fn can_gracefully_shutdown(self) -> bool {
+        matches!(self, DevState::On | DevState::Sleeping)
+    }
+    pub fn can_suspend(self) -> bool {
+        self == DevState::On
+    }
+    pub fn can_resume(self) -> bool {
+        self == DevState::Sleeping
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct Node {
+    /// The oracle's component id (one counter for nodes and cables, never reset).
+    pub id: u64,
     pub kind: Kind,
     pub name: String,
     /// The name the component was built with: the oracle's `id_name_label` messages keep it.
@@ -183,6 +213,13 @@ pub struct Node {
 
 #[derive(Debug, Clone)]
 pub struct Cable {
+    pub id: u64,
+    pub state: DevState,
+    /// Plugged (not suspended by the user).
+    pub connected: bool,
+    /// `alive_endpoint_no`: 1 when connected, plus one per endpoint whose node has a device;
+    /// the wirefilter runs at 3.
+    pub alive: u8,
     pub name: String,
     pub ctor_name: String,
     pub label: String,
@@ -201,7 +238,7 @@ pub const RECONNECTION_DELAY: f64 = 0.5;
 impl Cable {
     /// A cable is connected unless suspended (which needs running endpoints).
     pub fn is_connected(&self) -> bool {
-        true
+        self.connected
     }
     /// The oracle reconnects a cable after a defect change with two tasks of its task runner
     /// (suspend, then resume). While they run, a second defect change finds the cable
@@ -263,6 +300,8 @@ pub struct Network {
     pub inv: Arc<Inventory>,
     pub rng: Rng,
     rc_counter: u64,
+    /// The component ids handed out so far (`User_level.generator`).
+    pub id_counter: u64,
     pub import_in_progress: bool,
     pub import_warnings: Vec<ImportWarning>,
     /// `<working directory>/<root>` of the open project.
@@ -295,6 +334,7 @@ impl Network {
             inv,
             rng: Rng::new(),
             rc_counter: 0,
+            id_counter: 0,
             import_in_progress: false,
             import_warnings: vec![],
             root: PathBuf::new(),
@@ -708,6 +748,8 @@ impl Network {
     /// The oracle's constructors: defaults, then the component's treeview entries and its
     /// hostfs directory. `port_no` is not checked here (the callers do).
     pub fn new_node(&mut self, kind: Kind, name: &str, port_no: Option<i64>) -> Result<usize, Exn> {
+        self.id_counter += 1;
+        let id = self.id_counter;
         if !ocaml::identifierp(name, false) {
             return failwith(format!("Setting component {name}: invalid name"));
         }
@@ -723,12 +765,13 @@ impl Network {
             port_no.unwrap_or(default_ports)
         };
         let mut n = Node {
+            id,
             kind,
             name: name.to_string(),
             ctor_name: name.to_string(),
             label: String::new(),
             port_no,
-            state: DevState::Off,
+            state: DevState::NoDevice,
             ever_started: false,
             epithet: String::new(),
             variant: None,
@@ -841,10 +884,24 @@ impl Network {
                 return failwith(format!("port_of_user_port_name: no port {port} on {node}"));
             }
         }
+        self.id_counter += 1;
+        let id = self.id_counter;
         if !ocaml::identifierp(name, false) {
             return failwith(format!("Setting component {name}: invalid name"));
         }
+        let endpoints_with_device = [left.0, right.0]
+            .iter()
+            .filter(|n| {
+                self.node_index(n)
+                    .map(|i| self.nodes[i].state.has_device())
+                    .unwrap_or(false)
+            })
+            .count() as u8;
         let c = Cable {
+            id,
+            state: DevState::NoDevice,
+            connected: true,
+            alive: 1 + endpoints_with_device,
             name: name.into(),
             ctor_name: name.into(),
             label: String::new(),

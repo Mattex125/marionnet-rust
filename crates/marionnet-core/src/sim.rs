@@ -1,0 +1,787 @@
+// The simulation level's processes: spawner, VDE programs, wirefilter, slirpvde, xterm.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Ported from the oracle's `simulation_level.ml` (processes and their command lines) and
+//! `switch.ml` (the management-socket conversation of a running `vde_switch`).
+//!
+//! - **Spawner.** Every long-lived process is forked by ONE permanent thread, through
+//!   `setpriv --pdeathsig KILL -- <program> <args>`: the parent-death signal is tied to the
+//!   forking thread, so that thread must live as long as the simulation (FASE1 § 2.3).
+//! - **Death monitor.** A waiter thread per child reaps it; if the child was still monitored
+//!   (it was not terminated on purpose), its pid is sent to the death channel.
+//! - **Sockets.** A VDE program is ready when its socket appears in `/proc/net/unix`; the
+//!   names are `<working dir>/<prefix><digits>`, as the oracle draws them.
+
+use crate::ocaml::Rng;
+use std::io::{BufRead, BufReader, Write};
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub type DeathTx = Sender<u32>;
+
+struct SpawnReq {
+    program: String,
+    args: Vec<String>,
+    reply: Sender<std::io::Result<Process>>,
+}
+
+/// A spawned process.
+#[derive(Debug, Clone)]
+pub struct Process {
+    pub pid: u32,
+    pub program: String,
+    monitored: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+    /// Socket files to remove when the process is terminated.
+    pub sockets: Vec<PathBuf>,
+}
+
+impl Process {
+    pub fn is_alive(&self) -> bool {
+        !self.done.load(Ordering::SeqCst)
+    }
+    pub fn stop_monitoring(&self) {
+        self.monitored.store(false, Ordering::SeqCst);
+    }
+    fn signal(&self, sig: i32) {
+        if self.is_alive() {
+            unsafe {
+                libc::kill(self.pid as i32, sig);
+            }
+        }
+    }
+    /// `process#terminate`: SIGINT, then SIGKILL until it is gone (ten tries).
+    pub fn terminate(&self) {
+        self.stop_monitoring();
+        std::thread::sleep(Duration::from_millis(100));
+        self.signal(libc::SIGINT);
+        std::thread::sleep(Duration::from_millis(100));
+        for _ in 0..10 {
+            if !self.is_alive() {
+                break;
+            }
+            self.signal(libc::SIGKILL);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for s in &self.sockets {
+            let _ = std::fs::remove_file(s);
+        }
+    }
+    /// SIGSTOP / SIGCONT.
+    pub fn stop(&self) {
+        self.signal(libc::SIGSTOP);
+    }
+    pub fn cont(&self) {
+        self.signal(libc::SIGCONT);
+    }
+}
+
+/// The permanent spawner thread.
+pub struct Spawner {
+    tx: Mutex<Sender<SpawnReq>>,
+}
+
+impl Spawner {
+    pub fn new(death: DeathTx) -> Spawner {
+        let (tx, rx) = channel::<SpawnReq>();
+        // An input that never sends anything, kept open for the whole run: a vde_switch with
+        // a closed stdin would leave its console loop.
+        let (rd, wr) = {
+            let mut fds = [0i32; 2];
+            unsafe {
+                libc::pipe(fds.as_mut_ptr());
+                (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))
+            }
+        };
+        let setpriv = setpriv_is_usable();
+        std::thread::Builder::new()
+            .name("spawner".into())
+            .spawn(move || {
+                let _keep_writer_open = wr;
+                while let Ok(r) = rx.recv() {
+                    let stdin = rd
+                        .try_clone()
+                        .map(Stdio::from)
+                        .unwrap_or_else(|_| Stdio::null());
+                    let mut cmd = if setpriv {
+                        let mut c = Command::new("setpriv");
+                        c.args(["--pdeathsig", "KILL", "--", &r.program]);
+                        c
+                    } else {
+                        Command::new(&r.program)
+                    };
+                    cmd.args(&r.args)
+                        .stdin(stdin)
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null());
+                    let reply = cmd.spawn().map(|mut child| {
+                        let p = Process {
+                            pid: child.id(),
+                            program: r.program.clone(),
+                            monitored: Arc::new(AtomicBool::new(true)),
+                            done: Arc::new(AtomicBool::new(false)),
+                            sockets: vec![],
+                        };
+                        let (m, d, pid, death) =
+                            (p.monitored.clone(), p.done.clone(), p.pid, death.clone());
+                        std::thread::spawn(move || {
+                            let _ = child.wait();
+                            d.store(true, Ordering::SeqCst);
+                            if m.load(Ordering::SeqCst) {
+                                let _ = death.send(pid);
+                            }
+                        });
+                        p
+                    });
+                    let _ = r.reply.send(reply);
+                }
+            })
+            .expect("the spawner thread starts");
+        Spawner { tx: Mutex::new(tx) }
+    }
+
+    pub fn spawn(&self, program: &str, args: &[String]) -> std::io::Result<Process> {
+        let (rtx, rrx) = channel();
+        let tx = self.tx.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        tx.send(SpawnReq {
+            program: program.into(),
+            args: args.to_vec(),
+            reply: rtx,
+        })
+        .map_err(|_| std::io::Error::other("the spawner is gone"))?;
+        rrx.recv()
+            .map_err(|_| std::io::Error::other("the spawner is gone"))?
+    }
+}
+
+/// `setpriv --pdeathsig KILL -- /bin/true`, the oracle's probe (through the shell).
+pub fn setpriv_is_usable() -> bool {
+    Command::new("sh")
+        .arg("-c")
+        .arg("setpriv --pdeathsig KILL -- /bin/true 1>/dev/null 2>/dev/null")
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// `Initialization.Path.vde_prefix`.
+pub fn vde_prefix() -> String {
+    std::env::var("MARIONNET_VDE_PREFIX").unwrap_or_default()
+}
+
+/// A fresh socket name `<dir>/<prefix><digits>` that does not exist.
+pub fn reserve_socket_name(dir: &Path, prefix: &str, rng: &mut Rng) -> PathBuf {
+    loop {
+        let p = dir.join(format!("{prefix}{}", 100_000 + rng.int(899_900_000)));
+        if !p.exists() {
+            return p;
+        }
+    }
+}
+
+/// Is a listening socket bound to this path (`grep <path> /proc/net/unix`)?
+pub fn socket_exists(path: &Path) -> bool {
+    std::fs::read_to_string("/proc/net/unix")
+        .map(|t| t.contains(&path.display().to_string()))
+        .unwrap_or(false)
+}
+
+/// Spawn a program that creates its sockets: wait for them (while it lives), then 0.3 s.
+pub fn spawn_with_sockets(
+    sp: &Spawner,
+    program: &str,
+    args: &[String],
+    sockets: &[PathBuf],
+) -> std::io::Result<Process> {
+    let mut p = sp.spawn(program, args)?;
+    p.sockets = sockets.to_vec();
+    while p.is_alive() && !sockets.iter().all(|s| socket_exists(s)) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    Ok(p)
+}
+
+/// The argv of a `vde_switch` (`vde_switch_process`): `hub` gives `-x`; `fstp` is `None` for
+/// the processes built without the option (hubs, hublets, gateways).
+pub fn vde_switch_args(
+    hub: bool,
+    port_no: usize,
+    fstp: Option<bool>,
+    socket: &Path,
+    mgmt: Option<&Path>,
+) -> Vec<String> {
+    let mut a: Vec<String> = vec![];
+    if hub {
+        a.push("-x".into());
+    }
+    a.extend([
+        "-n".into(),
+        (port_no + 1).to_string(),
+        "-mod".into(),
+        "777".into(),
+    ]);
+    if fstp == Some(true) {
+        a.push("--fstp".into());
+    }
+    a.extend(["-unix".into(), socket.display().to_string()]);
+    if let Some(m) = mgmt {
+        a.extend(["--mgmt".into(), m.display().to_string()]);
+    }
+    a
+}
+
+/// One direction of a wirefilter, as the defects treeview gives it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Defects {
+    pub loss: f64,
+    pub duplication: f64,
+    pub flip: f64,
+    pub min_delay: f64,
+    pub max_delay: f64,
+}
+
+/// `defects_to_command_line_options`: LR is the rightward direction, RL the leftward one.
+pub fn defects_options(rightward: &Defects, leftward: &Defects) -> Vec<String> {
+    let noise = |f: f64| ((f / 100.0 * 1024.0 * 1024.0 * 8.0).trunc() as i64).to_string();
+    let mut v = vec![];
+    for (tag, d) in [("LR", rightward), ("RL", leftward)] {
+        v.extend([
+            "-l".to_string(),
+            format!("{tag}{:.6}", d.loss),
+            "-D".into(),
+            format!("{tag}{:.6}", d.duplication),
+            "--noise".into(),
+            format!("{tag}{}", noise(d.flip)),
+            "-d".into(),
+            format!("{tag}{:.6}+{:.6}", d.min_delay, d.max_delay),
+        ]);
+    }
+    v
+}
+
+/// The argv of a wirefilter between two sockets, with the blinker of a cable when given.
+pub fn wirefilter_args(
+    blink: Option<(&Path, &str)>,
+    rightward: &Defects,
+    leftward: &Defects,
+    left: &Path,
+    right: &Path,
+) -> Vec<String> {
+    let mut v = vec![];
+    if let Some((socket, id)) = blink {
+        v.extend([
+            "--blink".to_string(),
+            socket.display().to_string(),
+            "--blinkid".into(),
+            id.to_string(),
+        ]);
+    }
+    v.extend(defects_options(rightward, leftward));
+    v.push("-v".into());
+    v.push(format!("{}:{}", left.display(), right.display()));
+    v
+}
+
+/// The program of an xterm wrapper around `unixterm` (ledit, rlfe or rlwrap when installed).
+pub fn unixterm_command(mgmt: &Path) -> String {
+    let base = format!("{}unixterm {}", vde_prefix(), mgmt.display());
+    let path = std::env::var("PATH").unwrap_or_default();
+    for w in ["ledit", "rlfe", "rlwrap"] {
+        if path
+            .split(':')
+            .any(|d| !d.is_empty() && Path::new(d).join(w).is_file())
+        {
+            return format!("{w} {base}");
+        }
+    }
+    base
+}
+
+// ---- the management socket of a vde_switch ------------------------------------------------
+
+pub const VDE_ANSWER_TIMEOUT: f64 = 5.0;
+const VDE_PROMPT: &str = "vde$ ";
+const VDE_DATA_HEADER: &str = "0000 DATA END WITH '.'";
+const MAX_VDE_ANSWER_LINES: usize = 4096;
+
+pub struct VdeAnswer {
+    pub data: Vec<String>,
+    pub code: i64,
+    pub message: String,
+}
+
+fn strip_prompt(mut l: &str) -> &str {
+    while let Some(r) = l.strip_prefix(VDE_PROMPT) {
+        l = r;
+    }
+    l
+}
+
+pub struct Mgmt {
+    w: UnixStream,
+    r: BufReader<UnixStream>,
+}
+
+impl Mgmt {
+    pub fn connect(path: &Path, timeout: Option<f64>) -> std::io::Result<Mgmt> {
+        let s = UnixStream::connect(path)?;
+        if let Some(t) = timeout {
+            s.set_read_timeout(Some(Duration::from_secs_f64(t)))?;
+        }
+        Ok(Mgmt {
+            w: s.try_clone()?,
+            r: BufReader::new(s),
+        })
+    }
+    pub fn send(&mut self, line: &str) -> std::io::Result<()> {
+        self.w.write_all(format!("{line}\n").as_bytes())
+    }
+    pub fn line(&mut self) -> std::io::Result<String> {
+        let mut buf = vec![];
+        let n = self.r.read_until(b'\n', &mut buf)?;
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "End_of_file",
+            ));
+        }
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+        }
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    }
+    /// `read_vde_switch_answer`.
+    pub fn answer(&mut self) -> std::io::Result<VdeAnswer> {
+        let mut data = vec![];
+        let mut n = 0;
+        loop {
+            if n > MAX_VDE_ANSWER_LINES {
+                return Ok(VdeAnswer {
+                    data,
+                    code: -1,
+                    message: format!("answer longer than {MAX_VDE_ANSWER_LINES} lines, giving up"),
+                });
+            }
+            let raw = self.line()?;
+            let line = strip_prompt(&raw).to_string();
+            n += 1;
+            if line == VDE_DATA_HEADER {
+                loop {
+                    if n > MAX_VDE_ANSWER_LINES {
+                        break;
+                    }
+                    let l = self.line()?;
+                    n += 1;
+                    if l.trim() == "." {
+                        break;
+                    }
+                    data.push(l);
+                }
+                continue;
+            }
+            let b = line.as_bytes();
+            if b.len() >= 5 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b' ' {
+                if let Ok(code) = line[..4].parse::<i64>() {
+                    return Ok(VdeAnswer {
+                        data,
+                        code,
+                        message: line[5..].to_string(),
+                    });
+                }
+            }
+        }
+    }
+    /// `scan_vde_switch_answer_to_port_print`: the ACTIVE ports, up to the closing `.`.
+    pub fn count_active_ports(&mut self) -> std::io::Result<usize> {
+        self.send("port/print")?;
+        let mut n = 0;
+        loop {
+            let l = self.line()?;
+            let t: Vec<&str> = l.split(' ').filter(|x| !x.is_empty()).collect();
+            if t.len() >= 4 && t[0] == "Port" && t[1].parse::<i64>().is_ok() && t[3] == "ACTIVE" {
+                n += 1;
+                continue;
+            }
+            if l.starts_with('.') {
+                return Ok(n);
+            }
+        }
+    }
+}
+
+/// The journal of a switch's rc conversation (`<working dir>/<name>-rc_config.log`).
+pub fn rc_journal_path(working_dir: &Path, name: &str) -> PathBuf {
+    working_dir.join(format!("{name}-rc_config.log"))
+}
+
+fn journal_header(name: &str, commands: usize) -> String {
+    let (y, mo, d, h, mi, s) = localtime_now();
+    format!(
+        "# marionnet: journal of the rc of switch {} (journalisation-profonde, episode 4)\n# date: {y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}\n# what follows is what marionnet said to vde_switch, and what vde_switch answered\n# {commands} command(s) to send\n",
+        crate::ocaml::q(name)
+    )
+}
+
+pub fn localtime_now() -> (i32, i32, i32, i32, i32, i32) {
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&t, &mut tm);
+        (
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec,
+        )
+    }
+}
+
+pub fn write_rc_journal_without_rc(journal: &Path, name: &str) {
+    let _ = std::fs::write(
+        journal,
+        format!(
+            "{}# no rc: this switch has no startup configuration to send\n",
+            journal_header(name, 0)
+        ),
+    );
+}
+
+/// `send_commands_to_vde_switch_and_journal`: every non-comment line, one by one.
+pub fn send_commands_and_journal(socket: &Path, commands: &str, name: &str, journal: &Path) {
+    let lines: Vec<&str> = commands
+        .split('\n')
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    let mut out = journal_header(name, lines.len());
+    let (mut sent, mut failed) = (0, 0);
+    match Mgmt::connect(socket, Some(VDE_ANSWER_TIMEOUT)) {
+        Err(e) => {
+            out.push_str(&format!(
+                "# the exchange with vde_switch was interrupted: {}\n",
+                io_exn(&e)
+            ));
+        }
+        Ok(mut m) => {
+            for line in &lines {
+                out.push_str(&format!("> {line}\n"));
+                sent += 1;
+                let r = m.send(line).and_then(|_| m.answer());
+                match r {
+                    Err(e) => {
+                        failed += 1;
+                        out.push_str(&format!(
+                            "!! FAILED (no answer within {VDE_ANSWER_TIMEOUT:.1}s): {line}\n#  {}\n",
+                            io_exn(&e)
+                        ));
+                        out.push_str(&format!(
+                            "# the exchange with vde_switch was interrupted: {}\n",
+                            io_exn(&e)
+                        ));
+                        break;
+                    }
+                    Ok(a) => {
+                        for l in &a.data {
+                            out.push_str(&format!("{l}\n"));
+                        }
+                        out.push_str(&format!("{} {}\n", a.code, a.message));
+                        if a.code != 1000 {
+                            failed += 1;
+                            out.push_str(&format!("!! FAILED (status {}): {line}\n", a.code));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.push_str(&format!(
+        "# done: {sent} command(s) sent, {failed} failed\n"
+    ));
+    let _ = std::fs::write(journal, out);
+}
+
+/// An I/O error, as the oracle's `Printexc` shows the Unix ones.
+pub fn io_exn(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::UnexpectedEof => "End_of_file".into(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+            "Unix.Unix_error(Unix.EAGAIN, \"read\", \"\")".into()
+        }
+        _ => format!(
+            "Unix.Unix_error(Unix.EUNKNOWNERR {}, \"\", \"\")",
+            e.raw_os_error().unwrap_or(0)
+        ),
+    }
+}
+
+// ---- switch-info: the tables of a running vde_switch -----------------------------------------
+
+pub const SNAPSHOT_TABLES: [(&str, &str); 4] = [
+    ("ports", "port/print"),
+    ("macs", "hash/print"),
+    ("vlans", "vlan/print"),
+    ("fstp", "fstp/print"),
+];
+
+#[derive(Debug, Clone)]
+pub enum V {
+    S(String),
+    I(i64),
+    B(bool),
+    O(Vec<(String, V)>),
+    L(Vec<V>),
+}
+
+pub struct VdeTable {
+    pub name: String,
+    pub command: String,
+    pub code: i64,
+    pub message: String,
+    pub lines: Vec<String>,
+    pub entries: Vec<Vec<(String, V)>>,
+}
+
+fn blanks(s: &str) -> Vec<String> {
+    s.replace('\t', " ")
+        .split(' ')
+        .filter(|t| !t.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+fn value_of(s: &str) -> V {
+    match crate::ocaml::int_of_string_opt(s) {
+        Some(i) => V::I(i),
+        None => V::S(s.to_string()),
+    }
+}
+
+fn field_of_token(t: &str) -> Option<(String, V)> {
+    match t.find('=') {
+        None | Some(0) => None,
+        Some(i) => Some((t[..i].to_string(), value_of(&t[i + 1..]))),
+    }
+}
+
+fn booleanise(fs: Vec<(String, V)>) -> Vec<(String, V)> {
+    fs.into_iter()
+        .map(|(k, v)| match v {
+            V::I(n) if k == "tagged" || k == "active" => (k, V::B(n != 0)),
+            v => (k, v),
+        })
+        .collect()
+}
+
+fn value_after(key: &str, tokens: &[String]) -> Option<V> {
+    tokens
+        .windows(2)
+        .find(|w| w[0] == key)
+        .map(|w| value_of(&w[1]))
+}
+
+fn pairs_of_tokens(t: &[String]) -> Vec<(String, V)> {
+    t.chunks(2)
+        .filter(|c| c.len() == 2)
+        .map(|c| (c[0].clone(), value_of(&c[1])))
+        .collect()
+}
+
+fn parse_ports(lines: &[String]) -> Vec<Vec<(String, V)>> {
+    let mut entries = vec![];
+    let mut fields: Vec<(String, V)> = vec![];
+    let mut endpoints: Vec<V> = vec![];
+    let flush =
+        |entries: &mut Vec<Vec<(String, V)>>, fields: &mut Vec<(String, V)>, eps: &mut Vec<V>| {
+            if !fields.is_empty() {
+                let mut f = std::mem::take(fields);
+                f.push(("endpoints".into(), V::L(std::mem::take(eps))));
+                entries.push(f);
+            }
+            fields.clear();
+            eps.clear();
+        };
+    for line in lines {
+        let t = blanks(line);
+        match t.as_slice() {
+            [p, n, tail @ ..] if p == "Port" => {
+                flush(&mut entries, &mut fields, &mut endpoints);
+                let flags: Vec<&String> = tail
+                    .iter()
+                    .filter(|x| *x != "-" && field_of_token(x).is_none())
+                    .collect();
+                fields = vec![
+                    ("port".into(), value_of(n)),
+                    ("active".into(), V::B(flags.iter().any(|f| *f == "ACTIVE"))),
+                ];
+                fields.extend(tail.iter().filter_map(|x| field_of_token(x)));
+                fields.push((
+                    "flags".into(),
+                    V::L(flags.iter().map(|f| V::S((*f).clone())).collect()),
+                ));
+            }
+            [h, tail @ ..] if h == "IN:" || h == "OUT:" => {
+                let prefix = if h == "IN:" { "in" } else { "out" };
+                for key in ["pkts", "bytes"] {
+                    if let Some(v) = value_after(key, tail) {
+                        fields.push((format!("{prefix}_{key}"), v));
+                    }
+                }
+            }
+            [a, b, tail @ ..] if a == "--" && b == "endpoint" => {
+                let mut o = vec![];
+                for k in ["ID", "module"] {
+                    if let Some(v) = value_after(k, tail) {
+                        o.push((k.to_lowercase(), v));
+                    }
+                }
+                if let Some(i) = tail.iter().position(|x| x == ":") {
+                    o.push(("description".into(), V::S(tail[i + 1..].join(" "))));
+                }
+                endpoints.push(V::O(o));
+            }
+            _ => {}
+        }
+    }
+    flush(&mut entries, &mut fields, &mut endpoints);
+    entries
+}
+
+fn parse_macs(lines: &[String]) -> Vec<Vec<(String, V)>> {
+    lines
+        .iter()
+        .filter_map(|line| {
+            let t = blanks(line);
+            if t.first().map(String::as_str) != Some("Hash:") {
+                return None;
+            }
+            let mac = value_after("Addr:", &t)?;
+            let mut f = vec![("mac".to_string(), mac)];
+            for (name, key) in [("vlan", "VLAN"), ("port", "port:"), ("age", "age")] {
+                if let Some(v) = value_after(key, &t) {
+                    f.push((name.into(), v));
+                }
+            }
+            Some(f)
+        })
+        .collect()
+}
+
+fn parse_grouped(lines: &[String], fstp: bool) -> Vec<Vec<(String, V)>> {
+    let mut entries = vec![];
+    let mut fields: Vec<(String, V)> = vec![];
+    let mut ports: Vec<V> = vec![];
+    let flush =
+        |entries: &mut Vec<Vec<(String, V)>>, fields: &mut Vec<(String, V)>, ports: &mut Vec<V>| {
+            if !fields.is_empty() {
+                let mut f = std::mem::take(fields);
+                f.push(("ports".into(), V::L(std::mem::take(ports))));
+                entries.push(f);
+            }
+            fields.clear();
+            ports.clear();
+        };
+    for line in lines {
+        let t = blanks(line);
+        match t.as_slice() {
+            [v, n, ..] if !fstp && v == "VLAN" => {
+                flush(&mut entries, &mut fields, &mut ports);
+                fields = vec![("vlan".into(), value_of(n))];
+            }
+            [a, b, c, n, flags @ ..] if fstp && a == "FST" && b == "DATA" && c == "VLAN" => {
+                flush(&mut entries, &mut fields, &mut ports);
+                fields = vec![
+                    ("vlan".into(), value_of(n)),
+                    (
+                        "rootswitch".into(),
+                        V::B(flags.iter().any(|f| f == "ROOTSWITCH")),
+                    ),
+                    (
+                        "fstp_enabled".into(),
+                        V::B(!flags.iter().any(|f| f == "DISABLED")),
+                    ),
+                ];
+            }
+            [pp, tail @ ..] if fstp && pp == "++" => fields.extend(pairs_of_tokens(tail)),
+            [a, b, n, tail @ ..] if a == "--" && b == "Port" => {
+                let mut o = vec![("port".to_string(), value_of(n))];
+                o.extend(booleanise(
+                    tail.iter().filter_map(|x| field_of_token(x)).collect(),
+                ));
+                ports.push(V::O(o));
+            }
+            _ => {}
+        }
+    }
+    flush(&mut entries, &mut fields, &mut ports);
+    entries
+}
+
+fn parse_table(name: &str, lines: &[String]) -> Vec<Vec<(String, V)>> {
+    match name {
+        "ports" => parse_ports(lines),
+        "macs" => parse_macs(lines),
+        "vlans" => parse_grouped(lines, false),
+        "fstp" => parse_grouped(lines, true),
+        _ => vec![],
+    }
+}
+
+/// `ask_vde_switch_snapshot`.
+pub fn ask_snapshot(socket: &Path, tables: &[&str]) -> std::io::Result<Vec<VdeTable>> {
+    let mut m = Mgmt::connect(socket, Some(VDE_ANSWER_TIMEOUT))?;
+    let mut out = vec![];
+    for (name, command) in SNAPSHOT_TABLES.iter().filter(|(n, _)| tables.contains(n)) {
+        m.send(command)?;
+        let a = m.answer()?;
+        let entries = if a.code == 1000 {
+            parse_table(name, &a.data)
+        } else {
+            vec![]
+        };
+        out.push(VdeTable {
+            name: name.to_string(),
+            command: command.to_string(),
+            code: a.code,
+            message: a.message,
+            lines: a.data,
+            entries,
+        });
+    }
+    Ok(out)
+}
+
+/// The blinker socket the oracle's LED grid listens on; cables send it their activity.
+pub struct Blinker {
+    pub path: PathBuf,
+}
+
+impl Blinker {
+    pub fn start(rng: &mut Rng) -> Blinker {
+        let path = reserve_socket_name(Path::new("/tmp"), ".marionnet-blinker-server-socket-", rng);
+        if let Ok(sock) = std::os::unix::net::UnixDatagram::bind(&path) {
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 1024];
+                while sock.recv(&mut buf).is_ok() {}
+            });
+        }
+        Blinker { path }
+    }
+}
+
+impl Drop for Blinker {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}

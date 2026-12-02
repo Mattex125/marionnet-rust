@@ -16,9 +16,11 @@
 
 pub mod control;
 pub mod inventory;
+pub mod life;
 pub mod model;
 pub mod net;
 pub mod ocaml;
 pub mod persist;
 pub mod project;
+pub mod sim;
 pub mod treeview;

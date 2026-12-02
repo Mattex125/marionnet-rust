@@ -14,6 +14,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -118,8 +119,51 @@ fn session(server: Arc<Server>, stream: UnixStream) {
     }
 }
 
+/// The checks the oracle runs when it starts (`marionnet.ml`, `talking.ml`,
+/// `tap_provider.ml`): can the temporary directory hold sparse files, can taps be made
+/// without a password, are the VDE tools and Graphviz installed. Their verdicts matter to the
+/// simulation of machines; what they run on the host is part of the observable behaviour.
+fn startup_probes() {
+    let quiet = |c: &mut Command| {
+        let _ = c
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    };
+    let tmp = marionnet_core::model::temporary_directory();
+    quiet(
+        Command::new("bash")
+            .arg("-c")
+            .arg(include_str!(
+                "../scripts/can-directory-host-sparse-files.sh"
+            ))
+            .arg("can-directory-host-sparse-files")
+            .arg(&tmp),
+    );
+    if Path::new("/dev/net/tun").exists() {
+        let script =
+            std::env::var("MARIONNET_TAP_SCRIPT").unwrap_or_else(|_| "marionnet-tap.sh".into());
+        quiet(
+            Command::new("sh")
+                .arg("-c")
+                .arg(format!("sudo -n '{script}' probe")),
+        );
+    }
+    let prefix = marionnet_core::sim::vde_prefix();
+    for tool in [
+        format!("{prefix}vde_switch"),
+        format!("{prefix}slirpvde"),
+        "dot".into(),
+    ] {
+        let base = tool.rsplit('/').next().unwrap_or(&tool).to_string();
+        quiet(Command::new("sh").arg("-c").arg(format!("which {base}")));
+    }
+}
+
 fn main() {
     let path = socket_path();
+    startup_probes();
     if let Err(d) = prepare(&path) {
         eprintln!(
             "marionnet-rs: --control-socket: cannot serve {}: {d}",
