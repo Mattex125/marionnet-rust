@@ -1,0 +1,413 @@
+// The session state: the open project, its working directory, its notifications.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Ported from the oracle's `state.ml` (project lifecycle) and `script_mode.ml` (the
+//! notifications a GUI would have shown as dialogs). A project lives unpacked in a fresh
+//! working directory `$MARIONNET_TMPDIR/marionnet-<n>.dir/<root>/`; `save` writes every
+//! document there and re-creates the archive with `tar`.
+
+use crate::inventory::Inventory;
+use crate::model::{temporary_directory, Network, Severity};
+use crate::ocaml::{self, now, Rng};
+use crate::persist::{counters, mar, treeview as ptv, xforest};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[derive(Debug, Clone)]
+pub struct NotifItem {
+    pub summary: String,
+    pub detail: String,
+    pub severity: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct Notification {
+    pub seq: i64,
+    pub time: f64,
+    pub kind: &'static str,
+    pub title: String,
+    pub body: String,
+    pub items: Vec<NotifItem>,
+}
+
+#[derive(Default)]
+pub struct Notifications {
+    pub list: Vec<Notification>,
+    pub last_seq: i64,
+}
+
+impl Notifications {
+    pub fn push(&mut self, kind: &'static str, title: &str, body: &str, items: Vec<NotifItem>) {
+        self.last_seq += 1;
+        self.list.push(Notification {
+            seq: self.last_seq,
+            time: now(),
+            kind,
+            title: title.into(),
+            body: body.into(),
+            items,
+        });
+    }
+    pub fn since(&self, seq: i64) -> Vec<Notification> {
+        self.list.iter().filter(|n| n.seq > seq).cloned().collect()
+    }
+    pub fn clear(&mut self) {
+        self.list.clear();
+    }
+}
+
+pub struct State {
+    pub net: Network,
+    pub filename: Option<PathBuf>,
+    pub root_basename: Option<String>,
+    pub working_dir: Option<PathBuf>,
+    pub dirty: bool,
+    pub notes: Notifications,
+    pub inv: Arc<Inventory>,
+    rng: Rng,
+}
+
+fn well_formed_body(filename: &Path) -> String {
+    format!(
+        "<tt><small>{}</small></tt>\n\nPlease ensure that the file be well-formed.",
+        filename.display()
+    )
+}
+
+impl State {
+    pub fn new(inv: Arc<Inventory>) -> State {
+        State {
+            net: Network::new(inv.clone()),
+            filename: None,
+            root_basename: None,
+            working_dir: None,
+            dirty: true,
+            notes: Notifications::default(),
+            inv,
+            rng: Rng::new(),
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.filename.is_some()
+    }
+
+    pub fn runnable(&self) -> bool {
+        self.active() && !self.net.nodes.is_empty()
+    }
+
+    pub fn saved(&self) -> bool {
+        self.active() && !self.dirty
+    }
+
+    pub fn changed(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn root_pathname(&self) -> Option<PathBuf> {
+        match (&self.working_dir, &self.root_basename) {
+            (Some(w), Some(r)) => Some(w.join(r)),
+            _ => None,
+        }
+    }
+
+    fn create_working_directory(&mut self) -> PathBuf {
+        let parent = temporary_directory();
+        loop {
+            let d = parent.join(format!("marionnet-{}.dir", self.rng.int(1_000_000_000)));
+            if std::fs::create_dir(&d).is_ok() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755));
+                self.working_dir = Some(d.clone());
+                return d;
+            }
+        }
+    }
+
+    fn point_network_at_root(&mut self) {
+        self.net.working_dir = self.working_dir.clone().unwrap_or_default();
+        self.net.root = self.root_pathname().unwrap_or_default();
+    }
+
+    pub fn close(&mut self) {
+        if !self.active() {
+            return;
+        }
+        self.net.reset();
+        self.filename = None;
+        self.root_basename = None;
+        if let Some(w) = self.working_dir.take() {
+            let _ = std::fs::remove_dir_all(w);
+        }
+        self.point_network_at_root();
+    }
+
+    /// `new`: an empty project, unsaved.
+    pub fn new_project(&mut self, filename: &Path) {
+        self.close();
+        self.net.reset();
+        self.filename = Some(filename.to_path_buf());
+        self.create_working_directory();
+        self.root_basename = Some(mar::root_basename_of(filename));
+        self.point_network_at_root();
+        if let Some(root) = self.root_pathname() {
+            let paths = mar::ProjectPaths::new(
+                self.working_dir.as_ref().unwrap(),
+                self.root_basename.as_ref().unwrap(),
+            );
+            let _ = paths.create_skeleton();
+            let _ = std::fs::create_dir_all(root.join("tmp"));
+        }
+        self.dirty = true;
+    }
+
+    /// `open`: unpack, read the treeviews (silently tolerant), rebuild the network (a failure
+    /// there closes the project), then the drawing options.
+    pub fn open_project(&mut self, filename: &Path) {
+        self.close();
+        self.filename = Some(filename.to_path_buf());
+        self.dirty = true;
+        let pwd = self.create_working_directory();
+        // extraction
+        let untar = std::process::Command::new("tar")
+            .arg("-xSvzf")
+            .arg(filename)
+            .arg("-C")
+            .arg(&pwd)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if !matches!(untar, Ok(s) if s.success()) {
+            self.notes.push(
+                "error",
+                "Failed loading the project",
+                &well_formed_body(filename),
+                vec![],
+            );
+            return;
+        }
+        let entries: Vec<String> = std::fs::read_dir(&pwd)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let root_ok = match entries.as_slice() {
+            [r] => {
+                let allowed: Vec<&str> = std::iter::once("version").chain(mar::SUBDIRS).collect();
+                std::fs::read_dir(pwd.join(r))
+                    .map(|rd| {
+                        rd.flatten()
+                            .all(|e| allowed.contains(&e.file_name().to_string_lossy().as_ref()))
+                    })
+                    .unwrap_or(false)
+                    .then(|| r.clone())
+            }
+            _ => None,
+        };
+        let Some(root) = root_ok else {
+            self.close();
+            self.notes.push(
+                "error",
+                "Failed loading the project",
+                &well_formed_body(filename),
+                vec![],
+            );
+            return;
+        };
+        self.root_basename = Some(root.clone());
+        self.point_network_at_root();
+        let paths = mar::ProjectPaths::new(&pwd, &root);
+        let _ = std::fs::create_dir_all(paths.root.join("tmp"));
+        // treeviews: each one on its own, failures leave it empty
+        self.net.reset();
+        let mut rng = Rng::new();
+        let tv = |p: PathBuf| -> Option<ptv::Document> {
+            std::fs::read(&p).ok().and_then(|b| ptv::of_text(&b).ok())
+        };
+        if let Some(d) = tv(paths.ifconfig()) {
+            self.net.ifconfig.load_document(&d, &mut rng);
+            if let Some(c) = std::fs::read(paths.ifconfig_counters())
+                .ok()
+                .and_then(|b| counters::of_text(&b).ok())
+            {
+                self.net.ifconfig.next_ipv4 = c.next_ipv4_address_as_int;
+                self.net.ifconfig.next_ipv6 = c.next_ipv6_address_as_int;
+            }
+        }
+        if let Some(d) = tv(paths.states_forest()) {
+            self.net.history.load_document(&d, &mut rng);
+        }
+        if let Some(d) = tv(paths.defects()) {
+            self.net.defects.load_document(&d, &mut rng);
+        }
+        if let Some(d) = tv(paths.texts()) {
+            self.net.documents.load_document(&d, &mut rng);
+        }
+        // network
+        let forest = std::fs::read(paths.network())
+            .map_err(|e| {
+                format!(
+                    "Sys_error({})",
+                    ocaml::q(&format!("{}: {e}", paths.network().display()))
+                )
+            })
+            .and_then(|b| xforest::of_text(&b).map_err(|e| format!("Failure({})", ocaml::q(&e.0))));
+        let forest = match forest {
+            Ok(f) if !f.is_empty() => Ok(f),
+            Ok(_) => Err("Failure(\"Forest.to_tree: empty forest\")".to_string()),
+            Err(e) => Err(e),
+        };
+        match forest {
+            Err(e) => {
+                let ws: Vec<String> = self
+                    .net
+                    .import_warnings
+                    .drain(..)
+                    .map(|w| format!("{}\n{}", w.summary, w.detail))
+                    .collect();
+                self.net.reset();
+                self.close();
+                let mut body = ws;
+                body.push(e);
+                self.notes.push(
+                    "error",
+                    "Failed loading the project",
+                    &body.join("\n\n"),
+                    vec![],
+                );
+                return;
+            }
+            Ok(forest) => {
+                self.net.import_in_progress = true;
+                self.net.import_warnings.clear();
+                for child in forest[0].children.clone() {
+                    self.net.import_child(&child);
+                }
+                self.net.import_in_progress = false;
+            }
+        }
+        // drawing options (after the network: they name cables)
+        match std::fs::read(paths.dotoptions())
+            .ok()
+            .and_then(|b| xforest::of_text(&b).ok())
+        {
+            Some(f) => self.net.load_dot(&f),
+            None => self.net.dot = Default::default(),
+        }
+        let ws: Vec<_> = self.net.import_warnings.drain(..).collect();
+        if !ws.is_empty() {
+            let items = ws
+                .iter()
+                .map(|w| NotifItem {
+                    summary: w.summary.clone(),
+                    detail: w.detail.clone(),
+                    severity: match w.severity {
+                        Severity::Info => "info",
+                        Severity::Warning => "warning",
+                    },
+                })
+                .collect();
+            self.notes.push(
+                "recap",
+                &format!("{} automatic adjustment(s) were applied", ws.len()),
+                "To make this old project loadable on the current system, Marionnet adapted it as shown below.\nClick an item to see the details.",
+                items,
+            );
+        }
+        self.dirty = false;
+    }
+
+    /// `save` (and, with a new file name, `save-as`: the root directory is renamed after it).
+    pub fn save_project(&mut self, new_filename: Option<&Path>) -> Result<(), String> {
+        if !self.active() {
+            return Ok(());
+        }
+        if let Some(f) = new_filename {
+            let old_root = self.root_pathname();
+            self.filename = Some(f.to_path_buf());
+            self.root_basename = Some(mar::root_basename_of(f));
+            let new_root = self.root_pathname();
+            if let (Some(a), Some(b)) = (old_root, new_root) {
+                if a != b {
+                    std::fs::rename(&a, &b).map_err(|e| {
+                        format!(
+                            "Unix.Unix_error(Unix.{}, \"rename\", {})",
+                            errno_name(&e),
+                            ocaml::q(&a.display().to_string())
+                        )
+                    })?;
+                }
+            }
+            self.point_network_at_root();
+        }
+        let (Some(pwd), Some(root), Some(filename)) = (
+            self.working_dir.clone(),
+            self.root_basename.clone(),
+            self.filename.clone(),
+        ) else {
+            return Ok(());
+        };
+        let paths = mar::ProjectPaths::new(&pwd, &root);
+        self.net.save_rc_files();
+        let write = |p: PathBuf, text: String| std::fs::write(p, ocaml_text_bytes(&text));
+        let _ = std::fs::create_dir_all(paths.root.join("netmodel"));
+        let _ = std::fs::create_dir_all(paths.root.join("states"));
+        let r: std::io::Result<()> = (|| {
+            write(paths.network(), xforest::to_text(&self.net.to_forest()))?;
+            write(paths.dotoptions(), xforest::to_text(&self.net.dot_tree()))?;
+            write(
+                paths.ifconfig(),
+                ptv::to_text(&self.net.ifconfig.to_document()),
+            )?;
+            let c = counters::Counters {
+                obsolete_mac_address_as_int: self.rng.int(256 * 256 * 256) as i64,
+                next_ipv4_address_as_int: self.net.ifconfig.next_ipv4,
+                next_ipv6_address_as_int: self.net.ifconfig.next_ipv6,
+            };
+            write(paths.ifconfig_counters(), counters::to_text(&c))?;
+            write(
+                paths.states_forest(),
+                ptv::to_text(&self.net.history.to_document()),
+            )?;
+            write(
+                paths.defects(),
+                ptv::to_text(&self.net.defects.to_document()),
+            )?;
+            write(
+                paths.texts(),
+                ptv::to_text(&self.net.documents.to_document()),
+            )?;
+            std::fs::write(paths.version_file(), "v3")?;
+            Ok(())
+        })();
+        r.map_err(|e| e.to_string())?;
+        for f in paths.legacy_data_files() {
+            if f.exists() {
+                let _ = std::fs::remove_file(&f);
+            }
+        }
+        // `tar` failures are ignored by the oracle too (`Log.system_or_ignore`).
+        let _ = mar::create(&filename, &pwd, &root, &[]);
+        self.dirty = false;
+        Ok(())
+    }
+}
+
+/// The documents are produced as Rust strings in which raw bytes ride as private-use
+/// characters: write them back as bytes.
+fn ocaml_text_bytes(text: &str) -> Vec<u8> {
+    ocaml::bytes_of_str(text)
+}
+
+fn errno_name(e: &std::io::Error) -> &'static str {
+    match e.raw_os_error() {
+        Some(2) => "ENOENT",
+        Some(13) => "EACCES",
+        Some(17) => "EEXIST",
+        Some(18) => "EXDEV",
+        _ => "EUNKNOWNERR",
+    }
+}

@@ -8,5 +8,17 @@
 //! cases that observe it pass against the Rust backend and still pass against the OCaml oracle.
 //!
 //! - [`persist`]: the `.mar` v3 project format (JSON documents in a tar.gz archive).
+//! - [`model`], [`treeview`], [`inventory`]: the network model, its four treeviews, the
+//!   installed kernels and filesystems.
+//! - [`project`]: the session state (open project, working directory, notifications).
+//! - [`control`]: the control channel (`--control-socket`), verb for verb the oracle's.
+//! - [`ocaml`], [`net`]: what the oracle's messages inherit from OCaml and `ocamlbricks`.
 
+pub mod control;
+pub mod inventory;
+pub mod model;
+pub mod net;
+pub mod ocaml;
 pub mod persist;
+pub mod project;
+pub mod treeview;

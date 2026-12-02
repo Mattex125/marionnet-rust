@@ -1,0 +1,287 @@
+// The installed UML kernels and filesystems (the oracle's `Disk` module).
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Kernels are the files `linux-<epithet>` of `$MARIONNET_KERNELS_PATH`; filesystems the files
+//! `<prefix><epithet>` of `$MARIONNET_FILESYSTEMS_PATH` (prefix `machine-` or `router-`),
+//! described by a `<file>.conf` (bash assignments: `SUPPORTED_KERNELS`,
+//! `MEMORY_SUGGESTED_SIZE`, …). Epithets are listed in lexicographic order, the default one is
+//! `default` when it exists and the first one otherwise. A filesystem that supports no
+//! installed kernel is not offered at all.
+
+use regex::Regex;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Default)]
+pub struct Filesystem {
+    pub epithet: String,
+    pub path: PathBuf,
+    pub supported_kernels: Vec<String>,
+    pub memory_suggested: Option<i64>,
+    pub variants: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Installations {
+    /// "machine-" or "router-".
+    pub prefix: String,
+    pub filesystems: Vec<Filesystem>,
+    pub kernels: Vec<String>,
+    pub default_filesystem: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Inventory {
+    pub machine: Installations,
+    pub router: Installations,
+    pub kernels_dir: PathBuf,
+    pub filesystems_dir: PathBuf,
+}
+
+fn search_list(var: &str, fallback: &str) -> Vec<PathBuf> {
+    let v = std::env::var(var).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = v
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    if dirs.is_empty() {
+        dirs.push(PathBuf::from(fallback));
+    }
+    dirs
+}
+
+fn listing(dirs: &[PathBuf]) -> BTreeMap<String, PathBuf> {
+    let mut out = BTreeMap::new();
+    for d in dirs {
+        if let Ok(rd) = std::fs::read_dir(d) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                out.entry(name).or_insert_with(|| e.path());
+            }
+        }
+    }
+    out
+}
+
+/// The value of a bash assignment `KEY=...` in a configuration file (quotes removed).
+fn conf_value(text: &str, key: &str) -> Option<String> {
+    let mut found = None;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix(&format!("{key}=")) {
+            let v = rest.trim();
+            let v = if (v.starts_with('\'') && v.ends_with('\'') && v.len() >= 2)
+                || (v.starts_with('"') && v.ends_with('"') && v.len() >= 2)
+            {
+                &v[1..v.len() - 1]
+            } else {
+                v
+            };
+            found = Some(v.to_string());
+        } else if let Some(rest) = l.strip_prefix(&format!("{key}+=")) {
+            let v = rest.trim().trim_matches(|c| c == '\'' || c == '"');
+            found = Some(format!("{}{}", found.unwrap_or_default(), v));
+        }
+    }
+    found
+}
+
+/// `SUPPORTED_KERNELS`: statements `[EPITHET]` or `/REGEXP/`, each possibly followed by
+/// console parameters; the kernels they select, in order, without repetition.
+fn supported_kernels(spec: Option<&str>, kernels: &[String]) -> Vec<String> {
+    let Some(spec) = spec else {
+        return kernels.to_vec();
+    };
+    let mut out: Vec<String> = vec![];
+    for tok in spec.split_whitespace() {
+        let selected: Vec<String> =
+            if let Some(e) = tok.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+                kernels.iter().filter(|k| *k == e).cloned().collect()
+            } else if let Some(r) = tok
+                .strip_prefix('/')
+                .and_then(|t| t.strip_suffix('/'))
+                .filter(|t| !t.is_empty())
+            {
+                match Regex::new(r) {
+                    Ok(re) => kernels.iter().filter(|k| re.is_match(k)).cloned().collect(),
+                    Err(_) => vec![],
+                }
+            } else {
+                vec![] // console parameters of the previous statement
+            };
+        for k in selected {
+            if !out.contains(&k) {
+                out.push(k);
+            }
+        }
+    }
+    out
+}
+
+fn installations(
+    prefix: &str,
+    fs_list: &BTreeMap<String, PathBuf>,
+    kernels: &[String],
+    default_var: &str,
+) -> Installations {
+    let mut filesystems = vec![];
+    for (name, path) in fs_list {
+        let Some(epithet) = name.strip_prefix(prefix) else {
+            continue;
+        };
+        if epithet.is_empty()
+            || epithet.ends_with(".conf")
+            || epithet.contains(".relay")
+            || epithet.ends_with("_variants")
+            || epithet.ends_with('~')
+            || path.is_dir()
+        {
+            continue;
+        }
+        let conf = std::fs::read_to_string(format!("{}.conf", path.display())).unwrap_or_default();
+        let supported =
+            supported_kernels(conf_value(&conf, "SUPPORTED_KERNELS").as_deref(), kernels);
+        if supported.is_empty() {
+            continue;
+        }
+        let memory_suggested =
+            conf_value(&conf, "MEMORY_SUGGESTED_SIZE").and_then(|v| v.trim().parse::<i64>().ok());
+        let variants_dir = PathBuf::from(format!("{}_variants", path.display()));
+        let mut variants: Vec<String> = std::fs::read_dir(&variants_dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| !n.starts_with('.') && !n.ends_with(".conf") && !n.ends_with('~'))
+                    .collect()
+            })
+            .unwrap_or_default();
+        variants.sort();
+        filesystems.push(Filesystem {
+            epithet: epithet.to_string(),
+            path: path.clone(),
+            supported_kernels: supported,
+            memory_suggested,
+            variants,
+        });
+    }
+    let wanted = std::env::var(default_var).unwrap_or_else(|_| "default".into());
+    let default_filesystem = if filesystems.iter().any(|f| f.epithet == wanted) {
+        Some(wanted)
+    } else {
+        filesystems.first().map(|f| f.epithet.clone())
+    };
+    Installations {
+        prefix: prefix.to_string(),
+        filesystems,
+        kernels: kernels.to_vec(),
+        default_filesystem,
+    }
+}
+
+impl Inventory {
+    pub fn discover() -> Inventory {
+        let kdirs = search_list(
+            "MARIONNET_KERNELS_PATH",
+            "/usr/local/share/marionnet/kernels",
+        );
+        let fdirs = search_list(
+            "MARIONNET_FILESYSTEMS_PATH",
+            "/usr/local/share/marionnet/filesystems",
+        );
+        let kernels: Vec<String> = listing(&kdirs)
+            .into_iter()
+            .filter(|(n, p)| {
+                n.starts_with("linux-")
+                    && !n.ends_with(".config")
+                    && !n.ends_with('~')
+                    && !p.is_dir()
+            })
+            .map(|(n, _)| n["linux-".len()..].to_string())
+            .collect();
+        let fs_list = listing(&fdirs);
+        Inventory {
+            machine: installations(
+                "machine-",
+                &fs_list,
+                &kernels,
+                "MARIONNET_MACHINE_FILESYSTEM",
+            ),
+            router: installations("router-", &fs_list, &kernels, "MARIONNET_ROUTER_FILESYSTEM"),
+            kernels_dir: kdirs[0].clone(),
+            filesystems_dir: fdirs[0].clone(),
+        }
+    }
+}
+
+impl Installations {
+    pub fn epithets(&self) -> Vec<String> {
+        self.filesystems.iter().map(|f| f.epithet.clone()).collect()
+    }
+    pub fn get(&self, epithet: &str) -> Option<&Filesystem> {
+        self.filesystems.iter().find(|f| f.epithet == epithet)
+    }
+    pub fn exists(&self, epithet: &str) -> bool {
+        self.get(epithet).is_some()
+    }
+    pub fn kernel_exists(&self, k: &str) -> bool {
+        self.kernels.iter().any(|x| x == k)
+    }
+    /// The kernels a filesystem supports (all of them for an unknown filesystem, as the
+    /// oracle's mapping answers).
+    pub fn supported_kernels_of(&self, epithet: &str) -> Vec<String> {
+        match self.get(epithet) {
+            Some(f) => f.supported_kernels.clone(),
+            None => self.kernels.clone(),
+        }
+    }
+    pub fn variants_of(&self, epithet: &str) -> Vec<String> {
+        self.get(epithet)
+            .map(|f| f.variants.clone())
+            .unwrap_or_default()
+    }
+    pub fn memory_suggested_of(&self, epithet: &str) -> Option<i64> {
+        self.get(epithet).and_then(|f| f.memory_suggested)
+    }
+    /// The kernel a new component of this filesystem gets.
+    pub fn default_kernel_of(&self, epithet: &str) -> Option<String> {
+        self.supported_kernels_of(epithet)
+            .first()
+            .cloned()
+            .or_else(|| self.kernels.first().cloned())
+    }
+    pub fn path_of(&self, epithet: &str) -> Option<&Path> {
+        self.get(epithet).map(|f| f.path.as_path())
+    }
+}
+
+/// The terminal choices of a virtual machine.
+pub const TERMINAL_CHOICES: [&str; 3] = ["X HOST", "X NEST", "No X"];
+pub const TERMINAL_DEFAULT: &str = "X HOST";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn supported_kernels_statements() {
+        let ks: Vec<String> = ["6.12.95", "6.12.95-i386"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(supported_kernels(Some("/6.12.95$/"), &ks), vec!["6.12.95"]);
+        assert_eq!(
+            supported_kernels(Some("/3.2.[6-9]/ /-i386$/"), &ks),
+            vec!["6.12.95-i386"]
+        );
+        assert_eq!(
+            supported_kernels(Some("[6.12.95] con=null"), &ks),
+            vec!["6.12.95"]
+        );
+        assert_eq!(supported_kernels(None, &ks), ks);
+    }
+}
