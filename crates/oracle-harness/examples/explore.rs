@@ -1,7 +1,7 @@
 #![allow(clippy::field_reassign_with_default)]
 // Developer tool: play a command script against a fresh oracle session and print the replies
 // (and the spy trace). Usage:
-//   explore <script|-> [--spy] [--fake-kernels k1,k2] [--real] [--keep]
+//   explore <script|-> [--spy] [--fake-kernels k1,k2] [--real] [--keep] [--backend oracle|rust]
 // Lines starting with `!sh ` are run by the shell (with $W = work dir, $S = session dir);
 // `!sleep N` sleeps.
 use oracle_harness::{env::Env, session::*};
@@ -25,7 +25,11 @@ fn main() {
         }
     }
     let env = Env::discover();
-    let mut s = Session::launch(&env, &Backend::Oracle, &o).unwrap();
+    let backend = match a.iter().position(|x| x == "--backend") {
+        Some(i) => Backend::from_name(&a[i + 1]).unwrap(),
+        None => Backend::Oracle,
+    };
+    let mut s = Session::launch(&env, &backend, &o).unwrap();
     s.keep = a.iter().any(|x| x == "--keep");
     let w = s.work().display().to_string();
     let sd = s.dir.display().to_string();

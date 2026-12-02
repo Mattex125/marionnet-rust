@@ -36,13 +36,33 @@ sudo oracle/setup-native.sh
 bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt/oracle/images --yes
 ```
 
+## Status
+
+| Step | Content | Suite |
+|---|---|---|
+| 3.1 | `.mar` v3 persistence (`marionnet_core::persist`) | L1-19 |
+| 3.2 | network model, treeviews, project life cycle, and the `--control-socket` server with the oracle's 44 verbs and error texts (`marionnet-rs`) | **L1 green on both backends** |
+| next | simulation level (UML guests, VDE, NAT/LAN bridges) | L2, L3 |
+
+Until the simulation level lands, `marionnet-rs` refuses explicitly whatever would start a
+process (`start`, `start-all`, `history-start`, a cable `resume`, and `report`/`exec` on a
+running guest), with the error code `internal`; every other verb answers as the oracle does.
+
+```bash
+cargo build --release
+./target/release/marionnet-rs --control-socket /tmp/mrn/ctl.sock &
+printf 'new /tmp/lab.mar\nadd switch s1\nadd hub h1\nconnect c1 s1:port1 h1:port1\nsave\n' \
+  | socat - UNIX-CONNECT:/tmp/mrn/ctl.sock
+```
+
 ## Running the suite
 
 ```bash
-cargo build
-sudo ./target/debug/mrn-suite check --repeat 2     # the oracle against the goldens, twice
-sudo ./target/debug/mrn-suite check --backend rust # the port against the same goldens
-sudo ./target/debug/mrn-suite --list
+cargo build --release
+sudo ./target/release/mrn-suite check --repeat 2     # the oracle against the goldens, twice
+sudo MARIONNET_RS_BIN=$PWD/target/release/marionnet-rs \
+     ./target/release/mrn-suite check --backend rust --level L1   # the port, same goldens
+sudo ./target/release/mrn-suite --list
 ```
 
 Three levels: **L1** (`.mar` format and control-channel contract, no process), **L2**

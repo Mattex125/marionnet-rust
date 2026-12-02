@@ -1,0 +1,162 @@
+// marionnet-rs: the headless Marionnet, driven through its control socket.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! `marionnet-rs --control-socket <path>`: serve the oracle's control protocol on a Unix
+//! socket (one request line, one JSON reply line, as many exchanges per connection as the
+//! client wants, at most 8 connections at a time).
+
+use marionnet_core::control::{After, Server};
+use marionnet_core::inventory::Inventory;
+use marionnet_core::ocaml;
+use marionnet_core::project::State;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+const MAX_SESSIONS: usize = 8;
+
+fn usage() -> ! {
+    eprintln!("usage: marionnet-rs --control-socket <path> [other options are ignored]");
+    std::process::exit(2)
+}
+
+fn socket_path() -> PathBuf {
+    let mut args = std::env::args().skip(1);
+    let mut socket = None;
+    while let Some(a) = args.next() {
+        if a == "--control-socket" {
+            socket = args.next();
+        } else if let Some(v) = a.strip_prefix("--control-socket=") {
+            socket = Some(v.to_string());
+        } else if a == "--help" || a == "-h" {
+            usage();
+        }
+    }
+    match socket {
+        Some(s) => PathBuf::from(s),
+        None => usage(),
+    }
+}
+
+fn prepare(path: &Path) -> Result<(), String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    match std::fs::metadata(dir) {
+        Err(_) => {
+            std::fs::create_dir(dir).map_err(|e| {
+                format!(
+                    "cannot create {}: {e}",
+                    ocaml::q(&dir.display().to_string())
+                )
+            })?;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(m) if !m.is_dir() => {
+            return Err(format!(
+                "{} is not a directory",
+                ocaml::q(&dir.display().to_string())
+            ))
+        }
+        Ok(m) => {
+            let mode = m.permissions().mode();
+            if mode & 0o022 != 0 && mode & 0o1000 == 0 {
+                return Err(format!(
+                    "{} is writable by group or others without the sticky bit (mode 0{:o}): refusing to put a control socket there",
+                    ocaml::q(&dir.display().to_string()),
+                    mode & 0o7777
+                ));
+            }
+        }
+    }
+    if path.exists() {
+        if UnixStream::connect(path).is_ok() {
+            return Err(format!(
+                "{} is already served by a live process",
+                ocaml::q(&path.display().to_string())
+            ));
+        }
+        std::fs::remove_file(path).map_err(|e| {
+            format!(
+                "cannot remove the stale {}: {e}",
+                ocaml::q(&path.display().to_string())
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn session(server: Arc<Server>, stream: UnixStream) {
+    let mut out = match stream.try_clone() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let mut reader = BufReader::new(stream);
+    let mut buf = vec![];
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+        }
+        let line = ocaml::string_of_bytes(&buf);
+        let (reply, after) = server.dispatch(&line);
+        if out.write_all(&reply.to_line()).is_err() {
+            return;
+        }
+        let _ = out.flush();
+        if let After::Quit = after {
+            let mut st = server.state.lock().unwrap_or_else(|p| p.into_inner());
+            st.close();
+            std::process::exit(0);
+        }
+    }
+}
+
+fn main() {
+    let path = socket_path();
+    if let Err(d) = prepare(&path) {
+        eprintln!(
+            "marionnet-rs: --control-socket: cannot serve {}: {d}",
+            path.display()
+        );
+        std::process::exit(1);
+    }
+    let listener = match UnixListener::bind(&path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!(
+                "marionnet-rs: --control-socket: cannot serve {}: bind failed: {e}",
+                path.display()
+            );
+            std::process::exit(1);
+        }
+    };
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let inv = Arc::new(Inventory::discover());
+    let server = Arc::new(Server::new(State::new(inv)));
+    let sessions = Arc::new(AtomicUsize::new(0));
+    for conn in listener.incoming() {
+        let Ok(mut stream) = conn else { continue };
+        if sessions.fetch_add(1, Ordering::SeqCst) >= MAX_SESSIONS {
+            sessions.fetch_sub(1, Ordering::SeqCst);
+            let _ = stream.write_all(
+                format!(
+                    "{{\"ok\":false,\"error\":\"internal\",\"detail\":\"too many concurrent control sessions (max {MAX_SESSIONS})\"}}\n"
+                )
+                .as_bytes(),
+            );
+            continue;
+        }
+        let (server, sessions) = (server.clone(), sessions.clone());
+        std::thread::spawn(move || {
+            session(server, stream);
+            sessions.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+}

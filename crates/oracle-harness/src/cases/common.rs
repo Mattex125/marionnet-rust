@@ -196,6 +196,9 @@ pub fn mar_documents(m: &Mar, n: &mut Normalizer) -> Result<Value, Fault> {
         if f == "netmodel/dotoptions.json" {
             mask_dotoptions(&mut v);
         }
+        if f.starts_with("states/") {
+            sort_treeview_fields(&mut v);
+        }
         o.insert(f.into(), n.json(&v));
     }
     let mut c = m.json("states/ifconfig-counters.json")?;
@@ -203,6 +206,27 @@ pub fn mar_documents(m: &Mar, n: &mut Normalizer) -> Result<Value, Fault> {
     strip_counters_random(&mut c);
     o.insert("states/ifconfig-counters.json".into(), c);
     Ok(Value::Object(o))
+}
+
+/// The fields of a treeview row form an association list: their order carries no meaning
+/// (Phase 1 decision 3, semantic equivalence). The oracle keeps them in the order its GUI
+/// last touched them; they are sorted by column name before any comparison.
+pub fn sort_treeview_fields(doc: &mut Value) {
+    fn rows(v: &mut Value) {
+        if let Some(a) = v.as_array_mut() {
+            for r in a.iter_mut() {
+                if let Some(f) = r.get_mut("fields").and_then(|f| f.as_array_mut()) {
+                    f.sort_by(|x, y| x[0].as_str().unwrap_or("").cmp(y[0].as_str().unwrap_or("")));
+                }
+                if let Some(c) = r.get_mut("children") {
+                    rows(c);
+                }
+            }
+        }
+    }
+    if let Some(r) = doc.get_mut("rows") {
+        rows(r);
+    }
 }
 
 /// `gui_callbacks_disable` (dotoptions) is a GUI debounce flag that the oracle resets 500 ms

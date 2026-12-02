@@ -9,6 +9,11 @@ authors.workspace = true
 [dependencies]
 serde_json = { workspace = true }
 base64 = { workspace = true }
+regex = { workspace = true }
+
+[[bin]]
+name = "marionnet-rs"
+path = "src/bin/marionnet-rs.rs"
 
 [dev-dependencies]
 tempfile = { workspace = true }

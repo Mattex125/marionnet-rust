@@ -1,0 +1,2960 @@
+// The control channel: one request line in, one JSON line out, with the oracle's vocabulary.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! A port of the oracle's `bin/control_server.ml`: the same 44 verbs, the same arities, the
+//! same option rules, the same replies — key order and error texts included (Phase 3
+//! decision 1). The JSON is written the way the oracle writes it: no blanks, strings escaped
+//! for `"`, `\`, the C0 controls only, every other byte as is, floats as `%.3f`.
+
+use crate::model::{Kind, Network, KNOWN_KINDS, RECONNECTION_DELAY};
+use crate::ocaml::{self, now, q, Exn};
+use crate::project::{Notification, State};
+use crate::treeview::{defects_edit_side_effects, slug_of_header, Item, Row, Treeview, Verdict};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+// ---- JSON ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub enum J {
+    S(String),
+    B(bool),
+    I(i64),
+    F(f64),
+    Null,
+    L(Vec<J>),
+    O(Vec<(String, J)>),
+}
+
+fn js(s: impl Into<String>) -> J {
+    J::S(s.into())
+}
+
+fn jopt(s: Option<String>) -> J {
+    s.map(J::S).unwrap_or(J::Null)
+}
+
+fn jlist_str<S: AsRef<str>>(xs: &[S]) -> J {
+    J::L(xs.iter().map(|x| js(x.as_ref())).collect())
+}
+
+fn escape_into(out: &mut Vec<u8>, s: &str) {
+    out.push(b'"');
+    for b in ocaml::bytes_of_str(s) {
+        match b {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            c if c < 0x20 => out.extend_from_slice(format!("\\u{:04x}", c).as_bytes()),
+            c => out.push(c),
+        }
+    }
+    out.push(b'"');
+}
+
+impl J {
+    pub fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            J::S(s) => escape_into(out, s),
+            J::B(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+            J::I(i) => out.extend_from_slice(i.to_string().as_bytes()),
+            J::F(x) => out.extend_from_slice(format!("{x:.3}").as_bytes()),
+            J::Null => out.extend_from_slice(b"null"),
+            J::L(xs) => {
+                out.push(b'[');
+                for (i, x) in xs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    x.write(out);
+                }
+                out.push(b']');
+            }
+            J::O(fs) => {
+                out.push(b'{');
+                for (i, (k, v)) in fs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    escape_into(out, k);
+                    out.push(b':');
+                    v.write(out);
+                }
+                out.push(b'}');
+            }
+        }
+    }
+}
+
+type Fields = Vec<(String, J)>;
+
+macro_rules! fields {
+    ($($k:expr => $v:expr),* $(,)?) => { vec![$(($k.to_string(), $v)),*] };
+}
+
+pub struct Reply(pub J);
+
+fn ok(fields: Fields) -> Reply {
+    let mut f = fields!["ok" => J::B(true)];
+    f.extend(fields);
+    Reply(J::O(f))
+}
+
+fn err_with(code: &str, detail: impl Into<String>, extra: Fields) -> Reply {
+    let mut f = fields!["ok" => J::B(false), "error" => js(code), "detail" => js(detail)];
+    f.extend(extra);
+    Reply(J::O(f))
+}
+
+fn err(code: &str, detail: impl Into<String>) -> Reply {
+    err_with(code, detail, vec![])
+}
+
+fn bad(detail: impl Into<String>) -> Reply {
+    err("bad_argument", detail)
+}
+
+impl Reply {
+    pub fn to_line(&self) -> Vec<u8> {
+        let mut out = vec![];
+        self.0.write(&mut out);
+        out.push(b'\n');
+        out
+    }
+}
+
+fn jnotifications(ns: &[Notification]) -> J {
+    J::L(
+        ns.iter()
+            .map(|n| {
+                J::O(fields![
+                    "seq" => J::I(n.seq),
+                    "time" => J::F(n.time),
+                    "kind" => js(n.kind),
+                    "title" => js(&n.title),
+                    "body" => js(&n.body),
+                    "items" => J::L(n.items.iter().map(|i| J::O(fields![
+                        "summary" => js(&i.summary),
+                        "detail" => js(&i.detail),
+                        "severity" => js(i.severity),
+                    ])).collect()),
+                ])
+            })
+            .collect(),
+    )
+}
+
+// ---- requests ------------------------------------------------------------------------
+
+struct Arity {
+    min: usize,
+    max: usize,
+    free_tail: bool,
+    syntax: &'static str,
+}
+
+const fn ar(min: usize, max: usize, free_tail: bool, syntax: &'static str) -> Arity {
+    Arity {
+        min,
+        max,
+        free_tail,
+        syntax,
+    }
+}
+
+const TRANSITIONS: [&str; 6] = ["start", "stop", "suspend", "resume", "poweroff", "restart"];
+const TRANSITIONS_ALL: [&str; 3] = ["start-all", "shutdown-all", "poweroff-all"];
+const BEYOND_GUI: [&str; 2] = ["poweroff", "restart"];
+const KNOWN_ACTIONS: [&str; 8] = [
+    "set", "del", "start", "stop", "suspend", "resume", "poweroff", "restart",
+];
+const JOURNALS: [(&str, &str); 7] = [
+    ("rc_config", "rc_config.log"),
+    ("boot", "boot.log"),
+    ("commands", "bash_history.text"),
+    ("console", "console.log"),
+    ("terminal", "terminal.log"),
+    ("report", "report.md"),
+    ("exec", "exec.log"),
+];
+const SWITCH_TABLES: [&str; 4] = ["ports", "macs", "vlans", "fstp"];
+
+fn arities() -> Vec<(&'static str, Arity)> {
+    let mut v = vec![
+        ("help", ar(0, 1, false, "help [<command>]")),
+        ("status", ar(0, 0, false, "status")),
+        ("ls", ar(0, 0, false, "ls [--kind=<kind>] [--can=<action>]")),
+        ("can", ar(0, 1, false, "can [<component>]")),
+        ("add", ar(2, 2, false, "add <kind> <name> [--ports=<n>] [--<field>=<value>]…")),
+        ("del", ar(1, 1, false, "del <component>")),
+        ("get", ar(1, 2, false, "get <component> [<field>]")),
+        ("set", ar(3, 3, true, "set <component> <field> <value>")),
+        ("rename", ar(2, 2, false, "rename <component> <new name>")),
+        ("connect", ar(3, 3, false, "connect <cable> <node>:<port> <node>:<port> [--crossover]")),
+        ("rc-get", ar(1, 2, false, "rc-get <component> [<field>|--field=<field>]")),
+        ("rc-set", ar(1, 2, true, "rc-set <component> [<one-line content>] [--from=<absolute path>] [--enable|--disable] [--select|--unselect] [--terminal|--no-terminal] [--field=<field>]")),
+        ("ifconfig", ar(0, 1, false, "ifconfig [<node>]")),
+        ("defects", ar(0, 1, false, "defects [<node>]")),
+        ("history", ar(0, 1, false, "history [<node>]")),
+        ("documents", ar(0, 0, false, "documents")),
+        ("ifconfig-set", ar(3, 4, true, "ifconfig-set <node> <port> <field> [<value>] [--restart|--no-restart]")),
+        ("defects-set", ar(3, 5, true, "defects-set <node> <port> <inward|outward> <field> [<value>] [--restart|--no-restart]  |  defects-set <cable> <leftward|rightward> <field> [<value>]")),
+        ("history-start", ar(1, 1, false, "history-start <cow file>")),
+        ("history-del", ar(1, 1, false, "history-del <cow file> [--except]")),
+        ("history-set", ar(2, 3, true, "history-set <cow file> <field> [<value>]")),
+        ("history-export", ar(2, 2, false, "history-export <cow file> <variant name> [--force]")),
+        ("open", ar(1, 1, true, "open <absolute path>")),
+        ("new", ar(1, 1, true, "new <absolute path> [--save|--no-save]")),
+        ("save", ar(0, 0, false, "save")),
+        ("save-as", ar(1, 1, true, "save-as <absolute path>")),
+        ("close", ar(0, 0, false, "close [--save|--no-save]")),
+        ("notifications", ar(0, 0, false, "notifications [--since=<n>] [--clear]")),
+        ("log", ar(1, 2, false, "log <component> [<file>|--file=<file>] [--tail=<n>]")),
+        ("switch-info", ar(1, 2, false, "switch-info <switch> [<table>|--table=<table>]")),
+        ("report", ar(1, 1, false, "report <component> [--timeout=<s>]")),
+        ("exec", ar(2, 2, true, "exec <component> <command-line> [--timeout=<s>]")),
+        ("wait", ar(1, 1, false, "wait <component> (--state=on|off|sleeping | --ready) [--timeout=<s>]")),
+        ("wait-all", ar(0, 0, false, "wait-all --state=on|off|sleeping [--timeout=<s>]")),
+        ("quit", ar(0, 0, false, "quit")),
+    ];
+    for t in TRANSITIONS {
+        let s: &'static str = Box::leak(format!("{t} <component>").into_boxed_str());
+        v.push((t, ar(1, 1, false, s)));
+    }
+    for t in TRANSITIONS_ALL {
+        v.push((t, ar(0, 0, false, t)));
+    }
+    v
+}
+
+fn arity_table() -> &'static Vec<(&'static str, Arity)> {
+    static T: std::sync::OnceLock<Vec<(&'static str, Arity)>> = std::sync::OnceLock::new();
+    T.get_or_init(arities)
+}
+
+fn arity_of(verb: &str) -> Option<&'static Arity> {
+    arity_table()
+        .iter()
+        .find(|(v, _)| *v == verb)
+        .map(|(_, a)| a)
+}
+
+fn syntax_of(verb: &str) -> &'static str {
+    arity_of(verb).map(|a| a.syntax).unwrap_or("")
+}
+
+fn unknown_command(verb: &str) -> Reply {
+    let known: Vec<&str> = arity_table().iter().map(|(v, _)| *v).collect();
+    err(
+        "unknown_command",
+        format!(
+            "unknown command {}; known commands: {}",
+            q(verb),
+            known.join(", ")
+        ),
+    )
+}
+
+pub struct Request {
+    pub verb: String,
+    pub args: Vec<String>,
+    pub opts: Vec<(String, String)>,
+}
+
+impl Request {
+    fn opt(&self, k: &str) -> Option<&str> {
+        self.opts
+            .iter()
+            .find(|(a, _)| a == k)
+            .map(|(_, v)| v.as_str())
+    }
+    fn has(&self, k: &str) -> bool {
+        self.opt(k).is_some()
+    }
+    fn arg(&self, i: usize) -> String {
+        self.args.get(i).cloned().unwrap_or_default()
+    }
+    fn arg_opt(&self, i: usize) -> Option<String> {
+        self.args.get(i).cloned()
+    }
+}
+
+fn check_arity(verb: &str, args: Vec<String>) -> Result<Vec<String>, String> {
+    let Some(a) = arity_of(verb) else {
+        return Ok(args);
+    };
+    let n = args.len();
+    let plural = |k: usize| if k == 1 { "" } else { "s" };
+    if n < a.min {
+        return Err(format!(
+            "{verb} expects {} positional argument{}, got {n} — usage: {}",
+            a.min,
+            plural(a.min),
+            a.syntax
+        ));
+    }
+    if n <= a.max {
+        return Ok(args);
+    }
+    if a.free_tail {
+        let mut head: Vec<String> = args[..a.max - 1].to_vec();
+        head.push(args[a.max - 1..].join(" "));
+        return Ok(head);
+    }
+    if a.max == 0 {
+        return Err(format!(
+            "{verb} takes no positional argument, got {n} — usage: {}",
+            a.syntax
+        ));
+    }
+    Err(format!(
+        "{verb} accepts at most {} positional argument{}, got {n} — usage: {}",
+        a.max,
+        plural(a.max),
+        a.syntax
+    ))
+}
+
+pub fn parse_request(line: &str) -> Option<Result<Request, String>> {
+    let tokens: Vec<String> = line
+        .trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    let (verb, rest) = tokens.split_first()?;
+    let is_option = |t: &str| t.len() > 2 && t.starts_with("--");
+    let (before, after): (Vec<String>, Vec<String>) = match rest.iter().position(|t| t == "--") {
+        None => (rest.to_vec(), vec![]),
+        Some(i) => (rest[..i].to_vec(), rest[i + 1..].to_vec()),
+    };
+    let (opt_tokens, mut arg_tokens): (Vec<String>, Vec<String>) =
+        before.into_iter().partition(|t| is_option(t));
+    arg_tokens.extend(after);
+    Some(match check_arity(verb, arg_tokens) {
+        Err(d) => Err(d),
+        Ok(args) => Ok(Request {
+            verb: verb.clone(),
+            args,
+            opts: opt_tokens
+                .iter()
+                .map(|t| {
+                    let t = &t[2..];
+                    match t.find('=') {
+                        None => (t.to_string(), String::new()),
+                        Some(i) => (t[..i].to_string(), t[i + 1..].to_string()),
+                    }
+                })
+                .collect(),
+        }),
+    })
+}
+
+// ---- the server state --------------------------------------------------------------------
+
+pub struct Server {
+    pub state: Mutex<State>,
+    exec_counter: std::sync::atomic::AtomicU64,
+}
+
+pub enum After {
+    Continue,
+    Quit,
+}
+
+const DEFAULT_WAIT_TIMEOUT: f64 = 60.0;
+const DEFAULT_REPORT_TIMEOUT: f64 = 180.0;
+const DEFAULT_EXEC_TIMEOUT: f64 = 180.0;
+const MAX_JOURNAL_LINES: usize = 400;
+const MAX_JOURNAL_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_RC_BYTES: u64 = 1024 * 1024;
+
+impl Server {
+    pub fn new(state: State) -> Server {
+        Server {
+            state: Mutex::new(state),
+            exec_counter: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    fn st(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn dispatch(&self, line: &str) -> (Reply, After) {
+        let r = match parse_request(line) {
+            None => return (err("unknown_command", "empty request"), After::Continue),
+            Some(Err(d)) => return (bad(d), After::Continue),
+            Some(Ok(r)) => r,
+        };
+        let timeout = match r.opt("timeout") {
+            None => 5.0,
+            Some(s) => match ocaml::float_of_string_opt(s) {
+                Some(t) if t > 0.0 => t,
+                _ => {
+                    return (
+                        bad(format!(
+                            "--timeout expects a positive number of seconds, got {}",
+                            q(s)
+                        )),
+                        After::Continue,
+                    )
+                }
+            },
+        };
+        let reply = match r.verb.as_str() {
+            "status" => self.cmd_status(),
+            "ls" => self.cmd_ls(r.opt("kind"), r.opt("can")),
+            "can" => self.cmd_can(&r.arg(0)),
+            "add" => {
+                let extra: Vec<(String, String)> = r
+                    .opts
+                    .iter()
+                    .filter(|(k, _)| k != "timeout" && k != "ports")
+                    .cloned()
+                    .collect();
+                self.cmd_add(&r.arg(0), &r.arg(1), r.opt("ports"), extra)
+            }
+            "del" => self.cmd_del(&r.arg(0)),
+            "get" => self.cmd_get(&r.arg(0), r.arg_opt(1)),
+            "set" => self.cmd_set(&r.arg(0), &r.arg(1), &r.arg(2)),
+            "rename" => self.cmd_set(&r.arg(0), "name", &r.arg(1)),
+            "connect" => match r
+                .opts
+                .iter()
+                .find(|(k, _)| k != "timeout" && k != "crossover")
+            {
+                Some((k, _)) => bad(format!(
+                    "no option --{k} here; syntax: {}",
+                    syntax_of("connect")
+                )),
+                None => self.cmd_connect(&r.arg(0), &r.arg(1), &r.arg(2), r.has("crossover")),
+            },
+            "rc-get" | "rc-set" => self.cmd_rc(&r),
+            "ifconfig" | "defects" | "history" | "documents" => {
+                self.cmd_treeview(&r.verb, r.arg_opt(0))
+            }
+            "ifconfig-set" | "defects-set" => match (r.has("restart"), r.has("no-restart")) {
+                (true, true) => bad("--restart and --no-restart cannot be given together"),
+                (a, b) => {
+                    let restart = if a {
+                        Some(true)
+                    } else if b {
+                        Some(false)
+                    } else {
+                        None
+                    };
+                    if r.verb == "defects-set" {
+                        self.cmd_defects_set(&r.args, restart)
+                    } else {
+                        self.cmd_ifconfig_set(
+                            &r.arg(0),
+                            &r.arg(1),
+                            &r.arg(2),
+                            &r.arg_opt(3).unwrap_or_default(),
+                            restart,
+                        )
+                    }
+                }
+            },
+            "history-start" => self.cmd_history_start(&r.arg(0)),
+            "history-del" => self.cmd_history_del(&r.arg(0), r.has("except")),
+            "history-export" => self.cmd_history_export(&r.arg(0), &r.arg(1), r.has("force")),
+            "history-set" => {
+                self.cmd_history_set(&r.arg(0), &r.arg(1), &r.arg_opt(2).unwrap_or_default())
+            }
+            "open" => self.cmd_open(&r.arg(0)),
+            "new" | "close" => match (r.has("save"), r.has("no-save")) {
+                (true, true) => bad("--save and --no-save cannot be given together"),
+                (s, n) => {
+                    let policy = if s {
+                        Some(true)
+                    } else if n {
+                        Some(false)
+                    } else {
+                        None
+                    };
+                    if r.verb == "close" {
+                        self.cmd_close(policy)
+                    } else {
+                        self.cmd_new(policy, &r.arg(0), timeout)
+                    }
+                }
+            },
+            "save" => self.cmd_save(None),
+            "save-as" => self.cmd_save(Some(r.arg(0))),
+            "notifications" => self.cmd_notifications(r.opt("since"), r.has("clear")),
+            v if TRANSITIONS.contains(&v) => self.cmd_transition(v, &r.arg(0)),
+            v if TRANSITIONS_ALL.contains(&v) => self.cmd_transition_all(v),
+            "log" => match optional_choice(&r, "log", "file", "journal", &["timeout", "tail"]) {
+                Err(d) => bad(d),
+                Ok(file) => self.cmd_log(&r.arg(0), file, r.opt("tail")),
+            },
+            "switch-info" => {
+                match optional_choice(&r, "switch-info", "table", "table", &["timeout"]) {
+                    Err(d) => bad(d),
+                    Ok(table) => self.cmd_switch_info(&r.arg(0), table),
+                }
+            }
+            "report" => {
+                let wait = if r.has("timeout") {
+                    timeout
+                } else {
+                    DEFAULT_REPORT_TIMEOUT
+                };
+                self.cmd_report(&r.arg(0), wait)
+            }
+            "exec" => {
+                let ct = if r.has("timeout") {
+                    timeout
+                } else {
+                    DEFAULT_EXEC_TIMEOUT
+                };
+                match r.opts.iter().find(|(k, _)| k != "timeout") {
+                    Some((k, _)) => bad(format!(
+                        "no option --{k} here: exec takes only --timeout=<s>. An option meant for the command itself must come after a bare --, as in `exec {} -- ls --all'; without it, this channel would take --{k} for its own and run a mutilated command",
+                        r.arg(0)
+                    )),
+                    None => self.cmd_exec(&r.arg(0), &r.arg_opt(1).unwrap_or_default(), ct),
+                }
+            }
+            "wait" | "wait-all" => {
+                let wt = if r.has("timeout") {
+                    timeout
+                } else {
+                    DEFAULT_WAIT_TIMEOUT
+                };
+                let state = r.opt("state").map(String::from);
+                let ready = r.has("ready");
+                match (r.verb.as_str(), &state, ready) {
+                    (_, Some(_), true) => bad("--state and --ready cannot be given together: the first waits for the state Marionnet knows, the second for the signal the guest writes in its hostfs directory"),
+                    ("wait-all", _, true) => bad("--ready applies to one component at a time: wait <component> --ready"),
+                    ("wait", None, false) => bad(format!("wait expects --state or --ready — usage: {}", syntax_of("wait"))),
+                    ("wait", _, true) => self.cmd_wait_ready(&r.arg(0), wt),
+                    ("wait", _, false) => self.cmd_wait(&r.arg(0), state, wt),
+                    _ => self.cmd_wait_all(state, wt),
+                }
+            }
+            "help" => cmd_help(r.arg_opt(0)),
+            "quit" => {
+                return (
+                    ok(fields!["quitting" => J::B(true), "pid" => J::I(std::process::id() as i64)]),
+                    After::Quit,
+                )
+            }
+            v => unknown_command(v),
+        };
+        (reply, After::Continue)
+    }
+
+    // ---- status, listings -----------------------------------------------------------
+
+    fn cmd_status(&self) -> Reply {
+        let st = self.st();
+        ok(fields![
+            "active" => J::B(st.active()),
+            "file" => jopt(st.filename.as_ref().map(|f| f.display().to_string())),
+            "runnable" => J::B(st.runnable()),
+            "saved" => J::B(st.saved()),
+            "nodes" => J::I(st.net.nodes.len() as i64),
+            "exam" => J::B(false),
+            "pid" => J::I(std::process::id() as i64),
+        ])
+    }
+
+    fn cmd_ls(&self, kind: Option<&str>, can: Option<&str>) -> Reply {
+        if let Some(a) = can {
+            if !KNOWN_ACTIONS.contains(&a) {
+                return err(
+                    "unknown_can",
+                    format!(
+                        "no such action {} (expected one of: {})",
+                        q(a),
+                        KNOWN_ACTIONS.join(", ")
+                    ),
+                );
+            }
+        }
+        let st = self.st();
+        let es: Vec<Elig> = st
+            .net
+            .nodes
+            .iter()
+            .map(elig_node)
+            .filter(|e| kind.map(|k| e.kind == k).unwrap_or(true))
+            .filter(|e| can.map(|a| e.allowed().contains(&a)).unwrap_or(true))
+            .collect();
+        ok(fields![
+            "count" => J::I(es.len() as i64),
+            "nodes" => J::L(es.iter().map(|e| J::O(fields![
+                "name" => js(&e.name), "kind" => js(e.kind), "state" => js(e.state)
+            ])).collect()),
+        ])
+    }
+
+    fn cmd_can(&self, name: &str) -> Reply {
+        let st = self.st();
+        let es: Vec<Elig> = st
+            .net
+            .nodes
+            .iter()
+            .map(elig_node)
+            .chain(st.net.cables.iter().map(elig_cable))
+            .collect();
+        if name.is_empty() {
+            return ok(fields![
+                "count" => J::I(es.len() as i64),
+                "components" => J::L(es.iter().map(|e| J::O(e.fields())).collect()),
+            ]);
+        }
+        match es.iter().find(|e| e.name == name) {
+            Some(e) => ok(e.fields()),
+            None => err("unknown_node", format!("no component named {}", q(name))),
+        }
+    }
+
+    // ---- components ------------------------------------------------------------------
+
+    fn cmd_get(&self, name: &str, field: Option<String>) -> Reply {
+        let st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let Some((kind, fields)) = st.net.fields_of(name) else {
+            return unknown_node(name);
+        };
+        match field {
+            None => co_read(name, &kind, &fields),
+            Some(f) => match fields.iter().find(|(k, _)| *k == f) {
+                Some((k, v)) => co_read(name, &kind, &[(k.clone(), v.clone())]),
+                None => bad(format!(
+                    "no field {} on {} (kind {kind}); known fields: {}",
+                    q(&f),
+                    q(name),
+                    field_names(&fields)
+                )),
+            },
+        }
+    }
+
+    fn cmd_set(&self, name: &str, field: &str, value: &str) -> Reply {
+        let mut st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let Some((kind, fields)) = st.net.fields_of(name) else {
+            return unknown_node(name);
+        };
+        let Some(old) = fields
+            .iter()
+            .find(|(k, _)| k == field)
+            .map(|(_, v)| v.clone())
+        else {
+            return bad(format!(
+                "no field {} on {} (kind {kind}); known fields: {}",
+                q(field),
+                q(name),
+                field_names(&fields)
+            ));
+        };
+        if rc_file_fields(&fields).iter().any(|f| f == field) {
+            return bad(format!("the field {} names the file holding a startup configuration: writing it would replace the script by the content of another file. The script itself is written by rc-set; the neighbouring booleans (_active…) are ordinary fields", q(field)));
+        }
+        let node = st.net.node_index(name);
+        if field == "name" || field == "port_no" {
+            let Some(i) = node else {
+                return bad("a cable is not renamed in place: the GUI destroys it and creates it again (cable.ml:158-176). Use del + connect (§ 4.5)");
+            };
+            return set_structural(&mut st, i, &kind, field, value, &old);
+        }
+        let refusal = match (node, field) {
+            (Some(i), "kernel") => unsupported_kernel(&st.net, i, value),
+            (Some(i), "distrib") => {
+                unknown_distrib(&st.net, i, value).or_else(|| variant_lost(&st.net, i, value))
+            }
+            (Some(i), "variant") => unknown_variant(&st.net, i, value),
+            _ => None,
+        };
+        if let Some(d) = refusal {
+            return bad(d);
+        }
+        let r = match node {
+            Some(i) => st.net.eval_node_attr(i, field, value),
+            None => {
+                let c = st.net.cable_index(name).unwrap_or(0);
+                st.net.eval_cable_attr(c, field, value)
+            }
+        };
+        st.changed();
+        if let Err(e) = r {
+            return bad(format!(
+                "the model refused {} = {}: {e}",
+                q(field),
+                q(value)
+            ));
+        }
+        let mut adjusted = vec![];
+        if field == "distrib" {
+            if let Some(i) = node {
+                adjusted = st.net.adjust_kernel_after_distrib_change(i);
+            }
+        }
+        let new_name = if field == "name" { value } else { name };
+        let now = st
+            .net
+            .fields_of(new_name)
+            .and_then(|(_, fs)| fs.into_iter().find(|(k, _)| k == field).map(|(_, v)| v))
+            .unwrap_or_else(|| old.clone());
+        co_set(name, &kind, field, &old, &now, adjusted)
+    }
+
+    fn cmd_del(&self, name: &str) -> Reply {
+        let mut st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let Some((kind, _)) = st.net.fields_of(name) else {
+            return unknown_node(name);
+        };
+        let doomed = if st.net.node_index(name).is_some() {
+            st.net.cables_of(name)
+        } else {
+            vec![]
+        };
+        if st.net.node_index(name).is_some() {
+            st.net.destroy_node(name);
+        } else {
+            st.net.destroy_cable(name);
+        }
+        st.changed();
+        ok(fields![
+            "component" => js(name),
+            "kind" => js(kind),
+            "deleted" => J::B(true),
+            "cables_destroyed" => jlist_str(&doomed),
+        ])
+    }
+
+    fn cmd_add(
+        &self,
+        kind: &str,
+        name: &str,
+        ports: Option<&str>,
+        extra: Vec<(String, String)>,
+    ) -> Reply {
+        let ports = match ports {
+            None => None,
+            Some(s) => match ocaml::int_of_string_opt(s) {
+                Some(n) if n >= 0 => Some(n),
+                _ => {
+                    return bad(format!(
+                        "--ports expects a non-negative integer, got {}",
+                        q(s)
+                    ))
+                }
+            },
+        };
+        let mut st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        if st.net.name_exists(name) {
+            return bad(format!(
+                "the name {} is already used in this network",
+                q(name)
+            ));
+        }
+        let k = match kind {
+            "cable" => return bad(
+                "a cable is created by the connect command, which needs its two endpoints (§ 4.5)",
+            ),
+            _ => match Kind::of_name(kind) {
+                Some(k) => k,
+                None => {
+                    return bad(format!(
+                        "no such kind {}; known kinds: {}",
+                        q(kind),
+                        KNOWN_KINDS.join(", ")
+                    ))
+                }
+            },
+        };
+        let (min, max, _) = k.port_bounds();
+        if k == Kind::Cloud {
+            if ports.is_some() {
+                return bad(format!(
+                    "a {kind} has a fixed number of ports: --ports does not apply"
+                ));
+            }
+        } else if let Some(n) = ports {
+            if n > max {
+                return bad(format!("a {kind} cannot have more than {max} ports"));
+            }
+            if n < min {
+                return bad(format!("a {kind} cannot have fewer than {min} port(s): this is the minimum of this kind of component"));
+            }
+        }
+        st.changed();
+        let i = match st.net.new_node(k, name, ports) {
+            Ok(i) => i,
+            Err(e) => {
+                if st.net.node_index(name).is_some() {
+                    st.net.destroy_node(name);
+                }
+                return bad(format!("creating {} failed: {e}", q(name)));
+            }
+        };
+        let _ = i;
+        let fields = st.net.fields_of(name).map(|(_, f)| f).unwrap_or_default();
+        let rollback = |st: &mut State, d: String| -> Reply {
+            st.net.destroy_node(name);
+            bad(d)
+        };
+        let (distrib, others): (Vec<_>, Vec<_>) =
+            extra.into_iter().partition(|(k, _)| k == "distrib");
+        let extra_sorted: Vec<(String, String)> = distrib.into_iter().chain(others).collect();
+        let memory_given = extra_sorted.iter().any(|(k, _)| k == "memory");
+        for (k2, v) in &extra_sorted {
+            if !fields.iter().any(|(f, _)| f == k2) {
+                return rollback(
+                    &mut st,
+                    format!(
+                        "no field {} on a {kind}; known fields: {}",
+                        q(k2),
+                        field_names(&fields)
+                    ),
+                );
+            }
+            if k2 == "name" || k2 == "port_no" {
+                return rollback(&mut st, format!("the field {} cannot be set here: the name is the second argument of add, and the number of ports is --ports", q(k2)));
+            }
+            if rc_file_fields(&fields).contains(k2) {
+                return rollback(&mut st, format!("the field {} names the file holding a startup configuration; the script itself is written by rc-set", q(k2)));
+            }
+            let i = st.net.node_index(name).unwrap_or(0);
+            let refusal = match k2.as_str() {
+                "kernel" => unsupported_kernel(&st.net, i, v),
+                "distrib" => unknown_distrib(&st.net, i, v),
+                "variant" => unknown_variant(&st.net, i, v),
+                _ => None,
+            };
+            if let Some(d) = refusal {
+                return rollback(&mut st, d);
+            }
+            if let Err(e) = st.net.eval_node_attr(i, k2, v) {
+                return rollback(
+                    &mut st,
+                    format!("the model refused {} = {}: {e}", q(k2), q(v)),
+                );
+            }
+        }
+        if let Some(i) = st.net.node_index(name) {
+            st.net.adjust_kernel_after_distrib_change(i);
+            if !memory_given {
+                st.net.adjust_memory_to_distrib(i);
+            }
+        }
+        let fields = st.net.fields_of(name).map(|(_, f)| f).unwrap_or_default();
+        ok(fields![
+            "component" => js(name),
+            "kind" => js(kind),
+            "added" => J::B(true),
+            "fields" => jfields(&fields),
+            "omitted" => J::L(vec![]),
+        ])
+    }
+
+    fn cmd_connect(&self, name: &str, left: &str, right: &str, crossover: bool) -> Reply {
+        let endpoint = |s: &str| -> Result<(String, String), String> {
+            let malformed = || {
+                format!(
+                    "{} is not an endpoint: expected <node>:<port>, as in m1:eth0",
+                    q(s)
+                )
+            };
+            let i = s.find(':').ok_or_else(malformed)?;
+            let (n, p) = (&s[..i], &s[i + 1..]);
+            if n.is_empty() || p.is_empty() {
+                return Err(malformed());
+            }
+            Ok((n.to_string(), p.to_string()))
+        };
+        let l = match endpoint(left) {
+            Ok(x) => x,
+            Err(d) => return bad(d),
+        };
+        let r = match endpoint(right) {
+            Ok(x) => x,
+            Err(d) => return bad(d),
+        };
+        let mut st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        if !ocaml::identifierp(name, false) {
+            return bad(format!("{} is not a well-formed name: admissible characters are letters, digits and underscores", q(name)));
+        }
+        if st.net.name_exists(name) {
+            return bad(format!(
+                "the name {} is already used in this network",
+                q(name)
+            ));
+        }
+        for (node, port) in [&l, &r] {
+            let Some(i) = st.net.node_index(node) else {
+                return bad(format!("no node named {} in this network", q(node)));
+            };
+            let n = &st.net.nodes[i];
+            let ports = st.net.user_port_names(n);
+            let free = st.net.free_user_port_names(n);
+            if !ports.contains(port) {
+                return bad(format!(
+                    "node {} has no port {}; its ports are: {}",
+                    q(node),
+                    q(port),
+                    ports.join(", ")
+                ));
+            }
+            if !free.contains(port) {
+                return bad(format!(
+                    "port {node}:{port} is already taken by a cable; free ports of {}: {}",
+                    q(node),
+                    if free.is_empty() {
+                        "none".to_string()
+                    } else {
+                        free.join(", ")
+                    }
+                ));
+            }
+        }
+        if l == r {
+            return bad(format!("a cable cannot have both ends on {}:{}", l.0, l.1));
+        }
+        st.changed();
+        match st
+            .net
+            .new_cable(name, crossover, (&l.0, &l.1), (&r.0, &r.1))
+        {
+            Err(e) => bad(format!("connecting {} failed: {e}", q(name))),
+            Ok(c) => {
+                let correct = st.net.cable_is_correct(&st.net.cables[c]);
+                let fields = st.net.fields_of(name).map(|(_, f)| f).unwrap_or_default();
+                ok(fields![
+                    "component" => js(name),
+                    "kind" => js("cable"),
+                    "added" => J::B(true),
+                    "fields" => jfields(&fields),
+                    "omitted" => J::L(vec![]),
+                    "correct" => J::B(correct),
+                ])
+            }
+        }
+    }
+
+    // ---- startup configurations --------------------------------------------------------
+
+    fn cmd_rc(&self, r: &Request) -> Reply {
+        let is_get = r.verb == "rc-get";
+        let allowed: &[&str] = if is_get {
+            &["timeout", "field"]
+        } else {
+            &[
+                "timeout",
+                "field",
+                "from",
+                "enable",
+                "disable",
+                "select",
+                "unselect",
+                "terminal",
+                "no-terminal",
+            ]
+        };
+        let field = match (r.opt("field"), if is_get { r.arg_opt(1) } else { None }) {
+            (Some(_), Some(_)) => {
+                return bad(
+                    "the field is given twice (positional argument and --field): give it once",
+                )
+            }
+            (Some(f), None) => Some(f.to_string()),
+            (None, f) => f,
+        };
+        if let Some((k, _)) = r.opts.iter().find(|(k, _)| !allowed.contains(&k.as_str())) {
+            return bad(format!(
+                "no option --{k} here{}; syntax: {}",
+                if is_get {
+                    ""
+                } else {
+                    " (a one-line content cannot hold a word starting with --: use --from=<file>)"
+                },
+                syntax_of(&r.verb)
+            ));
+        }
+        if is_get {
+            return self.cmd_rc_get(&r.arg(0), field);
+        }
+        let flag = |yes: &str, no: &str| match (r.has(yes), r.has(no)) {
+            (true, true) => Err(format!("--{yes} and --{no} cannot be given together")),
+            (true, false) => Ok(Some(true)),
+            (false, true) => Ok(Some(false)),
+            (false, false) => Ok(None),
+        };
+        let (enable, select, terminal) = match (
+            flag("enable", "disable"),
+            flag("select", "unselect"),
+            flag("terminal", "no-terminal"),
+        ) {
+            (Err(d), _, _) | (_, Err(d), _) | (_, _, Err(d)) => return bad(d),
+            (Ok(a), Ok(b), Ok(c)) => (a, b, c),
+        };
+        self.cmd_rc_set(
+            &r.arg(0),
+            field,
+            r.opt("from"),
+            r.arg_opt(1),
+            enable,
+            select,
+            terminal,
+        )
+    }
+
+    fn cmd_rc_get(&self, name: &str, field: Option<String>) -> Reply {
+        let st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let Some((kind, fields)) = st.net.fields_of(name) else {
+            return unknown_node(name);
+        };
+        let target = match rc_target_of(&kind, name, field.as_deref(), &fields) {
+            Ok(t) => t,
+            Err(d) => return bad(d),
+        };
+        let contents = rc_contents_of(&st.net, name);
+        let ((enabled, content), service) = rc_state_of(&target, &contents, &fields);
+        let mut f = fields![
+            "component" => js(name),
+            "kind" => js(&kind),
+            "field" => js(&target.public),
+            "enabled" => J::B(enabled),
+            "content" => js(&content),
+            "bytes" => J::I(ocaml::bytes_of_str(&content).len() as i64),
+        ];
+        f.extend(rc_service_fields(None, service));
+        f.extend(fields![
+            "available" => jlist_str(&rc_targets(&fields).iter().map(|t| t.public.clone()).collect::<Vec<_>>()),
+            "hostfs" => jopt(hostfs_of(&st.net, name)),
+        ]);
+        ok(f)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cmd_rc_set(
+        &self,
+        name: &str,
+        field: Option<String>,
+        from: Option<&str>,
+        inline: Option<String>,
+        enable: Option<bool>,
+        select: Option<bool>,
+        terminal: Option<bool>,
+    ) -> Reply {
+        let asked: Result<Option<String>, String> = match (from, &inline) {
+            (Some(_), Some(_)) => {
+                Err("--from=<file> and an inline content cannot be given together".into())
+            }
+            (Some(p), None) => rc_content_of_file(p).map(Some),
+            (None, Some(s)) => Ok(Some(s.clone())),
+            (None, None) => Ok(None),
+        };
+        let asked = asked.and_then(|c| match c {
+            None if enable.is_none() && select.is_none() && terminal.is_none() => Err("nothing to do: give a content (--from=<file> or an inline one) or a flag (--enable|--disable, --select|--unselect, --terminal|--no-terminal)".to_string()),
+            None => Ok(None),
+            Some(c) => {
+                if ocaml::is_valid_utf8(&c) {
+                    Ok(Some(c))
+                } else {
+                    Err("the content is not valid UTF-8: this channel answers in JSON, and rc-get could not serve it back on a line".to_string())
+                }
+            }
+        });
+        let content = match asked {
+            Ok(c) => c,
+            Err(d) => return bad(d),
+        };
+        let mut st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let Some((kind, fields)) = st.net.fields_of(name) else {
+            return unknown_node(name);
+        };
+        let target = match rc_target_of(&kind, name, field.as_deref(), &fields) {
+            Ok(t) => t,
+            Err(d) => return bad(d),
+        };
+        let contents = rc_contents_of(&st.net, name);
+        let before = rc_state_of(&target, &contents, &fields);
+        if !target.service && (select.is_some() || terminal.is_some()) {
+            return bad(format!("--select/--unselect and --terminal/--no-terminal apply to a service startup configuration (a Quagga tab of a router); {} is a plain one", q(&target.public)));
+        }
+        let ((was_enabled, was_content), before_service) = before.clone();
+        let new_content = content.clone().unwrap_or_else(|| was_content.clone());
+        let new_enabled = enable.unwrap_or(if content.is_some() { true } else { was_enabled });
+        let after_service = before_service.map(|(s, t)| {
+            (
+                select.unwrap_or(if content.is_some() { true } else { s }),
+                terminal.unwrap_or(t),
+            )
+        });
+        let mut writes: Vec<(String, String)> = vec![];
+        let flag = |w: &mut Vec<(String, String)>, suffix: &str, was: bool, now: bool| {
+            if was != now {
+                w.push((
+                    format!("{}{suffix}", target.stem),
+                    ocaml::string_of_bool(now),
+                ));
+            }
+        };
+        flag(&mut writes, "_active", was_enabled, new_enabled);
+        if let (Some((bs, bt)), Some((a_s, a_t))) = (before_service, after_service) {
+            flag(&mut writes, "_selected", bs, a_s);
+            flag(&mut writes, "_terminal", bt, a_t);
+        }
+        let content_write = if new_content == was_content {
+            None
+        } else {
+            rc_basename(&target, &fields)
+        };
+        let hostfs = hostfs_of(&st.net, name);
+        if writes.is_empty() && content_write.is_none() {
+            return co_rc_set(name, &kind, &target.public, &before, &before, hostfs);
+        }
+        let i = st.net.node_index(name);
+        let mut failure: Option<Exn> = None;
+        if let Some(i) = i {
+            for (k, v) in &writes {
+                if let Err(e) = st.net.eval_node_attr(i, k, v) {
+                    failure = Some(e);
+                    break;
+                }
+            }
+            if failure.is_none() {
+                if let Some(b) = &content_write {
+                    if !set_rc_content(&mut st.net, i, b, &new_content) {
+                        failure = Some(Exn::Failure(format!(
+                            "the component does not own the file {} the forest attributes to it",
+                            q(b)
+                        )));
+                    }
+                }
+            }
+        }
+        st.changed();
+        if let Some(e) = failure {
+            return bad(format!(
+                "the model refused the startup configuration {}: {e}",
+                q(&target.public)
+            ));
+        }
+        let (_, fields2) = st.net.fields_of(name).unwrap_or_default();
+        let contents2 = rc_contents_of(&st.net, name);
+        let after = rc_state_of(&target, &contents2, &fields2);
+        co_rc_set(name, &kind, &target.public, &before, &after, hostfs)
+    }
+
+    // ---- treeviews ---------------------------------------------------------------------
+
+    fn cmd_treeview(&self, which: &str, name: Option<String>) -> Reply {
+        let st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let tv = treeview_of(&st.net, which);
+        let headers = tv.visible_headers();
+        let slugs: Vec<String> = tv
+            .editable_headers()
+            .iter()
+            .map(|h| slug_of_header(h))
+            .collect();
+        let roots: Vec<&Row> = match &name {
+            None => tv.rows.iter().collect(),
+            Some(w) => {
+                let kept: Vec<&Row> = tv
+                    .rows
+                    .iter()
+                    .filter(|r| r.name() == Some(w.as_str()))
+                    .collect();
+                if kept.is_empty() {
+                    let mut names: Vec<String> = tv
+                        .rows
+                        .iter()
+                        .filter_map(|r| r.name().map(String::from))
+                        .collect();
+                    names.sort();
+                    names.dedup();
+                    return err(
+                        "unknown_node",
+                        format!(
+                            "no row named {} in the {which} treeview; known: {}",
+                            q(w),
+                            names.join(", ")
+                        ),
+                    );
+                }
+                kept
+            }
+        };
+        ok(fields![
+            "treeview" => js(which),
+            "columns" => jlist_str(&headers),
+            "slugs" => jlist_str(&slugs),
+            "count" => J::I(roots.len() as i64),
+            "rows" => J::L(roots.iter().map(|r| json_of_row(r, &headers)).collect()),
+        ])
+    }
+
+    fn cmd_ifconfig_set(
+        &self,
+        node: &str,
+        port: &str,
+        field: &str,
+        value: &str,
+        _restart: Option<bool>,
+    ) -> Reply {
+        let mut st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let tv = &st.net.ifconfig;
+        let Some(dev) = tv.root(node) else {
+            let mut names: Vec<String> = tv
+                .rows
+                .iter()
+                .filter_map(|r| r.name().map(String::from))
+                .collect();
+            names.sort();
+            names.dedup();
+            return err(
+                "unknown_node",
+                format!(
+                    "no row named {} in the ifconfig treeview; addressable components: {}",
+                    q(node),
+                    names.join(", ")
+                ),
+            );
+        };
+        let Some(port_row) = dev
+            .children
+            .iter()
+            .find(|r| r.name() == Some(port))
+            .cloned()
+        else {
+            let names: Vec<String> = dev
+                .children
+                .iter()
+                .filter_map(|r| r.name().map(String::from))
+                .collect();
+            return err(
+                "unknown_port",
+                format!(
+                    "{} has no port named {}; its ports are: {}",
+                    q(node),
+                    q(port),
+                    names.join(", ")
+                ),
+            );
+        };
+        let headers = tv.editable_headers();
+        let Some(header) = headers.iter().find(|h| slug_of_header(h) == field).copied() else {
+            let slugs: Vec<String> = headers.iter().map(|h| slug_of_header(h)).collect();
+            return err(
+                "unknown_field",
+                format!(
+                    "no writable field {} in ifconfig; writable fields: {}",
+                    q(field),
+                    slugs.join(", ")
+                ),
+            );
+        };
+        let old = port_row.str(header);
+        if value == old {
+            return if_written(node, port, header, &old, &old);
+        }
+        let mut new_row = port_row.clone();
+        new_row.set(header, Item::Str(value.into()));
+        if let Some(v) = tv.constraints_verdict(&new_row) {
+            return verdict_reply(v, value);
+        }
+        st.net
+            .ifconfig
+            .set_field(&port_row.id, header, Item::Str(value.into()));
+        st.changed();
+        let written = st.net.ifconfig.field(&port_row.id, header);
+        if_written(node, port, header, &old, &written)
+    }
+
+    fn cmd_defects_set(&self, args: &[String], restart: Option<bool>) -> Reply {
+        let target = args.first().cloned().unwrap_or_default();
+        let mut st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let tv = &st.net.defects;
+        let Some(root) = tv.root(&target).cloned() else {
+            let mut names: Vec<String> = tv
+                .rows
+                .iter()
+                .filter_map(|r| r.name().map(String::from))
+                .collect();
+            names.sort();
+            names.dedup();
+            return err(
+                "unknown_target",
+                format!(
+                    "no row named {} in the defects treeview; known: {}",
+                    q(&target),
+                    names.join(", ")
+                ),
+            );
+        };
+        let is_cable = matches!(
+            root.icon("Type").as_str(),
+            "straight-cable" | "crossover-cable"
+        );
+        let shape: Result<(Option<String>, String, String, String), String> = match (is_cable, args.len()) {
+            (true, 3) => Ok((None, args[1].clone(), args[2].clone(), String::new())),
+            (true, 4) => Ok((None, args[1].clone(), args[2].clone(), args[3].clone())),
+            (true, _) => Err(format!("{} is a cable, whose entry has no ports — usage: defects-set <cable> <leftward|rightward> <field> [<value>]", q(&target))),
+            (false, 4) => Ok((Some(args[1].clone()), args[2].clone(), args[3].clone(), String::new())),
+            (false, 5) => Ok((Some(args[1].clone()), args[2].clone(), args[3].clone(), args[4].clone())),
+            (false, _) => Err(format!("{} is a node, whose entry has one level per port — usage: defects-set <node> <port> <inward|outward> <field> [<value>] [--restart|--no-restart]", q(&target))),
+        };
+        let (port, direction, field, value) = match shape {
+            Err(d) => return bad(d),
+            Ok(_) if is_cable && restart.is_some() => {
+                return bad(format!("{} is a cable: it is reconnected right away, as the GUI does, so neither --restart nor --no-restart applies here", q(&target)))
+            }
+            Ok(s) => s,
+        };
+        let directions: Vec<Row> = match &port {
+            None => root.children.clone(),
+            Some(p) => match root.children.iter().find(|r| r.name() == Some(p.as_str())) {
+                None => {
+                    let names: Vec<String> = root
+                        .children
+                        .iter()
+                        .filter_map(|r| r.name().map(String::from))
+                        .collect();
+                    return err(
+                        "unknown_port",
+                        format!(
+                            "{} has no port named {}; its ports are: {}",
+                            q(&target),
+                            q(p),
+                            names.join(", ")
+                        ),
+                    );
+                }
+                Some(pr) => pr.children.clone(),
+            },
+        };
+        let Some(drow) = directions
+            .iter()
+            .find(|r| r.icon("Type") == direction)
+            .cloned()
+        else {
+            let names: Vec<String> = directions.iter().map(|r| r.icon("Type")).collect();
+            return err(
+                "unknown_direction",
+                format!("no such direction here; available: {}", names.join(", ")),
+            );
+        };
+        let headers = tv.editable_headers();
+        let Some(header) = headers.iter().find(|h| slug_of_header(h) == field).copied() else {
+            let slugs: Vec<String> = headers.iter().map(|h| slug_of_header(h)).collect();
+            return err(
+                "unknown_field",
+                format!(
+                    "no writable field in defects; writable fields: {}",
+                    slugs.join(", ")
+                ),
+            );
+        };
+        let old = drow.str(header);
+        let applied_key = if is_cable { "reconnected" } else { "restarted" };
+        let written = |new: &str, adjusted: J, warning: J, applied: bool| {
+            ok(fields![
+                "target" => js(&target),
+                "port" => jopt(port.clone()),
+                "direction" => js(&direction),
+                "field" => js(header),
+                "old" => js(&old),
+                "new" => js(new),
+                "changed" => J::B(old != new),
+                "adjusted" => adjusted,
+                "warning" => warning,
+                applied_key => J::B(applied),
+            ])
+        };
+        if value == old {
+            return written(&old, J::Null, J::Null, false);
+        }
+        let mut new_row = drow.clone();
+        new_row.set(header, Item::Str(value.clone()));
+        if let Some(v) = tv.constraints_verdict(&new_row) {
+            return verdict_reply(v, &value);
+        }
+        st.net
+            .defects
+            .set_field(&drow.id, header, Item::Str(value.clone()));
+        let (adjusted, warning) =
+            defects_edit_side_effects(&mut st.net.defects, &drow.id, header, &value);
+        st.changed();
+        let applied = if is_cable {
+            match st.net.cable_index(&target) {
+                Some(c) if !st.net.cables[c].reconnection_in_flight() => {
+                    st.net.cables[c].reconnect_at = Some(now() + RECONNECTION_DELAY);
+                    true
+                }
+                _ => false,
+            }
+        } else {
+            false
+        };
+        let now_v = st.net.defects.field(&drow.id, header);
+        let adjusted = match adjusted {
+            None => J::Null,
+            Some((h, _)) => J::O(fields![
+                "field" => js(slug_of_header(&h)),
+                "new" => js(st.net.defects.field(&drow.id, &h)),
+            ]),
+        };
+        written(&now_v, adjusted, jopt(warning), applied)
+    }
+
+    // ---- history -----------------------------------------------------------------------
+
+    fn history_row(&self, st: &State, cow: &str) -> Result<(String, String), Reply> {
+        if !st.active() {
+            return Err(no_project());
+        }
+        let base = Path::new(cow)
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let rows: Vec<&Row> = st
+            .net
+            .history
+            .all_rows()
+            .into_iter()
+            .filter(|r| r.str("File name") == base)
+            .collect();
+        match rows.as_slice() {
+            [r] => Ok((r.id.clone(), r.name().unwrap_or("").to_string())),
+            _ => {
+                let mut files: Vec<String> = st
+                    .net
+                    .history
+                    .all_rows()
+                    .iter()
+                    .map(|r| r.str("File name"))
+                    .collect();
+                files.sort();
+                files.dedup();
+                Err(err("unknown_state", format!("no state {} in the history treeview; a state is named by its cow file, and these exist: {}", q(cow), files.join(", "))))
+            }
+        }
+    }
+
+    fn cmd_history_start(&self, cow: &str) -> Reply {
+        let st = self.st();
+        let (_, name) = match self.history_row(&st, cow) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        if st.net.node_index(&name).is_none() {
+            return err(
+                "unknown_node",
+                format!(
+                    "the history row belongs to {}, which is not in the network",
+                    q(&name)
+                ),
+            );
+        }
+        not_simulated(&name)
+    }
+
+    fn cmd_history_del(&self, cow: &str, except: bool) -> Reply {
+        let mut st = self.st();
+        let (id, name) = match self.history_row(&st, cow) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        let count = st.net.history_row_ids_of(&name).len();
+        if count <= 1 {
+            return err(
+                "forbidden_transition",
+                format!(
+                    "{} has a single state: the GUI does not offer to delete it either",
+                    q(&name)
+                ),
+            );
+        }
+        let before: Vec<String> = all_cows(&st.net.history);
+        remove_history_state(&mut st.net, &id, &name, except);
+        let after = all_cows(&st.net.history);
+        st.changed();
+        let removed: Vec<String> = before.into_iter().filter(|f| !after.contains(f)).collect();
+        ok(fields![
+            "node" => js(&name),
+            "removed" => jlist_str(&removed),
+            "count" => J::I(removed.len() as i64),
+        ])
+    }
+
+    fn cmd_history_export(&self, cow: &str, variant: &str, force: bool) -> Reply {
+        let st = self.st();
+        let (id, name) = match self.history_row(&st, cow) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        if !ocaml::identifierp(variant, true) {
+            return err("constraint_violated", format!("{} is not a variant name: it must begin with a letter and hold only letters, digits, dashes and underscores (the GUI dialog refuses it too)", q(variant)));
+        }
+        let Some(i) = st.net.node_index(&name) else {
+            return err(
+                "unknown_node",
+                format!(
+                    "the history row belongs to {}, which is not in the network",
+                    q(&name)
+                ),
+            );
+        };
+        let n = &st.net.nodes[i];
+        let inst = st.net.installations(n.kind);
+        let fs_path = inst
+            .path_of(&n.epithet)
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let variant_dir = PathBuf::from(format!("{}_variants", fs_path.display()));
+        let target = variant_dir.join(variant);
+        let cow_full = st
+            .net
+            .states_dir()
+            .join(st.net.history.field(&id, "File name"));
+        if target.exists() && !force {
+            return err(
+                "constraint_violated",
+                format!("a variant named {variant} already exists here"),
+            );
+        }
+        if !cow_full.exists() {
+            return err(
+                "constraint_violated",
+                format!(
+                    "the state file {} does not exist (was this machine ever started?)",
+                    cow_full.display()
+                ),
+            );
+        }
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "(mkdir -p '{}' && cp --sparse=always '{}' '{}')",
+                variant_dir.display(),
+                cow_full.display(),
+                target.display()
+            ))
+            .status();
+        match status {
+            Ok(s) if s.success() => {
+                let bytes = std::fs::metadata(&target)
+                    .map(|m| m.len() as i64)
+                    .unwrap_or(0);
+                ok(fields![
+                    "node" => js(&name),
+                    "state" => js(cow),
+                    "variant" => js(variant),
+                    "path" => js(target.display().to_string()),
+                    "bytes" => J::I(bytes),
+                ])
+            }
+            _ => err("constraint_violated", "the copy failed (Failure(\"cp\"))"),
+        }
+    }
+
+    fn cmd_history_set(&self, cow: &str, field: &str, value: &str) -> Reply {
+        let mut st = self.st();
+        let (id, _) = match self.history_row(&st, cow) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        let headers = st.net.history.editable_headers();
+        let Some(header) = headers.iter().find(|h| slug_of_header(h) == field).copied() else {
+            let slugs: Vec<String> = headers.iter().map(|h| slug_of_header(h)).collect();
+            return err(
+                "unknown_field",
+                format!(
+                    "no writable field {} in history; writable fields: {}",
+                    q(field),
+                    slugs.join(", ")
+                ),
+            );
+        };
+        let old = st.net.history.field(&id, header);
+        let reply = |old: &str, new: &str| {
+            ok(fields![
+                "state" => js(cow), "field" => js(header), "old" => js(old),
+                "new" => js(new), "changed" => J::B(old != new),
+            ])
+        };
+        if value == old {
+            return reply(&old, &old);
+        }
+        st.net
+            .history
+            .set_field(&id, header, Item::Str(value.into()));
+        st.changed();
+        let written = st.net.history.field(&id, header);
+        reply(&old, &written)
+    }
+
+    // ---- projects ----------------------------------------------------------------------
+
+    fn cmd_open(&self, filename: &str) -> Reply {
+        if filename.is_empty() {
+            return bad("open expects a file name");
+        }
+        if !filename.starts_with('/') {
+            return bad(format!(
+                "an absolute path is required (got {})",
+                q(filename)
+            ));
+        }
+        if !Path::new(filename).exists() {
+            return bad(format!("no such file: {}", q(filename)));
+        }
+        let mut st = self.st();
+        let since = st.notes.last_seq;
+        st.open_project(Path::new(filename));
+        let extra = fields!["notifications" => jnotifications(&st.notes.since(since))];
+        let actual = st.filename.as_ref().map(|f| f.display().to_string());
+        match (st.active(), actual) {
+            (true, Some(f)) if f == filename && st.saved() => {
+                let mut fs = fields![
+                    "file" => js(&f),
+                    "nodes" => J::I(st.net.nodes.len() as i64),
+                    "runnable" => J::B(st.runnable()),
+                ];
+                fs.extend(extra);
+                ok(fs)
+            }
+            (true, Some(f)) if f == filename => err_with("internal", format!("loading {} did not complete: the project is flagged as unsaved right after opening (malformed file? see the log)", q(filename)), extra),
+            (true, Some(f)) => err_with("internal", format!("the active project is still {}: loading {} failed (see the log)", q(&f), q(filename)), extra),
+            _ => err_with("internal", format!("no active project after opening {} (see the log)", q(filename)), extra),
+        }
+    }
+
+    /// Leave the current project as `close` and `new` do. `Ok(None)`: none was open.
+    fn leave(
+        &self,
+        st: &mut State,
+        policy: Option<bool>,
+        since: i64,
+    ) -> Result<Option<bool>, Reply> {
+        let extra = |st: &State| fields!["notifications" => jnotifications(&st.notes.since(since))];
+        if !st.active() {
+            return Ok(None);
+        }
+        if policy.is_none() && !st.saved() {
+            return Err(err_with("unsaved_changes", "the project has unsaved changes: pass --save or --no-save to say what to do with them", extra(st)));
+        }
+        let want_save = policy == Some(true);
+        if want_save && (st.save_project(None).is_err() || !st.saved()) {
+            return Err(err_with(
+                "internal",
+                "saving the project failed: nothing was closed (see the log and the notifications)",
+                extra(st),
+            ));
+        }
+        st.close();
+        Ok(Some(want_save))
+    }
+
+    fn cmd_close(&self, policy: Option<bool>) -> Reply {
+        let mut st = self.st();
+        let since = st.notes.last_seq;
+        match self.leave(&mut st, policy, since) {
+            Err(r) => r,
+            Ok(None) => err_with(
+                "no_active_project",
+                "no project is open",
+                fields!["notifications" => jnotifications(&st.notes.since(since))],
+            ),
+            Ok(Some(saved)) => ok(fields![
+                "closed" => J::B(true),
+                "saved" => J::B(saved),
+                "notifications" => jnotifications(&st.notes.since(since)),
+            ]),
+        }
+    }
+
+    fn cmd_new(&self, policy: Option<bool>, filename: &str, _timeout: f64) -> Reply {
+        if !filename.starts_with('/') {
+            return bad(format!(
+                "an absolute path is required (got {})",
+                q(filename)
+            ));
+        }
+        let t0 = now();
+        let mut st = self.st();
+        let since = st.notes.last_seq;
+        if let Err(r) = self.leave(&mut st, policy, since) {
+            return r;
+        }
+        st.new_project(Path::new(filename));
+        ok(fields![
+            "file" => js(filename),
+            "created" => J::B(true),
+            "waited" => J::F(now() - t0),
+            "notifications" => jnotifications(&st.notes.since(since)),
+        ])
+    }
+
+    fn cmd_save(&self, filename: Option<String>) -> Reply {
+        if let Some(f) = &filename {
+            if !f.starts_with('/') {
+                return bad(format!("an absolute path is required (got {})", q(f)));
+            }
+        }
+        let mut st = self.st();
+        let since = st.notes.last_seq;
+        let extra = |st: &State| fields!["notifications" => jnotifications(&st.notes.since(since))];
+        if !st.active() {
+            let e = extra(&st);
+            return err_with("no_active_project", "no project is open", e);
+        }
+        if let Err(e) = st.save_project(filename.as_deref().map(Path::new)) {
+            let x = extra(&st);
+            return err_with("internal", e, x);
+        }
+        if st.saved() {
+            let mut f = fields![
+                "saved" => J::B(true),
+                "file" => jopt(st.filename.as_ref().map(|f| f.display().to_string())),
+            ];
+            f.extend(extra(&st));
+            ok(f)
+        } else {
+            let x = extra(&st);
+            err_with(
+                "internal",
+                "saving the project failed (see the log and the notifications)",
+                x,
+            )
+        }
+    }
+
+    fn cmd_notifications(&self, since: Option<&str>, clear: bool) -> Reply {
+        let raw = since.unwrap_or("");
+        let since = match since {
+            None => Some(0),
+            Some(s) => ocaml::int_of_string_opt(s),
+        };
+        let Some(since) = since else {
+            return bad(format!(
+                "--since expects an integer sequence number, got {}",
+                q(raw)
+            ));
+        };
+        let mut st = self.st();
+        let ns = st.notes.since(since);
+        if clear {
+            st.notes.clear();
+        }
+        ok(fields![
+            "enabled" => J::B(true),
+            "count" => J::I(ns.len() as i64),
+            "last_seq" => J::I(st.notes.last_seq),
+            "notifications" => jnotifications(&ns),
+        ])
+    }
+
+    // ---- life cycle --------------------------------------------------------------------
+
+    fn cmd_transition(&self, action: &str, name: &str) -> Reply {
+        if name.is_empty() {
+            return bad(format!("{action} expects the name of a component"));
+        }
+        let st = self.st();
+        if let Some(i) = st.net.node_index(name) {
+            let n = &st.net.nodes[i];
+            let state = n.state.script_name();
+            return match action {
+                "start" => not_simulated(name),
+                _ => err(
+                    "forbidden_transition",
+                    format!("{} cannot {action} from state {}", q(name), q(state)),
+                ),
+            };
+        }
+        if let Some(c) = st.net.cable_index(name) {
+            let connected = st.net.cables[c].is_connected();
+            return match action {
+                "suspend" | "resume" => {
+                    let can = if action == "suspend" {
+                        connected
+                    } else {
+                        !connected
+                    };
+                    if can {
+                        not_simulated(name)
+                    } else {
+                        err(
+                            "forbidden_transition",
+                            format!("{} cannot {action} from state {}", q(name), q("off")),
+                        )
+                    }
+                }
+                _ => bad(format!(
+                    "the action {} does not apply to {} (kind cable)",
+                    q(action),
+                    q(name)
+                )),
+            };
+        }
+        err("unknown_node", format!("no component named {}", q(name)))
+    }
+
+    fn cmd_transition_all(&self, action: &str) -> Reply {
+        let st = self.st();
+        let selected = if action == "start-all" {
+            st.net.nodes.len()
+        } else {
+            0
+        };
+        if selected > 0 {
+            return not_simulated("start-all");
+        }
+        ok(fields![
+            "action" => js(action),
+            "accepted" => J::B(true),
+            "count" => J::I(selected as i64),
+        ])
+    }
+
+    fn state_of(&self, name: &str) -> Option<String> {
+        let st = self.st();
+        if let Some(i) = st.net.node_index(name) {
+            return Some(st.net.nodes[i].state.script_name().to_string());
+        }
+        st.net.cable_index(name).map(|_| "off".to_string())
+    }
+
+    fn cmd_wait(&self, name: &str, state: Option<String>, wait_timeout: f64) -> Reply {
+        let target = match check_state(state.as_deref()) {
+            Ok(s) => s,
+            Err(d) => return bad(d),
+        };
+        if name.is_empty() {
+            return bad("wait expects the name of a component");
+        }
+        let t0 = now();
+        loop {
+            let v = self.state_of(name);
+            let elapsed = now() - t0;
+            match &v {
+                None => return err("unknown_node", format!("no component named {}", q(name))),
+                Some(s) if *s == target => {
+                    return ok(fields![
+                        "component" => js(name), "state" => js(s), "waited" => J::F(elapsed),
+                    ])
+                }
+                Some(s) => {
+                    if now() >= t0 + wait_timeout {
+                        return err(
+                            "timeout",
+                            format!(
+                                "{} was still {} after {elapsed:.1}s (expected {})",
+                                q(name),
+                                q(s),
+                                q(&target)
+                            ),
+                        );
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn cmd_wait_all(&self, state: Option<String>, wait_timeout: f64) -> Reply {
+        let target = match check_state(state.as_deref()) {
+            Ok(s) => s,
+            Err(d) => return bad(d),
+        };
+        let t0 = now();
+        loop {
+            let l: Vec<(String, String)> = {
+                let st = self.st();
+                st.net
+                    .nodes
+                    .iter()
+                    .map(|n| (n.name.clone(), n.state.script_name().to_string()))
+                    .collect()
+            };
+            let pending: Vec<&(String, String)> = l.iter().filter(|(_, s)| *s != target).collect();
+            let elapsed = now() - t0;
+            if pending.is_empty() {
+                return ok(fields![
+                    "state" => js(&target), "count" => J::I(l.len() as i64), "waited" => J::F(elapsed),
+                ]);
+            }
+            if now() >= t0 + wait_timeout {
+                return err_with(
+                    "timeout",
+                    format!(
+                        "{} of {} nodes were still not {} after {elapsed:.1}s",
+                        pending.len(),
+                        l.len(),
+                        q(&target)
+                    ),
+                    fields!["pending" => J::L(pending.iter().map(|(n, s)| J::O(fields!["name" => js(n), "state" => js(s)])).collect())],
+                );
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    fn cmd_wait_ready(&self, name: &str, wait_timeout: f64) -> Reply {
+        if name.is_empty() {
+            return bad("wait expects the name of a component");
+        }
+        let t0 = now();
+        loop {
+            let probe = {
+                let st = self.st();
+                match st.net.node_index(name) {
+                    Some(i) => {
+                        let n = &st.net.nodes[i];
+                        if n.kind.is_vm() {
+                            Some((
+                                Some(st.net.hostfs_of(name)),
+                                n.state.script_name().to_string(),
+                            ))
+                        } else {
+                            Some((None, n.state.script_name().to_string()))
+                        }
+                    }
+                    None => st.net.cable_index(name).map(|_| (None, "off".to_string())),
+                }
+            };
+            let elapsed = now() - t0;
+            match probe {
+                None => return err("unknown_node", format!("no component named {}", q(name))),
+                Some((None, _)) => return bad(format!("{} runs no guest system of its own, hence has no hostfs directory: --ready applies to a machine or a router; use --state to wait for the state Marionnet knows", q(name))),
+                Some((Some(dir), state)) => {
+                    let ever_booted = dir.join("boot_parameters").is_file();
+                    if now() >= t0 + wait_timeout {
+                        let detail = if !ever_booted {
+                            format!("{} has not been started since this project was opened (it is {}, and its hostfs directory holds no boot_parameters), hence nothing could have written marionnet-guest-ready ({elapsed:.1}s waited)", q(name), q(&state))
+                        } else {
+                            format!("{} is {}, not \"on\": --ready reports on the guest of a RUNNING component, and what a stopped one left in its hostfs directory says nothing about a boot under way. Start it (and remember that start answers before the startup is done) ({elapsed:.1}s waited)", q(name), q(&state))
+                        };
+                        return err("timeout", detail);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    // ---- journals, switches, guests --------------------------------------------------------
+
+    fn cmd_log(&self, name: &str, file: Option<String>, tail: Option<&str>) -> Reply {
+        if name.is_empty() {
+            return bad("log expects the name of a component");
+        }
+        let key = file.unwrap_or_else(|| "rc_config".into());
+        if !JOURNALS.iter().any(|(k, _)| *k == key) {
+            let names: Vec<&str> = JOURNALS.iter().map(|(k, _)| *k).collect();
+            return bad(format!("no journal named {}; this channel serves {} — the files a guest writes in its hostfs directory (the first of which a switch has too), and the two Marionnet records host-side for a guest, its console and its terminal session (help publishes them as \"logs\")", q(&key), names.join(", ")));
+        }
+        let tail = match tail {
+            None => MAX_JOURNAL_LINES,
+            Some(s) => match ocaml::int_of_string_opt(s) {
+                Some(n) if n > 0 => n as usize,
+                _ => {
+                    return bad(format!(
+                        "--tail expects a positive number of lines, got {}",
+                        q(s)
+                    ))
+                }
+            },
+        };
+        let journals = {
+            let st = self.st();
+            journals_of(&st.net, name)
+        };
+        let Some((entries, note)) = journals else {
+            return err("unknown_node", format!("no component named {}", q(name)));
+        };
+        if entries.is_empty() {
+            return bad(format!("{} {note}", q(name)));
+        }
+        let available: Vec<String> = entries.iter().map(|e| e.0.clone()).collect();
+        let Some((_, path, missing)) = entries.iter().find(|e| e.0 == key) else {
+            return bad(format!(
+                "{} has no journal named {}: {note} (it serves {})",
+                q(name),
+                q(&key),
+                available.join(", ")
+            ));
+        };
+        match read_journal_tail(path, tail) {
+            Err(None) => bad(format!(
+                "{} has written no {key} journal yet ({}): {missing}",
+                q(name),
+                path.display()
+            )),
+            Err(Some(d)) => bad(d),
+            Ok(r) => ok(fields![
+                "component" => js(name),
+                "file" => js(&key),
+                "path" => js(path.display().to_string()),
+                "content" => js(&r.content),
+                "lines" => J::I(r.lines as i64),
+                "total_lines" => J::I(r.total as i64),
+                "dropped_lines" => J::I(r.dropped as i64),
+                "truncated" => J::B(r.truncated),
+                "bytes" => J::I(ocaml::bytes_of_str(&r.content).len() as i64),
+                "file_bytes" => J::I(r.bytes as i64),
+                "mtime" => J::F(r.mtime),
+                "available" => jlist_str(&available),
+            ]),
+        }
+    }
+
+    fn cmd_switch_info(&self, name: &str, table: Option<String>) -> Reply {
+        if name.is_empty() {
+            return bad("switch-info expects the name of a switch");
+        }
+        if let Some(t) = &table {
+            if !SWITCH_TABLES.contains(&t.as_str()) {
+                return bad(format!("no table named {}; a switch answers about {} (help publishes them as \"switch_tables\")", q(t), SWITCH_TABLES.join(", ")));
+            }
+        }
+        let st = self.st();
+        if let Some(i) = st.net.node_index(name) {
+            let n = &st.net.nodes[i];
+            if n.kind != Kind::Switch {
+                return bad(format!("{} is a {}: switch-info applies to a switch, the only kind Marionnet gives a management socket — a hub runs the very same vde_switch without one, and a machine or a router answers by writing (see log)", q(name), n.kind.name()));
+            }
+            return bad(format!("{} is {}: these tables are the memory of a running vde_switch and exist nowhere else — start it (or resume it) and ask again. What it did say at startup outlives it, though: see log {name}", q(name), n.state.script_name()));
+        }
+        if st.net.cable_index(name).is_some() {
+            return bad(format!("{} is a cable: switch-info applies to a switch, the only kind Marionnet gives a management socket — a hub runs the very same vde_switch without one, and a machine or a router answers by writing (see log)", q(name)));
+        }
+        err("unknown_node", format!("no component named {}", q(name)))
+    }
+
+    fn guest_target(&self, name: &str) -> Result<PathBuf, (Option<String>, String)> {
+        let st = self.st();
+        if let Some(i) = st.net.node_index(name) {
+            let n = &st.net.nodes[i];
+            if !n.kind.is_vm() {
+                return Err((Some(n.kind.name().to_string()), String::new()));
+            }
+            return Err((None, n.state.script_name().to_string()));
+        }
+        if st.net.cable_index(name).is_some() {
+            return Err((Some("cable".into()), String::new()));
+        }
+        Err((None, String::new()))
+    }
+
+    fn cmd_report(&self, name: &str, _wait: f64) -> Reply {
+        if name.is_empty() {
+            return bad("report expects the name of a component");
+        }
+        match self.guest_target(name) {
+            Ok(_) => not_simulated(name),
+            Err((Some(kind), _)) => bad(format!(
+                "{} is a {kind}: report applies to a machine or a router, the only kinds which run a guest system able to describe itself{}",
+                q(name),
+                if kind == "switch" || kind == "hub" { " — what a switch knows is asked with switch-info" } else { "" }
+            )),
+            Err((None, s)) if s.is_empty() => err("unknown_node", format!("no component named {}", q(name))),
+            Err((None, s)) => bad(format!("{} is {s}: a report is taken *inside* a running guest, so there is nobody to take it — start it (or resume it) and ask again. The report of its last session, if it had one, outlives it: see log {name} report", q(name))),
+        }
+    }
+
+    fn cmd_exec(&self, name: &str, command: &str, _timeout: f64) -> Reply {
+        if name.is_empty() {
+            return bad("exec expects the name of a component");
+        }
+        if command.trim().is_empty() {
+            return bad("exec expects something to run: exec <component> <command>");
+        }
+        let _ = self
+            .exec_counter
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        match self.guest_target(name) {
+            Ok(_) => not_simulated(name),
+            Err((Some(kind), _)) => bad(format!(
+                "{} is a {kind}: exec runs a command inside a guest system, which only a machine or a router has{}",
+                q(name),
+                if kind == "switch" || kind == "hub" { " — what a switch knows is asked with switch-info" } else { "" }
+            )),
+            Err((None, s)) if s.is_empty() => err("unknown_node", format!("no component named {}", q(name))),
+            Err((None, s)) => bad(format!("{} is {s}: a command runs *inside* a running guest, so there is nobody to run it — start it (or resume it) and ask again", q(name))),
+        }
+    }
+}
+
+// ---- helpers -------------------------------------------------------------------------
+
+/// The simulation level (starting UML guests, VDE processes, …) is the next step of the
+/// port: until it lands, an action that would start something is refused explicitly.
+fn not_simulated(name: &str) -> Reply {
+    err(
+        "internal",
+        format!(
+            "{}: the simulation level is not available yet in marionnet-rs (nothing can be started)",
+            q(name)
+        ),
+    )
+}
+
+fn no_project() -> Reply {
+    err("no_active_project", "no project is open")
+}
+
+fn unknown_node(name: &str) -> Reply {
+    err("unknown_node", format!("no component named {}", q(name)))
+}
+
+fn jfields(fields: &[(String, String)]) -> J {
+    J::O(fields.iter().map(|(k, v)| (k.clone(), js(v))).collect())
+}
+
+fn field_names(fields: &[(String, String)]) -> String {
+    fields
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn co_read(name: &str, kind: &str, fields: &[(String, String)]) -> Reply {
+    ok(fields![
+        "component" => js(name),
+        "kind" => js(kind),
+        "fields" => jfields(fields),
+        "omitted" => J::L(vec![]),
+    ])
+}
+
+fn co_set(
+    name: &str,
+    kind: &str,
+    field: &str,
+    old: &str,
+    new: &str,
+    adjusted: Vec<(String, String, String)>,
+) -> Reply {
+    ok(fields![
+        "component" => js(name),
+        "kind" => js(kind),
+        "field" => js(field),
+        "old" => js(old),
+        "new" => js(new),
+        "changed" => J::B(old != new),
+        "adjusted" => J::L(adjusted.into_iter().map(|(f, o, n)| J::O(fields![
+            "field" => js(f), "old" => js(o), "new" => js(n)
+        ])).collect()),
+    ])
+}
+
+fn set_structural(
+    st: &mut State,
+    i: usize,
+    kind: &str,
+    field: &str,
+    value: &str,
+    old: &str,
+) -> Reply {
+    let n = st.net.nodes[i].clone();
+    let name = n.name.clone();
+    let apply = |st: &mut State, new_name: &str, port_no: i64| -> Reply {
+        st.changed();
+        match st.net.update_structural(i, new_name, port_no) {
+            Err(e) => bad(format!(
+                "the model refused {} = {}: {e}",
+                q(field),
+                q(value)
+            )),
+            Ok(()) => {
+                let now = st
+                    .net
+                    .fields_of(new_name)
+                    .and_then(|(_, fs)| fs.into_iter().find(|(k, _)| k == field).map(|(_, v)| v))
+                    .unwrap_or_else(|| old.to_string());
+                co_set(&name, kind, field, old, &now, vec![])
+            }
+        }
+    };
+    if field == "name" {
+        if value == n.name {
+            return co_set(&name, kind, field, old, old, vec![]);
+        }
+        if !ocaml::identifierp(value, false) {
+            return bad(format!("{} is not a well-formed name: admissible characters are letters, digits and underscores", q(value)));
+        }
+        if st.net.name_exists(value) {
+            return bad(format!(
+                "the name {} is already used in this network",
+                q(value)
+            ));
+        }
+        return apply(st, value, n.port_no);
+    }
+    let (kind_min, max, _) = n.kind.port_bounds();
+    let lower = st.net.port_no_lower_of(&n);
+    match ocaml::int_of_string_opt(value) {
+        None => bad(format!("{} expects an integer, got {}", q(field), q(value))),
+        Some(p) if p == n.port_no => co_set(&name, kind, field, old, old, vec![]),
+        Some(p) if p < lower => bad(format!(
+            "a {kind} cannot have fewer than {lower} port(s) here: {}",
+            if kind_min == max {
+                "this kind of component has a fixed number of ports".to_string()
+            } else if lower > kind_min {
+                format!("cables are plugged too high for that, and this kind of component is sized by multiples of {kind_min} (user_level.ml:1872): freeing a port means removing its cable (del)")
+            } else {
+                "this is the minimum of this kind of component".to_string()
+            }
+        )),
+        Some(p) if p > max => bad(format!("a {kind} cannot have more than {max} ports")),
+        Some(p) => apply(st, &n.name.clone(), p),
+    }
+}
+
+fn supported_kernels_and_distrib(net: &Network, i: usize) -> Option<(Vec<String>, String)> {
+    let n = &net.nodes[i];
+    if !n.kind.is_vm() {
+        return None;
+    }
+    let ks = net.installations(n.kind).supported_kernels_of(&n.epithet);
+    if ks.is_empty() {
+        None
+    } else {
+        Some((ks, n.epithet.clone()))
+    }
+}
+
+fn unsupported_kernel(net: &Network, i: usize, value: &str) -> Option<String> {
+    let (ks, distrib) = supported_kernels_and_distrib(net, i)?;
+    if ks.iter().any(|k| k == value) {
+        return None;
+    }
+    Some(format!("the filesystem {} does not support the kernel {}; supported kernels: {}. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots", q(&distrib), q(value), ks.join(", ")))
+}
+
+fn unknown_distrib(net: &Network, i: usize, value: &str) -> Option<String> {
+    let n = &net.nodes[i];
+    if !n.kind.is_vm() {
+        return None;
+    }
+    let ds = net.installations(n.kind).epithets();
+    if ds.is_empty() || ds.iter().any(|d| d == value) {
+        return None;
+    }
+    let pad = " ".repeat(16);
+    Some(format!("no filesystem {} is installed here; installed filesystems: {}. The GUI dialog{pad}offers no other one either (gui_bricks.ml, distribution_choices); the model would{pad}have silently switched to a neighbour of the same family, as it does when loading{pad}a project that names an absent filesystem", q(value), ds.join(", ")))
+}
+
+const NO_VARIANT: [&str; 2] = ["", "aucune"];
+
+fn unknown_variant(net: &Network, i: usize, value: &str) -> Option<String> {
+    if NO_VARIANT.contains(&value) {
+        return None;
+    }
+    let n = &net.nodes[i];
+    if !n.kind.is_vm() {
+        return None;
+    }
+    let inst = net.installations(n.kind);
+    if !inst.exists(&n.epithet) {
+        return None;
+    }
+    let vs = inst.variants_of(&n.epithet);
+    if vs.iter().any(|v| v == value) {
+        return None;
+    }
+    if vs.is_empty() {
+        return Some(format!("no variant is installed for the filesystem {}: the only value it accepts is {} (no variant). The model would have dropped {} in silence, as it does when loading a project which names a variant that disappeared", q(&n.epithet), q("aucune"), q(value)));
+    }
+    Some(format!("no variant {} for the filesystem {}; available variants: {} (or {} for no variant). The GUI dialog offers no other one either; the model would have dropped it in silence, as it does when loading a project which names a variant that disappeared", q(value), q(&n.epithet), vs.join(", "), q("aucune")))
+}
+
+fn variant_lost(net: &Network, i: usize, value: &str) -> Option<String> {
+    let n = &net.nodes[i];
+    let v = n.variant.clone()?;
+    if NO_VARIANT.contains(&v.as_str()) {
+        return None;
+    }
+    let inst = net.installations(n.kind);
+    if !inst.exists(value) {
+        return None;
+    }
+    if inst.variants_of(value).contains(&v) {
+        return None;
+    }
+    Some(format!("the component carries the variant {}, which does not exist for the filesystem {}; remove it first (set <name> variant aucune), then change the filesystem", q(&v), q(value)))
+}
+
+fn check_state(state: Option<&str>) -> Result<String, String> {
+    let known = ["on", "off", "sleeping"];
+    match state {
+        None => Err(format!(
+            "--state is required (one of: {})",
+            known.join(", ")
+        )),
+        Some(s) if known.contains(&s) => Ok(s.to_string()),
+        Some(s) => Err(format!(
+            "no such state {} (expected one of: {})",
+            q(s),
+            known.join(", ")
+        )),
+    }
+}
+
+fn optional_choice(
+    r: &Request,
+    verb: &str,
+    option_name: &str,
+    what: &str,
+    others: &[&str],
+) -> Result<Option<String>, String> {
+    if let Some((k, _)) = r
+        .opts
+        .iter()
+        .find(|(k, _)| k != option_name && !others.contains(&k.as_str()))
+    {
+        return Err(format!("no option --{k} here; syntax: {}", syntax_of(verb)));
+    }
+    match (r.opt(option_name), r.arg_opt(1)) {
+        (Some(_), Some(_)) => Err(format!(
+            "the {what} is given twice (positional argument and --{option_name}): give it once"
+        )),
+        (Some(o), None) => Ok(Some(o.to_string())),
+        (None, p) => Ok(p),
+    }
+}
+
+fn cmd_help(verb: Option<String>) -> Reply {
+    let selected: Vec<&(&str, Arity)> = match &verb {
+        None => arity_table().iter().collect(),
+        Some(v) => match arity_table().iter().find(|(x, _)| x == v) {
+            Some(a) => vec![a],
+            None => return unknown_command(v),
+        },
+    };
+    let mut f = fields![
+        "count" => J::I(selected.len() as i64),
+        "commands" => J::L(selected.iter().map(|(v, a)| J::O(fields![
+            "verb" => js(*v),
+            "syntax" => js(a.syntax),
+            "min_args" => J::I(a.min as i64),
+            "max_args" => J::I(a.max as i64),
+            "free_tail" => J::B(a.free_tail),
+        ])).collect()),
+    ];
+    if verb.is_none() {
+        f.extend(fields![
+            "kinds" => jlist_str(&KNOWN_KINDS),
+            "actions" => jlist_str(&KNOWN_ACTIONS),
+            "beyond_gui" => jlist_str(&BEYOND_GUI),
+            "logs" => jlist_str(&JOURNALS.iter().map(|(k, _)| *k).collect::<Vec<_>>()),
+            "switch_tables" => jlist_str(&SWITCH_TABLES),
+        ]);
+    }
+    ok(f)
+}
+
+struct Elig {
+    name: String,
+    kind: &'static str,
+    state: &'static str,
+    can: Vec<(&'static str, bool)>,
+}
+
+impl Elig {
+    fn allowed(&self) -> Vec<&'static str> {
+        self.can
+            .iter()
+            .filter(|(_, b)| *b)
+            .map(|(a, _)| *a)
+            .collect()
+    }
+    fn fields(&self) -> Fields {
+        let allowed = self.allowed();
+        let beyond: Vec<&str> = allowed
+            .iter()
+            .filter(|a| BEYOND_GUI.contains(a))
+            .copied()
+            .collect();
+        fields![
+            "name" => js(&self.name),
+            "kind" => js(self.kind),
+            "state" => js(self.state),
+            "can" => jlist_str(&allowed),
+            "beyond_gui" => jlist_str(&beyond),
+        ]
+    }
+}
+
+fn elig_node(n: &crate::model::Node) -> Elig {
+    let off = true;
+    Elig {
+        name: n.name.clone(),
+        kind: n.kind.name(),
+        state: n.state.script_name(),
+        can: vec![
+            ("set", off),
+            ("del", off),
+            ("start", off),
+            ("stop", false),
+            ("suspend", false),
+            ("resume", false),
+            ("poweroff", false),
+            ("restart", false),
+        ],
+    }
+}
+
+fn elig_cable(c: &crate::model::Cable) -> Elig {
+    let connected = c.is_connected();
+    Elig {
+        name: c.name.clone(),
+        kind: "cable",
+        state: "off",
+        can: vec![
+            ("set", true),
+            ("del", true),
+            ("suspend", connected),
+            ("resume", !connected),
+        ],
+    }
+}
+
+// ---- startup configuration targets ----------------------------------------------------------
+
+#[derive(Clone)]
+struct RcTarget {
+    stem: String,
+    public: String,
+    service: bool,
+}
+
+fn rc_stems(fields: &[(String, String)]) -> Vec<(String, bool)> {
+    let has = |k: &str| fields.iter().any(|(f, _)| f == k);
+    fields
+        .iter()
+        .filter_map(|(k, _)| {
+            let stem = k.strip_suffix("_active")?;
+            if !has(&format!("{stem}_file")) {
+                return None;
+            }
+            Some((
+                stem.to_string(),
+                has(&format!("{stem}_selected")) && has(&format!("{stem}_terminal")),
+            ))
+        })
+        .collect()
+}
+
+fn rc_file_fields(fields: &[(String, String)]) -> Vec<String> {
+    rc_stems(fields)
+        .into_iter()
+        .map(|(s, _)| format!("{s}_file"))
+        .collect()
+}
+
+fn rc_targets(fields: &[(String, String)]) -> Vec<RcTarget> {
+    let stems = rc_stems(fields);
+    let shorten = |(stem, service): &(String, bool)| -> String {
+        if *service {
+            stem.strip_prefix("quagga_")
+                .map(String::from)
+                .unwrap_or_else(|| stem.clone())
+        } else {
+            stem.clone()
+        }
+    };
+    stems
+        .iter()
+        .map(|s| {
+            let short = shorten(s);
+            let ambiguous = stems.iter().any(|(st, _)| *st == short)
+                || stems.iter().filter(|x| shorten(x) == short).count() > 1;
+            let public = if short == s.0 || ambiguous {
+                s.0.clone()
+            } else {
+                short
+            };
+            RcTarget {
+                stem: s.0.clone(),
+                public,
+                service: s.1,
+            }
+        })
+        .collect()
+}
+
+fn rc_bool(fields: &[(String, String)], key: &str) -> bool {
+    fields
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v == "true")
+        .unwrap_or(false)
+}
+
+fn rc_basename(t: &RcTarget, fields: &[(String, String)]) -> Option<String> {
+    fields
+        .iter()
+        .find(|(k, _)| *k == format!("{}_file", t.stem))
+        .map(|(_, v)| v.clone())
+}
+
+type RcState = ((bool, String), Option<(bool, bool)>);
+
+fn rc_state_of(
+    t: &RcTarget,
+    contents: &[(String, String)],
+    fields: &[(String, String)],
+) -> RcState {
+    let enabled = rc_bool(fields, &format!("{}_active", t.stem));
+    let content = rc_basename(t, fields)
+        .and_then(|b| {
+            contents
+                .iter()
+                .find(|(k, _)| *k == b)
+                .map(|(_, c)| c.clone())
+        })
+        .unwrap_or_default();
+    let service = t.service.then(|| {
+        (
+            rc_bool(fields, &format!("{}_selected", t.stem)),
+            rc_bool(fields, &format!("{}_terminal", t.stem)),
+        )
+    });
+    ((enabled, content), service)
+}
+
+fn rc_target_of(
+    kind: &str,
+    name: &str,
+    field: Option<&str>,
+    fields: &[(String, String)],
+) -> Result<RcTarget, String> {
+    let targets = rc_targets(fields);
+    let vocabulary = targets
+        .iter()
+        .map(|t| t.public.clone())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let with_vocabulary = if targets.is_empty() {
+        String::new()
+    } else {
+        format!("; here they are: {vocabulary}")
+    };
+    match field {
+        None => {
+            let plain: Vec<&RcTarget> = targets.iter().filter(|t| !t.service).collect();
+            match plain.as_slice() {
+                [t] => Ok((*t).clone()),
+                [] => Err(format!("{} (kind {kind}) has no startup configuration: today a machine, a switch and a router have one{with_vocabulary}", q(name))),
+                several => Err(format!("{} (kind {kind}) has several startup configuration fields ({}): name the one you mean", q(name), several.iter().map(|t| t.public.clone()).collect::<Vec<_>>().join(", "))),
+            }
+        }
+        Some(f) => match targets.iter().find(|t| t.public == f || t.stem == f) {
+            Some(t) => Ok(t.clone()),
+            None => {
+                if fields.iter().any(|(k, _)| k == f) {
+                    Err(format!("the field {} is not a startup configuration (no {} beside it){with_vocabulary}", q(f), q(&format!("{f}_file"))))
+                } else {
+                    Err(format!(
+                        "no startup configuration {} on {} (kind {kind}){with_vocabulary}",
+                        q(f),
+                        q(name)
+                    ))
+                }
+            }
+        },
+    }
+}
+
+fn rc_service_fields(before: Option<(bool, bool)>, after: Option<(bool, bool)>) -> Fields {
+    let Some((s, t)) = after else {
+        return vec![];
+    };
+    let pair = |key: &str, was: Option<bool>, now: bool| -> Fields {
+        match was {
+            None => fields![key => J::B(now)],
+            Some(w) => fields![format!("{key}_before") => J::B(w), key => J::B(now)],
+        }
+    };
+    let mut f = pair("selected", before.map(|b| b.0), s);
+    f.extend(pair("terminal", before.map(|b| b.1), t));
+    f
+}
+
+fn co_rc_set(
+    name: &str,
+    kind: &str,
+    field: &str,
+    before: &RcState,
+    after: &RcState,
+    hostfs: Option<String>,
+) -> Reply {
+    let ((was_enabled, was), was_service) = before;
+    let ((enabled, content), service) = after;
+    let mut f = fields![
+        "component" => js(name),
+        "kind" => js(kind),
+        "field" => js(field),
+        "enabled_before" => J::B(*was_enabled),
+        "enabled" => J::B(*enabled),
+        "old_bytes" => J::I(ocaml::bytes_of_str(was).len() as i64),
+        "bytes" => J::I(ocaml::bytes_of_str(content).len() as i64),
+    ];
+    f.extend(rc_service_fields(*was_service, *service));
+    f.extend(fields![
+        "changed" => J::B(before != after),
+        "hostfs" => jopt(hostfs),
+    ]);
+    ok(f)
+}
+
+fn rc_contents_of(net: &Network, name: &str) -> Vec<(String, String)> {
+    net.node_index(name)
+        .map(|i| Network::rc_contents(&net.nodes[i]))
+        .unwrap_or_default()
+}
+
+fn set_rc_content(net: &mut Network, i: usize, basename: &str, content: &str) -> bool {
+    let n = &mut net.nodes[i];
+    if let Some(rc) = n.rc.as_mut() {
+        if rc.file == basename {
+            rc.content = content.to_string();
+            return true;
+        }
+    }
+    for qg in n.quagga.iter_mut() {
+        if qg.rc.file == basename {
+            qg.rc.content = content.to_string();
+            return true;
+        }
+    }
+    false
+}
+
+fn hostfs_of(net: &Network, name: &str) -> Option<String> {
+    let i = net.node_index(name)?;
+    net.nodes[i]
+        .kind
+        .is_vm()
+        .then(|| net.hostfs_of(name).display().to_string())
+}
+
+fn rc_content_of_file(path: &str) -> Result<String, String> {
+    if !path.starts_with('/') {
+        return Err(format!("--from expects an absolute path (got {})", q(path)));
+    }
+    let md = match std::fs::metadata(path) {
+        Err(_) => return Err(format!("--from: no such file: {}", q(path))),
+        Ok(m) => m,
+    };
+    if !md.is_file() {
+        return Err(format!("--from: {} is not a regular file", q(path)));
+    }
+    if md.len() > MAX_RC_BYTES {
+        return Err(format!(
+            "--from: {} holds {} bytes, more than the {} allowed for a startup configuration",
+            q(path),
+            md.len(),
+            MAX_RC_BYTES
+        ));
+    }
+    std::fs::read(path)
+        .map(|b| ocaml::string_of_bytes(&b))
+        .map_err(|e| format!("--from: cannot read {}: {e}", q(path)))
+}
+
+// ---- treeview rendering ------------------------------------------------------------------
+
+fn treeview_of<'a>(net: &'a Network, which: &str) -> &'a Treeview {
+    match which {
+        "ifconfig" => &net.ifconfig,
+        "defects" => &net.defects,
+        "history" => &net.history,
+        _ => &net.documents,
+    }
+}
+
+fn json_of_row(r: &Row, headers: &[&str]) -> J {
+    let fs: Fields = headers
+        .iter()
+        .filter_map(|h| {
+            r.get(h).map(|v| {
+                (
+                    h.to_string(),
+                    match v {
+                        Item::Str(s) | Item::Icon(s) => js(s),
+                        Item::Check(b) => J::B(*b),
+                    },
+                )
+            })
+        })
+        .collect();
+    J::O(fields![
+        "fields" => J::O(fs),
+        "children" => J::L(r.children.iter().map(|c| json_of_row(c, headers)).collect()),
+    ])
+}
+
+fn verdict_reply(v: Verdict, value: &str) -> Reply {
+    match v {
+        Verdict::Row(name) => err(
+            "constraint_violated",
+            format!("the treeview row constraint \"{name}\" refuses this write (the GUI refuses it too)"),
+        ),
+        Verdict::Column(h) => err(
+            "constraint_violated",
+            format!("the column {} does not accept {}", q(&h), q(value)),
+        ),
+    }
+}
+
+fn if_written(node: &str, port: &str, header: &str, old: &str, new: &str) -> Reply {
+    ok(fields![
+        "node" => js(node),
+        "port" => js(port),
+        "field" => js(header),
+        "old" => js(old),
+        "new" => js(new),
+        "changed" => J::B(old != new),
+        "restarted" => J::B(false),
+    ])
+}
+
+fn all_cows(h: &Treeview) -> Vec<String> {
+    let mut v: Vec<String> = h.all_rows().iter().map(|r| r.str("File name")).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// `delete_state` / `delete_states_except_this` of the history (a component with a single
+/// state never gets here).
+fn remove_history_state(net: &mut Network, id: &str, name: &str, except: bool) {
+    fn prune(rows: &mut Vec<Row>, keep: &dyn Fn(&Row) -> bool) {
+        let mut out = vec![];
+        for mut r in rows.drain(..) {
+            if keep(&r) {
+                prune(&mut r.children, keep);
+                out.push(r);
+            } else {
+                // the children of a removed state move up
+                let mut ch = std::mem::take(&mut r.children);
+                prune(&mut ch, keep);
+                out.extend(ch);
+            }
+        }
+        *rows = out;
+    }
+    let dir = net.states_dir();
+    let id = id.to_string();
+    let name = name.to_string();
+    let victims: Vec<String> = net
+        .history
+        .all_rows()
+        .iter()
+        .filter(|r| {
+            if except {
+                r.name() == Some(name.as_str()) && r.id != id
+            } else {
+                r.id == id
+            }
+        })
+        .map(|r| r.str("File name"))
+        .collect();
+    for v in &victims {
+        let _ = std::fs::remove_file(dir.join(v));
+    }
+    let keep = move |r: &Row| !victims.contains(&r.str("File name"));
+    prune(&mut net.history.rows, &keep);
+}
+
+// ---- journals -------------------------------------------------------------------------------
+
+type JournalEntry = (String, PathBuf, String);
+
+fn journals_of(net: &Network, name: &str) -> Option<(Vec<JournalEntry>, &'static str)> {
+    let wd = &net.working_dir;
+    if let Some(i) = net.node_index(name) {
+        let n = &net.nodes[i];
+        if n.kind.is_vm() {
+            let dir = net.hostfs_of(name);
+            let mut es: Vec<JournalEntry> = JOURNALS
+                .iter()
+                .filter(|(k, _)| *k != "console" && *k != "terminal")
+                .map(|(k, b)| {
+                    let missing = match *k {
+                        "commands" => "no interactive shell of this guest has typed a command yet: the history is appended at every prompt, so it appears with the first one",
+                        "report" => "nobody has asked this guest for its state yet: run report on it, or let it shut down gracefully — the same producer also runs at the end of a session",
+                        "exec" => "nothing has been run in this guest through the channel: this journal is written by exec, and by nothing else",
+                        _ => "it has not been started since this project was opened, or its guest has not reached the end of its boot — see wait --ready",
+                    };
+                    (k.to_string(), dir.join(b), missing.to_string())
+                })
+                .collect();
+            es.push((
+                "console".into(),
+                wd.join(format!("{name}-console.log")),
+                "this session does not record consoles: restart Marionnet with --console-log (implied by --exam)".into(),
+            ));
+            es.push((
+                "terminal".into(),
+                wd.join(format!("{name}-terminal.log")),
+                "this session does not record terminals: restart Marionnet with --terminal-log (implied by --exam)".into(),
+            ));
+            return Some((es, "a machine or a router serves the files its guest writes in its hostfs directory, plus the console and the terminal session Marionnet records for it"));
+        }
+        if n.kind == Kind::Switch {
+            return Some((
+                vec![(
+                    "rc_config".into(),
+                    wd.join(format!("{name}-rc_config.log")),
+                    "it has not been started since this project was opened".into(),
+                )],
+                "a switch runs no guest system of its own: it boots nothing and has no console, so the only journal it has is what Marionnet sent to vde_switch as a startup configuration, and what vde_switch answered",
+            ));
+        }
+        return Some((vec![], "it runs no guest system of its own and has no startup configuration either, hence no journal at all: log applies to a machine, a router or a switch"));
+    }
+    if net.cable_index(name).is_some() {
+        return Some((vec![], "a cable runs no process of its own, hence writes no journal: log applies to a machine, a router or a switch"));
+    }
+    None
+}
+
+struct JournalRead {
+    content: String,
+    lines: usize,
+    total: usize,
+    dropped: usize,
+    truncated: bool,
+    bytes: u64,
+    mtime: f64,
+}
+
+/// `Err(None)`: not found.
+fn read_journal_tail(path: &Path, tail: usize) -> Result<JournalRead, Option<String>> {
+    let md = std::fs::metadata(path).map_err(|_| None)?;
+    if !md.is_file() {
+        return Err(Some(format!(
+            "{} is not a regular file",
+            q(&path.display().to_string())
+        )));
+    }
+    let len = md.len();
+    let raw = std::fs::read(path).map_err(|_| {
+        Some(format!(
+            "{} could not be read",
+            q(&path.display().to_string())
+        ))
+    })?;
+    let skipped = len.saturating_sub(MAX_JOURNAL_BYTES);
+    let raw = &raw[skipped as usize..];
+    let mut lines: Vec<&[u8]> = raw.split(|&b| b == b'\n').collect();
+    if lines.last() == Some(&&b""[..]) {
+        lines.pop();
+    }
+    if skipped > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    let (kept, bad): (Vec<&[u8]>, Vec<&[u8]>) = lines
+        .into_iter()
+        .partition(|l| std::str::from_utf8(l).is_ok());
+    let total = kept.len();
+    let served: Vec<&str> = kept
+        .iter()
+        .skip(total.saturating_sub(tail))
+        .map(|l| std::str::from_utf8(l).unwrap_or(""))
+        .collect();
+    let content = if served.is_empty() {
+        String::new()
+    } else {
+        served.join("\n") + "\n"
+    };
+    let mtime = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    Ok(JournalRead {
+        lines: served.len(),
+        content,
+        total,
+        dropped: bad.len(),
+        truncated: skipped > 0 || total > tail,
+        bytes: len,
+        mtime,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arity_rules() {
+        let e = |l: &str| match parse_request(l) {
+            Some(Err(d)) => d,
+            _ => String::new(),
+        };
+        assert_eq!(
+            e("add machine"),
+            "add expects 2 positional arguments, got 1 — usage: add <kind> <name> [--ports=<n>] [--<field>=<value>]…"
+        );
+        assert_eq!(
+            e("status x"),
+            "status takes no positional argument, got 1 — usage: status"
+        );
+        let r = parse_request("set m1 label Bonjour è ☃").unwrap().unwrap();
+        assert_eq!(r.args, vec!["m1", "label", "Bonjour è ☃"]);
+        let r = parse_request("exec m1 -- ls --all --timeout=3")
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.args, vec!["m1", "ls --all --timeout=3"]);
+        assert!(parse_request("   ").is_none());
+    }
+
+    #[test]
+    fn json_like_the_oracle() {
+        let mut out = vec![];
+        J::O(fields!["a" => js("x\"y\n"), "b" => J::F(1.23456), "c" => J::Null]).write(&mut out);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            r#"{"a":"x\"y\n","b":1.235,"c":null}"#
+        );
+    }
+}
