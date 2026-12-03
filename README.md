@@ -10,7 +10,7 @@ module of the Rust engine must pass the same suite the oracle passes.
 | Crate | Role |
 |---|---|
 | `crates/marionnet-core` | headless engine: `.mar` v3 persistence, network model, the `--control-socket` protocol, process orchestration |
-| `crates/marionnet-gui` | graphical front-end, a client of the core |
+| `crates/marionnet-gui` | the end-user executable `marionnet`: the GTK 4 / libadwaita GUI (Phase 4), also `--headless` and the console port helper |
 | `crates/oracle-harness` | the differential suite and its runner, `mrn-suite` |
 
 ## Compatibility contract
@@ -48,6 +48,7 @@ bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt
 | 3.6 | the privileged boundary through the oracle's own gates: NAT bridges (`marionnet-natbridge.sh`: privilege probe, instance numbers, `up`/`down`, the warning that names the cause and its remedy, `marionnet-no-such-bridge` when no bridge could be built), LAN bridges (`marionnet-lanbridge.sh`, or the bridge configured with `MARIONNET_BRIDGE`), bridged taps (`marionnet-tap.sh create-bridged`), and the bridges given back at `quit` | L2-14, L2-15, L2-21 (**L2 21/21**) |
 | 3.7 | end to end with real UML guests: the console companion `marionnet_uml_port_helper` (a Rust port of the oracle's, installed beside `marionnet-rs`), the exam locks of the control channel (`quit`, `poweroff`, `poweroff-all`, `--no-save`, `del` of a component which has run), the Quagga files written where the guest expects them | **L3 17/17 + 1 SKIP** (L3-18 needs a host without AMX) |
 | 4.0 | core prerequisites of the GUI (Phase 4, `docs/FASE4-PLAN.md`): push events (`events`: one lock choke point, a guard that publishes what changed, unbounded non-blocking channels; traffic from the cables' blinker), the component registry (`registry`) and wiring rules (`wiring`), the GUI's positions (`layout`: `netmodel/layout.json`), the oracle's drawing (`dot`: `tmp/sketch.dot` byte for byte, `dot -Tplain` layout), typed operations without a verb (`api`: documents, copy to, options), the port helper in any executable (`port_helper`) | L1-21, L2-22 (**L1 22/22, L2 22/22**) |
+| 4.1 | the application shell: the single executable `marionnet` (GUI by default, `--headless`, port-helper mode), the core in the same process behind `CoreLink` (requests on worker threads, events awaited on the GTK main loop, never the core's lock on it), the window (header bar, Topology / Interfaces / Defects / Snapshots / Documents views, simulation bar), the project's life cycle (new, open, save, save as, copy to, close, quit, with the unsaved-changes question), preferences (the oracle's Options menu), about, toasts from the core's notifications, the exam banner, and `--control-socket` served by the GUI's own session | `--backend gui`: **L1 22/22, L2 22/22** with the same goldens; GUI smoke test under Xvfb |
 
 **Phase 3 is complete: the headless core passes the whole differential suite** — L1 21/21,
 L2 21/21, L3 17/17 (+ L3-18 skipped on this AMX host), two consecutive rounds each, against
@@ -68,6 +69,11 @@ own installation: VDE, the UML kernels and images, the privileged gates and thei
 grants (`oracle/setup-native.sh` sets all of it up), and `marionnet_telnet.sh` in the `PATH`
 for the Quagga terminals.
 
+The graphical executable is `marionnet` (GTK 4.14 and libadwaita 1.5: on Ubuntu 24.04,
+`apt install libgtk-4-dev libadwaita-1-dev` to build it). `marionnet [PROJECT.mar]` opens the
+window; `marionnet --control-socket <path>` also serves the GUI's session on that socket, as
+the oracle's GUI does; `marionnet --headless --control-socket <path>` is `marionnet-rs`.
+
 When a golden comparison fails, `MRN_DUMP_DIR=<dir>` makes `mrn-suite check` keep the
 mismatching observation as `<dir>/<case>/<name>.json`, for a full `diff` against the golden.
 
@@ -85,6 +91,8 @@ cargo build --release
 sudo ./target/release/mrn-suite check --repeat 2     # the oracle against the goldens, twice
 sudo MARIONNET_RS_BIN=$PWD/target/release/marionnet-rs \
      ./target/release/mrn-suite check --backend rust --repeat 2   # the port, same goldens
+sudo MARIONNET_GUI_BIN=$PWD/target/release/marionnet \
+     ./target/release/mrn-suite check --backend gui --level L1,L2   # the GUI, its window on Xvfb
 sudo ./target/release/mrn-suite --list
 ```
 
@@ -93,8 +101,9 @@ sudo ./target/release/mrn-suite --list
 it prints the two commands that restore them.
 
 Continuous integration (`.github/workflows/`): `ci.yml` runs on every push and pull request
-(formatting, clippy, unit and property tests, and L1 on the Rust backend against the goldens,
-with an image skeleton instead of the images); `suite.yml` runs the whole suite on both
+(formatting, clippy, unit and property tests, L1 on the Rust backend against the goldens with
+an image skeleton instead of the images, and the GUI: its smoke test and L1 on the `gui`
+backend, under Xvfb); `suite.yml` runs the whole suite on both
 backends, on demand, on a self-hosted runner prepared by `oracle/setup-native.sh`.
 
 Three levels: **L1** (`.mar` format and control-channel contract, no process), **L2**

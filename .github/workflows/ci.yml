@@ -25,6 +25,8 @@ jobs:
           toolchain: "1.100.1"
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      - name: GTK 4 and libadwaita (the GUI crate is part of the workspace)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -43,8 +45,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Session dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
-      - name: Build
-        run: cargo build --release
+      - name: "Build (headless: no GTK needed)"
+        run: cargo build --release -p marionnet-core -p oracle-harness
       - name: Image skeleton (names and configuration files of the published images)
         run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
       - name: L1 against the goldens, twice
@@ -57,4 +59,39 @@ jobs:
         if: always()
         with:
           name: l1-report
+          path: results/
+
+  # The GUI under Xvfb: its smoke test (window, actions, events), then L1 through the control
+  # socket the GUI session serves, with the same goldens.
+  gui:
+    needs: lint-and-test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: GTK 4, libadwaita, Xvfb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev xvfb fonts-cantarell
+      - name: Build
+        run: cargo build --release
+      - name: Smoke test of the window
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+          NO_AT_BRIDGE: "1"
+        run: xvfb-run -a cargo test --release -p marionnet-gui --test smoke
+      - name: Image skeleton (names and configuration files of the published images)
+        run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
+      - name: L1 on the GUI backend, twice
+        run: |
+          sudo env "PATH=$PATH" \
+            MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet" \
+            MARIONNET_GUI_BIN="$PWD/target/release/marionnet" \
+            ./target/release/mrn-suite check --backend gui --level L1 --repeat 2 --out results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l1-gui-report
           path: results/

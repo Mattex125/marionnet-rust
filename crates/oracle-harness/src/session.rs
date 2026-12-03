@@ -28,6 +28,9 @@ pub enum Backend {
     Oracle,
     /// The Rust port (Phase 3+): a binary that accepts the same command line.
     Rust(PathBuf),
+    /// The Rust GUI (Phase 4+), `marionnet`: its window opens on the session's Xvfb, and its
+    /// own session is driven through the control socket it serves.
+    Gui(PathBuf),
 }
 
 impl Backend {
@@ -35,6 +38,7 @@ impl Backend {
         match self {
             Backend::Oracle => "oracle",
             Backend::Rust(_) => "rust",
+            Backend::Gui(_) => "gui",
         }
     }
     pub fn from_name(s: &str) -> Result<Backend, String> {
@@ -45,7 +49,12 @@ impl Backend {
                     .map(PathBuf::from)
                     .unwrap_or_else(|_| PathBuf::from("marionnet-rs")),
             )),
-            other => Err(format!("unknown backend `{other}` (oracle|rust)")),
+            "gui" => Ok(Backend::Gui(
+                std::env::var("MARIONNET_GUI_BIN")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|_| PathBuf::from("marionnet")),
+            )),
+            other => Err(format!("unknown backend `{other}` (oracle|rust|gui)")),
         }
     }
 }
@@ -261,7 +270,7 @@ impl Session {
 
         let bin = match backend {
             Backend::Oracle => env.oracle_bin.clone(),
-            Backend::Rust(p) => p.clone(),
+            Backend::Rust(p) | Backend::Gui(p) => p.clone(),
         };
         let out = fs::File::create(dir.join("session.stdout")).map_err(|e| e.to_string())?;
         let err = fs::File::create(dir.join("session.stderr")).map_err(|e| e.to_string())?;
@@ -308,6 +317,13 @@ impl Session {
             .stderr(err)
             .uid(env.run_uid)
             .gid(env.run_gid);
+        if let Backend::Gui(_) = backend {
+            // the session's Xvfb has no GL and no accessibility bus
+            cmd.env("GDK_BACKEND", "x11")
+                .env("GSK_RENDERER", "cairo")
+                .env("NO_AT_BRIDGE", "1")
+                .env("GTK_A11Y", "none");
+        }
         if opts.vde_prefix_spy {
             cmd.env(
                 "MARIONNET_VDE_PREFIX",
