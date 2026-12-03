@@ -5,7 +5,7 @@
 //! Vector drawings only: every kind of component has its own glyph, drawn here, so the
 //! canvas needs no image file and follows the light and dark styles.
 
-use super::model::{Guide, Model, VNode, HALF};
+use super::model::{Guide, Led, Model, VNode, HALF};
 use crate::scene::SceneCable;
 use gtk::cairo;
 use marionnet_core::model::{DevState, Kind};
@@ -304,23 +304,38 @@ fn draw_cable(cr: &cairo::Context, m: &Model, p: &Palette, c: &SceneCable, inter
     }
     let (ux, uy) = (dx / l, dy / l);
     let color = cable_color(p, c);
-    set(cr, color);
+    let (la, lb) = m.leds(c);
+    let defects = la == Led::Amber || lb == Led::Amber;
+    set(cr, if defects { p.sleeping } else { color });
     cr.set_line_width(if c.crossover { 2.0 } else { 2.4 });
     if !c.correct || !c.connected {
         cr.set_dash(&[6.0, 4.0], 0.0);
+    } else if defects {
+        cr.set_dash(&[2.0, 3.0], 0.0);
     }
     cr.move_to(a.0, a.1);
     cr.line_to(b.0, b.1);
     cr.stroke().ok();
     cr.set_dash(&[], 0.0);
-    // the ends: one LED each, lit when the cable carries traffic
-    let lit = c.state == DevState::On && c.connected;
-    for (o, s) in [(a, 1.0), (b, -1.0)] {
+    // the ends: one LED each (state, defects), flashing with the traffic
+    let flash = m.flashing.contains(&c.name);
+    for (o, s, l) in [(a, 1.0, la), (b, -1.0, lb)] {
         let e = (o.0 + s * ux * (HALF + 9.0), o.1 + s * uy * (HALF + 9.0));
-        set(cr, if lit { p.on } else { p.background });
+        let fill = match l {
+            Led::Dark => None,
+            Led::Green => Some(p.on),
+            Led::Amber => Some(p.sleeping),
+            Led::Red => Some(p.off),
+        };
+        if flash && fill.is_some() {
+            set_a(cr, fill.unwrap_or(p.on), 0.35);
+            cr.arc(e.0, e.1, 7.5, 0.0, 2.0 * std::f64::consts::PI);
+            cr.fill().ok();
+        }
+        set(cr, fill.unwrap_or(p.background));
         cr.arc(e.0, e.1, 3.6, 0.0, 2.0 * std::f64::consts::PI);
         cr.fill_preserve().ok();
-        set(cr, if lit { p.on } else { color });
+        set(cr, fill.unwrap_or(color));
         cr.set_line_width(1.2);
         cr.stroke().ok();
     }

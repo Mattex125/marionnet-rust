@@ -24,6 +24,8 @@ pub struct CoreLink {
     server: Arc<Server>,
     ordered: async_channel::Sender<Job>,
     long: async_channel::Sender<Job>,
+    /// Verbs sent so far (tests: what is shown comes from events, not from polling).
+    requests: Arc<std::sync::atomic::AtomicU64>,
 }
 
 fn worker(name: &str, server: Arc<Server>, rx: async_channel::Receiver<Job>) {
@@ -54,7 +56,13 @@ impl CoreLink {
             server,
             ordered,
             long,
+            requests: Arc::default(),
         }
+    }
+
+    /// How many verbs were sent through this link.
+    pub fn requests_sent(&self) -> u64 {
+        self.requests.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn server(&self) -> &Arc<Server> {
@@ -79,6 +87,8 @@ impl CoreLink {
     /// gone).
     pub async fn request(&self, line: impl Into<String>) -> Value {
         let line = line.into();
+        self.requests
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let long = is_long(&line);
         self.run(long, move |s| s.dispatch(&line).0.to_value())
             .await

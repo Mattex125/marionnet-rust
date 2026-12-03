@@ -490,9 +490,14 @@ impl Ui {
     }
 
     fn context_menu(self: &Rc<Self>, target: Target, at: (f64, f64)) {
+        if let Some(name) = Ui::is_node_target(&target) {
+            self.node_menu(name, at);
+            return;
+        }
         let menu = gio::Menu::new();
         match &target {
-            Target::Node(_) | Target::Cable(_) => {
+            Target::Node(_) => {}
+            Target::Cable(_) => {
                 menu.append(Some("Rename…"), Some("win.rename"));
                 menu.append(Some("Delete"), Some("win.delete"));
             }
@@ -509,15 +514,7 @@ impl Ui {
                 menu.append_section(Some("Add"), &add);
             }
         }
-        let pop = gtk::PopoverMenu::from_model(Some(&menu));
-        pop.set_parent(&self.canvas.area);
-        pop.set_has_arrow(false);
-        pop.set_pointing_to(Some(&gdk::Rectangle::new(at.0 as i32, at.1 as i32, 1, 1)));
-        pop.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
-        pop.popup();
+        self.popup_menu(&menu, at);
     }
 }
 

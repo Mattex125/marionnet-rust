@@ -10,6 +10,7 @@
 //! asks with a file chooser, `win.open-at` takes the path as a parameter.
 
 mod edit;
+mod sim;
 
 use crate::canvas::Canvas;
 use crate::link::CoreLink;
@@ -53,6 +54,8 @@ pub struct Ui {
     placing: Cell<bool>,
     toast_log: RefCell<Vec<String>>,
     refresh_pending: Cell<bool>,
+    /// Something changed while a refresh was reading: read again once it is done.
+    refresh_again: Cell<bool>,
     /// For tests: the answer to give instead of asking ("save", "discard", "cancel").
     answer: RefCell<Option<String>>,
     /// The actions that need an open project.
@@ -330,6 +333,16 @@ impl Ui {
             .ellipsize(gtk::pango::EllipsizeMode::Middle)
             .build();
         bar.pack_start(&project_label);
+        let more = gio::Menu::new();
+        more.append(Some("Suspend All"), Some("win.suspend-all"));
+        more.append(Some("Resume All"), Some("win.resume-all"));
+        bar.pack_end(
+            &gtk::MenuButton::builder()
+                .icon_name("view-more-symbolic")
+                .tooltip_text("More simulation actions")
+                .menu_model(&more)
+                .build(),
+        );
         bar.pack_end(&button(
             "system-shutdown-symbolic",
             "Power Off All",
@@ -369,12 +382,14 @@ impl Ui {
             placing: Cell::new(false),
             toast_log: RefCell::default(),
             refresh_pending: Cell::new(false),
+            refresh_again: Cell::new(false),
             answer: RefCell::default(),
             project_actions: RefCell::default(),
         });
         ui.install_actions();
         ui.install_canvas();
         ui.install_editing();
+        ui.install_simulation();
         ui.listen();
         {
             let ui2 = ui.clone();
@@ -449,7 +464,7 @@ impl Ui {
                 self.schedule_refresh();
             }
             Event::Notification(n) => self.toast(&n.title),
-            Event::Traffic { .. } => {}
+            Event::Traffic { cable } => self.canvas.flash(&cable),
             _ => self.schedule_refresh(),
         }
     }
@@ -490,17 +505,26 @@ impl Ui {
     }
 
     /// Refetch what is shown, at most once per main-loop turn (events come in bursts).
+    /// Read the scene again: at most one read at a time, and never a change lost (one that
+    /// lands while a read is on its way is followed by another read).
     fn schedule_refresh(self: &Rc<Self>) {
         if self.refresh_pending.replace(true) {
+            self.refresh_again.set(true);
             return;
         }
         let ui = self.clone();
         glib::spawn_future_local(async move {
-            let scene = ui.link.read_state(Scene::of).await;
-            ui.refresh_pending.set(false);
-            if let Some(scene) = scene {
-                ui.show_scene(scene).await;
+            loop {
+                ui.refresh_again.set(false);
+                let scene = ui.link.read_state(Scene::of).await;
+                if let Some(scene) = scene {
+                    ui.show_scene(scene).await;
+                }
+                if !ui.refresh_again.get() {
+                    break;
+                }
             }
+            ui.refresh_pending.set(false);
         });
     }
 

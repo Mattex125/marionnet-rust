@@ -18,6 +18,8 @@ pub struct SceneNode {
     pub name: String,
     pub kind: Kind,
     pub state: DevState,
+    /// Has run since the project was made (a stopped guest has no device again).
+    pub ever_started: bool,
     pub label: String,
     /// The user names of its ports (`eth0`…, `port1`…).
     pub ports: Vec<String>,
@@ -47,6 +49,9 @@ pub struct Scene {
     pub layout: Option<Layout>,
     /// IPv4 address (with its prefix) of each `(node, port)` that has one.
     pub addresses: BTreeMap<(String, String), String>,
+    /// The ports (`(node, port)`) and the cables (`(cable, "")`) with an active defect
+    /// (loss, duplication, flipped bits or delay above zero, in a direction).
+    pub defective: std::collections::BTreeSet<(String, String)>,
     /// The oracle's drawing of the network (`dot::sketch`), for placement.
     pub dot: String,
     /// `dotoptions`: rankdir, nodesep, curved lines (the auto-arrange popover).
@@ -67,8 +72,37 @@ impl Scene {
                 }
             }
         }
+        let mut defective = std::collections::BTreeSet::new();
+        let active = |r: &marionnet_core::treeview::Row| -> bool {
+            fn any(r: &marionnet_core::treeview::Row) -> bool {
+                [
+                    "Loss %",
+                    "Duplication %",
+                    "Flipped bits %",
+                    "Minimum delay (ms)",
+                    "Maximum delay (ms)",
+                ]
+                .iter()
+                .any(|h| r.str(h).trim().parse::<f64>().is_ok_and(|v| v > 0.0))
+                    || r.children.iter().any(any)
+            }
+            any(r)
+        };
+        for root in &net.defects.rows {
+            let name = root.str("Name");
+            if net.node_index(&name).is_some() {
+                for port in &root.children {
+                    if active(port) {
+                        defective.insert((name.clone(), port.str("Name")));
+                    }
+                }
+            } else if active(root) {
+                defective.insert((name, String::new()));
+            }
+        }
         Scene {
             active: st.active(),
+            defective,
             project: st.working_dir.clone(),
             nodes: net
                 .nodes
@@ -77,6 +111,7 @@ impl Scene {
                     name: n.name.clone(),
                     kind: n.kind,
                     state: n.state,
+                    ever_started: n.ever_started,
                     label: n.label.clone(),
                     ports: net.user_port_names(n),
                 })

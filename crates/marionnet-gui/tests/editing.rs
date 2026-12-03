@@ -67,7 +67,8 @@ async fn add(ui: &Ui, kind: &str, name: &str, at: (f64, f64)) -> R {
     until(&format!("a new {kind}"), || {
         names(ui).len() == before.len() + 1
     })
-    .await?;
+    .await
+    .map_err(|e| format!("{e} (last toast: {:?})", ui.toasts_shown().last()))?;
     let new = names(ui)
         .into_iter()
         .find(|n| !before.contains(n))
