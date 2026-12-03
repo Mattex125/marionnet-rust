@@ -308,7 +308,7 @@ impl State {
             Some(f) => self.net.load_dot(&f),
             None => self.net.dot = Default::default(),
         }
-        let ws: Vec<_> = self.net.import_warnings.drain(..).collect();
+        let ws: Vec<_> = std::mem::take(&mut self.net.import_warnings);
         if !ws.is_empty() {
             let items = ws
                 .iter()
