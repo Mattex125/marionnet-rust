@@ -26,13 +26,15 @@ export OPAMYES=1 OPAMROOTISOK=1 DEBIAN_FRONTEND=noninteractive
 APT_BUILD="opam pkg-config build-essential libgtk-3-dev libgtksourceview-3.0-dev gettext git m4 unzip bubblewrap"
 APT_RUNTIME="vde2 graphviz xterm iproute2 sudo x11-xserver-utils xauth jq socat dnsmasq-base xz-utils libgtksourceview-3.0-1"
 APT_HARNESS="xvfb x11-utils fonts-freefont-ttf iptables strace python3 util-linux procps psmisc curl ca-certificates iputils-ping"
+# The Rust GUI (marionnet-gui, Phase 4): GTK 4.14, libadwaita 1.5, GtkSourceView 5 (Ubuntu 24.04).
+APT_GUI="libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev fonts-cantarell"
 OPAM_PACKAGES="dune dune-site camlp4 camlp-streams inotify lablgtk3 lablgtk3-sourceview3 conf-gtksourceview3 yojson base64 cmarkit ocamlfind"
 
 log() { printf '\n=== [%s] %s\n' "$(date +%T)" "$*"; }
 
 log "apt packages"
 apt-get update -q
-apt-get install -y -q --no-install-recommends $APT_BUILD $APT_RUNTIME $APT_HARNESS
+apt-get install -y -q --no-install-recommends $APT_BUILD $APT_RUNTIME $APT_HARNESS $APT_GUI
 
 log "oracle user ($ORACLE_USER)"
 id "$ORACLE_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$ORACLE_USER"

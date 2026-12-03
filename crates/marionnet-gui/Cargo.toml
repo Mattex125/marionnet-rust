@@ -8,4 +8,25 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-# marionnet-core is added back with the first code of Phase 4
+[lib]
+name = "marionnet_gui"
+path = "src/lib.rs"
+
+# The end-user executable: the GUI, `--headless`, and the UML console port helper.
+[[bin]]
+name = "marionnet"
+path = "src/main.rs"
+
+[dependencies]
+marionnet-core = { path = "../marionnet-core" }
+# gtk-rs generation of glib 0.22; the features set the floor to Ubuntu 24.04's libraries
+# (GTK 4.14, libadwaita 1.5). Never enable v4_16 / gnome_47 / v1_6 or above.
+gtk = { package = "gtk4", version = "0.11", features = ["gnome_46"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+async-channel = { workspace = true }
+serde_json = { workspace = true }
+
+# GTK keeps to one thread: the smoke test has its own main (skipped without a display).
+[[test]]
+name = "smoke"
+harness = false

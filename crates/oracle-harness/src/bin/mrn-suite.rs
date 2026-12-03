@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 //   mrn-suite record                       oracle plays every case, goldens are (re)written
-//   mrn-suite check [--backend oracle|rust] compare a backend with the goldens
+//   mrn-suite check [--backend oracle|rust|gui] compare a backend with the goldens
 //   options: --level L1,L2,L3  --filter SUBSTR  --jobs N  --repeat N  --list
 //
 // Must run as root (it starts sessions as the unprivileged run user, MRN_RUN_USER=mrn).
@@ -48,7 +48,7 @@ fn main() {
             "--list" => list = true,
             "--no-preflight" => preflight = false,
             "-h" | "--help" => {
-                println!("usage: mrn-suite [record|check] [--backend oracle|rust] [--level L1,L2,L3] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight]");
+                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight]");
                 return;
             }
             other => die(&format!("unknown argument `{other}`")),
