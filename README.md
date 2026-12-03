@@ -54,14 +54,18 @@ the same goldens as the oracle. Every kind of component runs for real (switches,
 world gateways, cables, UML machines and routers, NAT and LAN bridges), and every verb of the
 control channel answers as the oracle does.
 
-Known gap, observed by no case of the suite: in exam mode the oracle archives, at the graceful
-stop of a machine or router, its report, command history and recorded consoles into the
-project's documents; `marionnet-rs` does not do it yet (the journals themselves are recorded
-and served by `log`).
+The closure of Phase 3 added the exam archive of a graceful stop (report, history, console
+and terminal into the project's documents, observed by L3-16), guest starts that no longer
+block the control channel, per-layer error types, property tests of the codecs and the CI
+(see `docs/FASE3-PLAN.md`, "Closing Phase 3").
 
 The binaries are `marionnet-rs` and its companion `marionnet_uml_port_helper`, which must be
 installed in the same directory (without it the consoles of the guests never open, and guests
-whose init writes to its console do not finish their boot).
+whose init writes to its console do not finish their boot). `cargo install --path
+crates/marionnet-core` installs both, side by side. The rest of the host side is the oracle's
+own installation: VDE, the UML kernels and images, the privileged gates and their sudoers
+grants (`oracle/setup-native.sh` sets all of it up), and `marionnet_telnet.sh` in the `PATH`
+for the Quagga terminals.
 
 When a golden comparison fails, `MRN_DUMP_DIR=<dir>` makes `mrn-suite check` keep the
 mismatching observation as `<dir>/<case>/<name>.json`, for a full `diff` against the golden.
@@ -82,6 +86,15 @@ sudo MARIONNET_RS_BIN=$PWD/target/release/marionnet-rs \
      ./target/release/mrn-suite check --backend rust --repeat 2   # the port, same goldens
 sudo ./target/release/mrn-suite --list
 ```
+
+`mrn-suite` refuses to run L2 or L3 on a host whose `/dev/net/tun` is not `0666` or whose
+`net.ipv4.ip_forward` is not `1` (a reboot resets both; the goldens were recorded with them):
+it prints the two commands that restore them.
+
+Continuous integration (`.github/workflows/`): `ci.yml` runs on every push and pull request
+(formatting, clippy, unit and property tests, and L1 on the Rust backend against the goldens,
+with an image skeleton instead of the images); `suite.yml` runs the whole suite on both
+backends, on demand, on a self-hosted runner prepared by `oracle/setup-native.sh`.
 
 Three levels: **L1** (`.mar` format and control-channel contract, no process), **L2**
 (command spying: every program the backend runs, through PATH shims and a fake UML kernel),

@@ -11,7 +11,7 @@ use super::common::*;
 use crate::ensure;
 use crate::mar::xforest;
 use crate::session::Session;
-use crate::suite::{fail, Case, Ctx, Fault, Level, R};
+use crate::suite::{fail, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -1720,7 +1720,7 @@ pub static CASES: &[Case] = &[
         id: "L1-16",
         level: Level::L1,
         title: "interoperability: archive of the backend opened by the oracle",
-        needs: &[],
+        needs: &[Need::Oracle],
         timeout: Duration::from_secs(240),
         run: l1_16,
     },
@@ -1736,7 +1736,7 @@ pub static CASES: &[Case] = &[
         id: "L1-19",
         level: Level::L1,
         title: "marionnet-core persistence: oracle archive → core rewrite → oracle reads the same model",
-        needs: &[],
+        needs: &[Need::Oracle],
         timeout: Duration::from_secs(240),
         run: l1_19,
     },
@@ -1744,7 +1744,7 @@ pub static CASES: &[Case] = &[
         id: "L1-20",
         level: Level::L1,
         title: "interoperability matrix: 15 projects, both directions, three hops",
-        needs: &[],
+        needs: &[Need::Oracle],
         timeout: Duration::from_secs(900),
         run: l1_20,
     },

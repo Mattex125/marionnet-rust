@@ -187,7 +187,13 @@ fn main() {
     };
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
     let inv = Arc::new(Inventory::discover());
-    let server = Arc::new(Server::new(State::new(inv)));
+    let server = match Server::new(State::new(inv)) {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            eprintln!("marionnet-rs: cannot start the simulation threads: {e}");
+            std::process::exit(1);
+        }
+    };
     let sessions = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(mut stream) = conn else { continue };

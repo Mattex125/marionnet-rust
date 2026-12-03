@@ -57,7 +57,9 @@ fn resolve_nat(st: &mut State, name: &str, b: &mut BridgeState) -> String {
     let n = &st.net.nodes[i];
     let subnet = {
         let a = &n.network_address;
-        a.rsplit_once('.').map(|(p, _)| p.to_string()).unwrap_or_else(|| a.clone())
+        a.rsplit_once('.')
+            .map(|(p, _)| p.to_string())
+            .unwrap_or_else(|| a.clone())
     };
     let request = NatRequest {
         subnet,
@@ -169,14 +171,18 @@ fn put_state(st: &mut State, name: &str, b: BridgeState) {
 /// `spawn_processes`: the switch with the tap (if a tap could be made), then the internal
 /// cables, one after the other in the order of the ports.
 pub fn spawn(st: &mut State, name: &str) {
-    let Some(i) = st.net.node_index(name) else { return };
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
     let kind = st.net.nodes[i].kind;
     let mut b = take_state(st, name);
     make_the_tap(st, name, kind, &mut b);
     let tap = b.tap.clone();
     put_state(st, name, b);
     let Some(tap) = tap else { return };
-    let Some(sp) = st.sim.as_ref().map(|s| s.spawner.clone()) else { return };
+    let Some(sp) = st.sim.as_ref().map(|s| s.spawner.clone()) else {
+        return;
+    };
     let dir = st.net.working_dir.clone();
     let Some(hublets) = st
         .sim
@@ -212,9 +218,13 @@ pub fn spawn(st: &mut State, name: &str) {
 /// `terminate_processes`: the switch and the internal cables (in parallel), then the tap,
 /// then what the component holds on the host.
 pub fn terminate(st: &mut State, name: &str) {
-    let Some(i) = st.net.node_index(name) else { return };
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
     let kind = st.net.nodes[i].kind;
-    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else { return };
+    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
+        return;
+    };
     let mut ps: Vec<Process> = d.main.take().into_iter().collect();
     ps.extend(std::mem::take(&mut d.internals));
     d.main_socket = None;

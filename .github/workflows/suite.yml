@@ -1,0 +1,41 @@
+# Tiers 2 and 3, on demand: the whole differential suite on a host prepared by
+# oracle/setup-native.sh (the oracle, its gates and sudoers grants, the UML images,
+# NET_ADMIN and /dev/net/tun). Such a host is registered as a self-hosted runner with the
+# label `marionnet-oracle`; GitHub's own runners cannot run L2 and L3.
+name: suite
+
+on:
+  workflow_dispatch:
+    inputs:
+      levels:
+        description: "levels to run (L1,L2,L3)"
+        default: "L1,L2,L3"
+      rounds:
+        description: "consecutive rounds"
+        default: "2"
+
+permissions:
+  contents: read
+
+jobs:
+  differential:
+    runs-on: [self-hosted, marionnet-oracle]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cargo build --release
+      - name: Oracle against the goldens
+        run: |
+          sudo ./target/release/mrn-suite check --backend oracle \
+            --level "${{ inputs.levels }}" --repeat "${{ inputs.rounds }}" --out results
+      - name: Rust port against the goldens
+        run: |
+          sudo env MARIONNET_RS_BIN="$PWD/target/release/marionnet-rs" \
+            ./target/release/mrn-suite check --backend rust \
+            --level "${{ inputs.levels }}" --repeat "${{ inputs.rounds }}" --out results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: suite-report
+          path: results/

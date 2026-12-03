@@ -23,6 +23,7 @@ fn main() {
     let mut jobs = 4usize;
     let mut repeat = 1usize;
     let mut list = false;
+    let mut preflight = true;
     let mut out_dir = PathBuf::from("results");
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -45,8 +46,9 @@ fn main() {
             "--repeat" => repeat = args.next().and_then(|s| s.parse().ok()).unwrap_or(1),
             "--out" => out_dir = PathBuf::from(args.next().unwrap_or_default()),
             "--list" => list = true,
+            "--no-preflight" => preflight = false,
             "-h" | "--help" => {
-                println!("usage: mrn-suite [record|check] [--backend oracle|rust] [--level L1,L2,L3] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR]");
+                println!("usage: mrn-suite [record|check] [--backend oracle|rust] [--level L1,L2,L3] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight]");
                 return;
             }
             other => die(&format!("unknown argument `{other}`")),
@@ -70,6 +72,17 @@ fn main() {
             println!("{:<8} {:?}  {}", c.id, c.level, c.title);
         }
         return;
+    }
+    // The host settings a reboot resets, and on which the goldens of L2 and L3 depend
+    // (docs/ORACLE.md, findings 4 and 7): refuse to run rather than fail confusingly.
+    if preflight && selected.iter().any(|c| c.level != Level::L1) {
+        let problems = host_problems();
+        if !problems.is_empty() {
+            die(&format!(
+                "the host is not ready for L2/L3 ({}). As root:\n  chmod 0666 /dev/net/tun\n  sysctl -w net.ipv4.ip_forward=1\n(or run oracle/setup-native.sh again; --no-preflight skips this check)",
+                problems.join("; ")
+            ));
+        }
     }
     let env = Env::discover();
     let golden_dir = std::env::var("MRN_GOLDEN_DIR")
@@ -161,4 +174,24 @@ fn main() {
 fn die(msg: &str) -> ! {
     eprintln!("mrn-suite: {msg}");
     std::process::exit(2);
+}
+
+/// What differs from the host the goldens were recorded on.
+fn host_problems() -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut v = vec![];
+    match std::fs::metadata("/dev/net/tun") {
+        Ok(m) if m.permissions().mode() & 0o777 == 0o666 => {}
+        Ok(m) => v.push(format!(
+            "/dev/net/tun has mode {:o}, not 666",
+            m.permissions().mode() & 0o777
+        )),
+        Err(_) => v.push("/dev/net/tun is missing".into()),
+    }
+    match std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward") {
+        Ok(x) if x.trim() == "1" => {}
+        Ok(x) => v.push(format!("net.ipv4.ip_forward is {}, not 1", x.trim())),
+        Err(_) => v.push("net.ipv4.ip_forward cannot be read".into()),
+    }
+    v
 }

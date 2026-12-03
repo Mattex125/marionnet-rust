@@ -56,6 +56,9 @@ pub enum Need {
     /// "ptrace set fp regs failed, errno = 14" (measured on an
     /// Intel Xeon Sapphire Rapids host).
     Uml64,
+    /// The oracle itself is installed: the cases which compare the two implementations
+    /// directly (interoperability), whatever the backend under test.
+    Oracle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,6 +224,8 @@ fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
             .map(|c| c.contains(" amx_tile"))
             .unwrap_or(false)
             .then_some("host CPU has AMX: the x86_64 UML kernel 6.12.95 cannot set guest FP registers (errno 14)"),
+        Need::Oracle => (!env.oracle_bin.exists())
+            .then_some("the oracle is not installed (oracle/setup-native.sh): this case reads and writes with both implementations"),
         Need::Internet => std::env::var("MRN_INTERNET")
             .map(|v| v != "1")
             .unwrap_or(true)

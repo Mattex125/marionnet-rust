@@ -189,8 +189,10 @@ fn installations(
             continue;
         }
         let conf = std::fs::read_to_string(format!("{}.conf", path.display())).unwrap_or_default();
-        let kernel_params =
-            supported_kernels_with_params(conf_value(&conf, "SUPPORTED_KERNELS").as_deref(), kernels);
+        let kernel_params = supported_kernels_with_params(
+            conf_value(&conf, "SUPPORTED_KERNELS").as_deref(),
+            kernels,
+        );
         let supported: Vec<String> = kernel_params.iter().map(|(k, _)| k.clone()).collect();
         if supported.is_empty() {
             continue;

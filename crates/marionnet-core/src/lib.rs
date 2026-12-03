@@ -21,6 +21,7 @@
 pub mod bridge;
 pub mod config;
 pub mod control;
+pub mod documents;
 pub mod history;
 pub mod host;
 pub mod inventory;
@@ -32,5 +33,5 @@ pub mod persist;
 pub mod project;
 pub mod sim;
 pub mod treeview;
-pub mod vm;
 pub mod uml;
+pub mod vm;

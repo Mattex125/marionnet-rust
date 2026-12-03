@@ -19,16 +19,11 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 /// A failure reported by a gate: its symbolic code and its message.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{code}: {message}")]
 pub struct GateError {
     pub code: String,
     pub message: String,
-}
-
-impl std::fmt::Display for GateError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.code, self.message)
-    }
 }
 
 fn internal(message: String) -> GateError {
@@ -43,7 +38,11 @@ fn internal(message: String) -> GateError {
 fn run_json(script: &str, args: &[String]) -> Result<Value, GateError> {
     let stderr_path = temp_path(&format!(
         "marionnet-{}-",
-        if script.contains("lanbridge") { "lanbridge" } else { "natbridge" }
+        if script.contains("lanbridge") {
+            "lanbridge"
+        } else {
+            "natbridge"
+        }
     ));
     let command = format!(
         "{} {} 2>{}",
@@ -59,7 +58,10 @@ fn run_json(script: &str, args: &[String]) -> Result<Value, GateError> {
         .output();
     let _ = std::fs::remove_file(&stderr_path);
     let (output, success) = match out {
-        Ok(o) => (String::from_utf8_lossy(&o.stdout).into_owned(), o.status.success()),
+        Ok(o) => (
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            o.status.success(),
+        ),
         Err(_) => (String::new(), false),
     };
     match serde_json::from_str::<Value>(output.trim()) {
@@ -175,7 +177,9 @@ fn nat_of_json(v: &Value) -> Result<NatBridge, GateError> {
             bridge,
             subnet,
         }),
-        _ => Err(internal("the report is a success but names no bridge".into())),
+        _ => Err(internal(
+            "the report is a success but names no bridge".into(),
+        )),
     }
 }
 
@@ -248,7 +252,10 @@ static NAT_MINE: Mutex<Option<HashMap<i64, NatBridge>>> = Mutex::new(None);
 
 /// `resolve_bridge_name` of a NAT bridge: allocate an instance number (the smallest one no
 /// bridge of this process holds), then `ensure` the bridge.
-pub fn nat_ensure(instance: Option<i64>, r: &NatRequest) -> (Option<i64>, Result<NatBridge, GateError>) {
+pub fn nat_ensure(
+    instance: Option<i64>,
+    r: &NatRequest,
+) -> (Option<i64>, Result<NatBridge, GateError>) {
     let mut mine = NAT_MINE.lock().unwrap_or_else(|p| p.into_inner());
     let mine = mine.get_or_insert_with(HashMap::new);
     let n = instance.unwrap_or_else(|| {
@@ -419,7 +426,11 @@ fn sudoers_script_path() -> Result<String, String> {
 fn policy_denial(script: &str, selector: &str) -> Option<String> {
     let out = Command::new("sh")
         .arg("-c")
-        .arg(format!("{} policy {} 2>/dev/null", quote(script), quote(selector)))
+        .arg(format!(
+            "{} policy {} 2>/dev/null",
+            quote(script),
+            quote(selector)
+        ))
         .stdin(Stdio::null())
         .output()
         .ok()?;
@@ -548,7 +559,10 @@ mod tests {
 
     #[test]
     fn a_nat_report_gets_the_defaults_of_the_oracle() {
-        let v: Value = serde_json::from_str(r#"{"ok":true,"bridge":"mnbr1-1","subnet":"192.168.101","owner_pid":1,"instance":1}"#).unwrap();
+        let v: Value = serde_json::from_str(
+            r#"{"ok":true,"bridge":"mnbr1-1","subnet":"192.168.101","owner_pid":1,"instance":1}"#,
+        )
+        .unwrap();
         let b = nat_of_json(&v).unwrap();
         assert_eq!(b.gateway, "192.168.101.1");
         assert_eq!(b.guest_range, "192.168.101.2-192.168.101.254");
@@ -567,8 +581,13 @@ mod tests {
 
     #[test]
     fn advice_is_given_for_measured_codes_only() {
-        let e = |c: &str| GateError { code: c.into(), message: String::new() };
-        assert!(nat_advice_of_error(&e("E_NO_DNSMASQ")).unwrap().contains("`dnsmasq'"));
+        let e = |c: &str| GateError {
+            code: c.into(),
+            message: String::new(),
+        };
+        assert!(nat_advice_of_error(&e("E_NO_DNSMASQ"))
+            .unwrap()
+            .contains("`dnsmasq'"));
         assert!(nat_advice_of_error(&e("E_BAD_SUBNET")).is_some());
         assert!(nat_advice_of_error(&e("E_SOMETHING_UNKNOWN")).is_none());
     }

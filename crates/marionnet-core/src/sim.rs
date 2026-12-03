@@ -91,7 +91,7 @@ pub struct Spawner {
 }
 
 impl Spawner {
-    pub fn new(death: DeathTx) -> Spawner {
+    pub fn new(death: DeathTx) -> std::io::Result<Spawner> {
         let (tx, rx) = channel::<SpawnReq>();
         // An input that never sends anything, kept open for the whole run: a vde_switch with
         // a closed stdin would leave its console loop.
@@ -121,8 +121,12 @@ impl Spawner {
                     };
                     let (out, err) = match &r.stdout {
                         Some(f) => (
-                            f.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null()),
-                            f.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null()),
+                            f.try_clone()
+                                .map(Stdio::from)
+                                .unwrap_or_else(|_| Stdio::null()),
+                            f.try_clone()
+                                .map(Stdio::from)
+                                .unwrap_or_else(|_| Stdio::null()),
                         ),
                         None => (Stdio::null(), Stdio::null()),
                     };
@@ -152,9 +156,8 @@ impl Spawner {
                     });
                     let _ = r.reply.send(reply);
                 }
-            })
-            .expect("the spawner thread starts");
-        Spawner { tx: Mutex::new(tx) }
+            })?;
+        Ok(Spawner { tx: Mutex::new(tx) })
     }
 
     pub fn spawn(&self, program: &str, args: &[String]) -> std::io::Result<Process> {

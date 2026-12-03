@@ -12,8 +12,6 @@
 //! private-use character U+10FF00+b, and turned back into the raw byte on every way out (JSON
 //! replies, project files). See [`string_of_bytes`] and [`bytes_of_str`].
 
-use std::fmt;
-
 const RAW_BASE: u32 = 0x10FF00;
 
 /// Bytes → model string: valid UTF-8 sequences are kept, every other byte is carried as a
@@ -85,26 +83,19 @@ pub fn q(s: &str) -> String {
     format!("\"{}\"", escaped(s))
 }
 
-/// An OCaml exception, as far as the oracle's messages show them.
-#[derive(Debug, Clone, PartialEq)]
+/// An OCaml exception, as far as the oracle's messages show them; it displays as
+/// `Printexc.to_string` does.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Exn {
+    #[error("Failure({})", q(.0))]
     Failure(String),
+    #[error("Invalid_argument({})", q(.0))]
     InvalidArgument(String),
+    #[error("Not_found")]
     NotFound,
     /// `Assert_failure("file", line, col)`.
+    #[error("Assert_failure({}, {}, {})", q(.0), .1, .2)]
     AssertFailure(&'static str, u32, u32),
-}
-
-impl fmt::Display for Exn {
-    /// `Printexc.to_string`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Exn::Failure(s) => write!(f, "Failure({})", q(s)),
-            Exn::InvalidArgument(s) => write!(f, "Invalid_argument({})", q(s)),
-            Exn::NotFound => write!(f, "Not_found"),
-            Exn::AssertFailure(file, l, c) => write!(f, "Assert_failure({}, {l}, {c})", q(file)),
-        }
-    }
 }
 
 pub fn failwith<T>(s: impl Into<String>) -> Result<T, Exn> {

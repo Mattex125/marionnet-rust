@@ -1,0 +1,56 @@
+# Tier 1, on every push and pull request: what needs neither the oracle nor real guests.
+# The differential L1 runs against the recorded goldens with the Rust backend; the three cases
+# that drive the oracle itself (L1-16, L1-19, L1-20) report SKIP here and run in tier 2.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Unit and property tests
+        run: cargo test --workspace --release
+
+  l1-rust:
+    needs: lint-and-test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Session dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+      - name: Build
+        run: cargo build --release
+      - name: Image skeleton (names and configuration files of the published images)
+        run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
+      - name: L1 against the goldens, twice
+        run: |
+          sudo env "PATH=$PATH" \
+            MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet" \
+            MARIONNET_RS_BIN="$PWD/target/release/marionnet-rs" \
+            ./target/release/mrn-suite check --backend rust --level L1 --repeat 2 --out results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l1-report
+          path: results/
