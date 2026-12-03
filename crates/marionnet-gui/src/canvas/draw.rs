@@ -9,6 +9,7 @@ use super::model::{Guide, Model, VNode, HALF};
 use crate::scene::SceneCable;
 use gtk::cairo;
 use marionnet_core::model::{DevState, Kind};
+use pangocairo::pango;
 
 type Rgb = (f64, f64, f64);
 
@@ -82,6 +83,8 @@ pub struct Overlay {
     /// The rubber band, in world coordinates.
     pub rubber: Option<((f64, f64), (f64, f64))>,
     pub guides: Vec<Guide>,
+    /// A cable being drawn (cable tool), in world coordinates.
+    pub wire: Option<((f64, f64), (f64, f64))>,
     /// Draw the grid and the selection (not in an export).
     pub interactive: bool,
 }
@@ -209,9 +212,32 @@ pub fn glyph(cr: &cairo::Context, k: Kind) {
     cr.stroke().ok();
 }
 
+/// A Pango layout of `s` (font fallback: any script, any symbol).
+fn text_layout(cr: &cairo::Context, s: &str, size: f64, bold: bool) -> pango::Layout {
+    let l = pangocairo::functions::create_layout(cr);
+    let mut fd = pango::FontDescription::from_string("Sans");
+    fd.set_absolute_size(size * f64::from(pango::SCALE));
+    if bold {
+        fd.set_weight(pango::Weight::Bold);
+    }
+    l.set_font_description(Some(&fd));
+    l.set_text(s);
+    l
+}
+
+/// Width, height and baseline of a layout, in user units.
+fn metrics(l: &pango::Layout) -> (f64, f64, f64) {
+    let (w, h) = l.size();
+    let k = f64::from(pango::SCALE);
+    (
+        f64::from(w) / k,
+        f64::from(h) / k,
+        f64::from(l.baseline()) / k,
+    )
+}
+
 /// A line of text centred on `x`, its baseline at `y`, on a halo of the background (cables
-/// pass under names).
-/// `font`: size and boldness.
+/// pass under names). `font`: size and boldness.
 fn text_at(
     cr: &cairo::Context,
     p: &Palette,
@@ -220,37 +246,34 @@ fn text_at(
     font: (f64, bool),
     c: Rgb,
 ) {
-    let (size, bold) = font;
-    cr.select_font_face(
-        "Sans",
-        cairo::FontSlant::Normal,
-        if bold {
-            cairo::FontWeight::Bold
-        } else {
-            cairo::FontWeight::Normal
-        },
-    );
-    cr.set_font_size(size);
-    let w = cr.text_extents(s).map(|e| e.x_advance()).unwrap_or(0.0);
+    let l = text_layout(cr, s, font.0, font.1);
+    let (w, h, base) = metrics(&l);
+    let top = y - base;
     set_a(cr, p.background, 0.85);
-    rounded(cr, x - w / 2.0 - 3.0, y - size, w + 6.0, size * 1.35, 3.0);
+    rounded(cr, x - w / 2.0 - 3.0, top - 1.0, w + 6.0, h + 2.0, 3.0);
     cr.fill().ok();
     set(cr, c);
-    cr.move_to(x - w / 2.0, y);
-    cr.show_text(s).ok();
+    cr.move_to(x - w / 2.0, top);
+    pangocairo::functions::show_layout(cr, &l);
 }
 
 /// A label on a small rounded background, centred on `(x, y)`.
 fn tag(cr: &cairo::Context, p: &Palette, s: &str, x: f64, y: f64, c: Rgb) {
-    cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-    cr.set_font_size(9.0);
-    let w = cr.text_extents(s).map(|e| e.x_advance()).unwrap_or(0.0);
+    let l = text_layout(cr, s, 9.0, false);
+    let (w, h, _) = metrics(&l);
     set_a(cr, p.background, 0.9);
-    rounded(cr, x - w / 2.0 - 3.0, y - 7.5, w + 6.0, 12.0, 3.0);
+    rounded(
+        cr,
+        x - w / 2.0 - 3.0,
+        y - h / 2.0 - 1.0,
+        w + 6.0,
+        h + 2.0,
+        3.0,
+    );
     cr.fill().ok();
     set(cr, c);
-    cr.move_to(x - w / 2.0, y + 2.0);
-    cr.show_text(s).ok();
+    cr.move_to(x - w / 2.0, y - h / 2.0);
+    pangocairo::functions::show_layout(cr, &l);
 }
 
 fn cable_color(p: &Palette, c: &SceneCable) -> Rgb {
@@ -263,10 +286,17 @@ fn cable_color(p: &Palette, c: &SceneCable) -> Rgb {
     }
 }
 
-fn draw_cable(cr: &cairo::Context, m: &Model, p: &Palette, c: &SceneCable) {
+fn draw_cable(cr: &cairo::Context, m: &Model, p: &Palette, c: &SceneCable, interactive: bool) {
     let Some((a, b)) = m.cable_ends(c) else {
         return;
     };
+    if interactive && m.selected_cable.as_deref() == Some(c.name.as_str()) {
+        set_a(cr, p.accent, 0.35);
+        cr.set_line_width(9.0);
+        cr.move_to(a.0, a.1);
+        cr.line_to(b.0, b.1);
+        cr.stroke().ok();
+    }
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let l = (dx * dx + dy * dy).sqrt();
     if l < 1.0 {
@@ -399,7 +429,7 @@ pub fn draw(cr: &cairo::Context, m: &Model, p: &Palette, o: &Overlay, width: f64
         cr.fill().ok();
     }
     for c in &m.cables {
-        draw_cable(cr, m, p, c);
+        draw_cable(cr, m, p, c, o.interactive);
     }
     for n in m.nodes.iter().filter(|n| n.placed) {
         draw_node(cr, p, n, o.interactive && m.selection.contains(&n.name));
@@ -424,6 +454,15 @@ pub fn draw(cr: &cairo::Context, m: &Model, p: &Palette, o: &Overlay, width: f64
         }
         cr.stroke().ok();
         cr.set_dash(&[], 0.0);
+        if let Some((a, b)) = o.wire {
+            set(cr, p.accent);
+            cr.set_line_width(2.4 / m.zoom.max(0.5));
+            cr.set_dash(&[6.0, 4.0], 0.0);
+            cr.move_to(a.0, a.1);
+            cr.line_to(b.0, b.1);
+            cr.stroke().ok();
+            cr.set_dash(&[], 0.0);
+        }
         if let Some((a, b)) = o.rubber {
             let (x, y) = (a.0.min(b.0), a.1.min(b.1));
             let (w, h) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());

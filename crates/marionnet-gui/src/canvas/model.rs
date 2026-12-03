@@ -47,6 +47,8 @@ pub struct Model {
     pub nodes: Vec<VNode>,
     pub cables: Vec<SceneCable>,
     pub selection: BTreeSet<String>,
+    /// A selected cable (then no component is selected).
+    pub selected_cable: Option<String>,
     pub zoom: f64,
     pub pan: (f64, f64),
     pub labels: Labels,
@@ -60,6 +62,7 @@ impl Default for Model {
             nodes: vec![],
             cables: vec![],
             selection: BTreeSet::new(),
+            selected_cable: None,
             zoom: 1.0,
             pan: (0.0, 0.0),
             labels: Labels::default(),
@@ -132,6 +135,11 @@ impl Model {
         }
         let names: BTreeSet<&str> = self.nodes.iter().map(|n| n.name.as_str()).collect();
         self.selection.retain(|s| names.contains(s.as_str()));
+        if let Some(c) = &self.selected_cable {
+            if !self.cables.iter().any(|x| &x.name == c) {
+                self.selected_cable = None;
+            }
+        }
     }
 
     pub fn node(&self, name: &str) -> Option<&VNode> {

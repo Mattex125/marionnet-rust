@@ -9,6 +9,8 @@
 //! activate them, and so do the tests. Those which need a file have two forms: `win.open`
 //! asks with a file chooser, `win.open-at` takes the path as a parameter.
 
+mod edit;
+
 use crate::canvas::Canvas;
 use crate::link::CoreLink;
 use crate::scene::Scene;
@@ -264,9 +266,13 @@ impl Ui {
         empty.set_child(Some(&buttons));
         topology.add_named(&empty, Some("empty"));
         let canvas = Canvas::new();
-        let page = gtk::Overlay::new();
-        page.set_child(Some(&canvas.area));
-        page.add_overlay(&canvas_toolbar());
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&canvas.area));
+        overlay.add_overlay(&canvas_toolbar());
+        let page = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        page.append(&edit::dock());
+        page.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        page.append(&overlay);
         topology.add_named(&page, Some("project"));
         topology.set_visible_child_name("empty");
         stack.add_titled_with_icon(
@@ -368,6 +374,7 @@ impl Ui {
         });
         ui.install_actions();
         ui.install_canvas();
+        ui.install_editing();
         ui.listen();
         {
             let ui2 = ui.clone();

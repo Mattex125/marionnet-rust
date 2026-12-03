@@ -10,7 +10,11 @@
 //! selection (aligned on the others' axes, else on the grid; Alt moves freely), a drag on the
 //! background draws a rubber band (Shift or Ctrl adds to the selection), the middle button or
 //! the wheel pans, Ctrl+wheel and pinch zoom at the pointer. Keys: Ctrl+A, Escape, arrows
-//! (Shift: ×10), Ctrl+0 (fit), Ctrl+1 (100 %), Ctrl+plus/minus.
+//! (Shift: ×10), Ctrl+0 (fit), Ctrl+1 (100 %), Ctrl+plus/minus, Delete, F2.
+//!
+//! Editing: in cable mode a drag from a component to another asks for a cable; a kind
+//! dropped from the dock asks for a component; a secondary click asks for a context menu.
+//! The window does the asking (to the core) through the callbacks.
 
 pub mod draw;
 pub mod model;
@@ -27,6 +31,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 type Positions = Vec<(String, f64, f64)>;
+type Point = (f64, f64);
+type ConnectFn = Box<dyn Fn(String, String, Point)>;
+type DropFn = Box<dyn Fn(String, Point)>;
+type ContextFn = Box<dyn Fn(Target, Point)>;
 
 enum Drag {
     None,
@@ -42,6 +50,19 @@ enum Drag {
     Pan {
         start: (f64, f64),
     },
+    Wire {
+        from: String,
+        to: (f64, f64),
+    },
+}
+
+/// What a secondary click is on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Target {
+    Node(String),
+    Cable(String),
+    /// The background, at this world point.
+    Background((f64, f64)),
 }
 
 #[derive(Default)]
@@ -49,6 +70,12 @@ struct Callbacks {
     positions: Option<Box<dyn Fn(Positions)>>,
     view: Option<Box<dyn Fn(View)>>,
     selection: Option<Box<dyn Fn(BTreeSet<String>)>>,
+    /// A cable drawn from a component to another (released at this screen point).
+    connect: Option<ConnectFn>,
+    /// A kind dropped at a world point.
+    dropped: Option<DropFn>,
+    /// A secondary click, at a screen point.
+    context: Option<ContextFn>,
 }
 
 pub struct Canvas {
@@ -63,6 +90,7 @@ pub struct Canvas {
     view_generation: Rc<Cell<u64>>,
     pointer: Cell<(f64, f64)>,
     pinch_start: Cell<f64>,
+    wire_mode: Cell<bool>,
 }
 
 impl Canvas {
@@ -88,6 +116,7 @@ impl Canvas {
             view_generation: Rc::default(),
             pointer: Cell::new((0.0, 0.0)),
             pinch_start: Cell::new(1.0),
+            wire_mode: Cell::new(false),
         });
         c.install();
         c
@@ -109,6 +138,47 @@ impl Canvas {
 
     pub fn on_selection(&self, f: impl Fn(BTreeSet<String>) + 'static) {
         self.callbacks.borrow_mut().selection = Some(Box::new(f));
+    }
+
+    pub fn on_connect(&self, f: impl Fn(String, String, (f64, f64)) + 'static) {
+        self.callbacks.borrow_mut().connect = Some(Box::new(f));
+    }
+
+    pub fn on_drop(&self, f: impl Fn(String, (f64, f64)) + 'static) {
+        self.callbacks.borrow_mut().dropped = Some(Box::new(f));
+    }
+
+    pub fn on_context(&self, f: impl Fn(Target, (f64, f64)) + 'static) {
+        self.callbacks.borrow_mut().context = Some(Box::new(f));
+    }
+
+    /// The cable tool: drags draw cables instead of moving components.
+    pub fn set_wire_mode(&self, on: bool) {
+        self.wire_mode.set(on);
+        self.area
+            .set_cursor_from_name(Some(if on { "crosshair" } else { "default" }));
+    }
+
+    pub fn wire_mode(&self) -> bool {
+        self.wire_mode.get()
+    }
+
+    /// The world point at the centre of the visible area.
+    pub fn center(&self) -> (f64, f64) {
+        let (w, h) = self.size();
+        self.model.borrow().to_world((w / 2.0, h / 2.0))
+    }
+
+    pub fn select_cable(&self, name: Option<&str>) {
+        {
+            let mut m = self.model.borrow_mut();
+            m.selected_cable = name.map(String::from);
+            if name.is_some() {
+                m.selection.clear();
+            }
+        }
+        self.selection_changed();
+        self.area.queue_draw();
     }
 
     /// A new scene; `fresh` for another project (its saved view, or everything in sight).
@@ -144,7 +214,13 @@ impl Canvas {
     }
 
     pub fn select(&self, names: &[&str]) {
-        self.model.borrow_mut().selection = names.iter().map(|s| s.to_string()).collect();
+        {
+            let mut m = self.model.borrow_mut();
+            m.selection = names.iter().map(|s| s.to_string()).collect();
+            if !names.is_empty() {
+                m.selected_cable = None;
+            }
+        }
         self.selection_changed();
         self.area.queue_draw();
     }
@@ -391,6 +467,55 @@ impl Canvas {
         });
         self.area.add_controller(pinch);
 
+        // a kind from the dock
+        let drop = gtk::DropTarget::new(glib::Type::STRING, gdk::DragAction::COPY);
+        let weak = Rc::downgrade(self);
+        drop.connect_drop(move |_, value, x, y| {
+            let (Some(c), Ok(kind)) = (weak.upgrade(), value.get::<String>()) else {
+                return false;
+            };
+            let w = c.model.borrow().to_world((x, y));
+            if let Some(f) = &c.callbacks.borrow().dropped {
+                f(kind, w);
+            }
+            true
+        });
+        self.area.add_controller(drop);
+
+        // secondary click: a context menu
+        let menu = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_SECONDARY)
+            .build();
+        let weak = Rc::downgrade(self);
+        menu.connect_pressed(move |_, _, x, y| {
+            let Some(c) = weak.upgrade() else { return };
+            let w = c.model.borrow().to_world((x, y));
+            let target = {
+                let m = c.model.borrow();
+                if let Some(n) = m.node_at(w) {
+                    Target::Node(n.to_string())
+                } else if let Some(k) = m.cable_at(w, 6.0) {
+                    Target::Cable(k.to_string())
+                } else {
+                    Target::Background(w)
+                }
+            };
+            match &target {
+                Target::Node(n) => {
+                    if !c.model.borrow().selection.contains(n) {
+                        c.select(&[n.as_str()]);
+                    }
+                }
+                Target::Cable(k) => c.select_cable(Some(k)),
+                Target::Background(_) => {}
+            }
+            let callbacks = c.callbacks.clone();
+            if let Some(f) = &callbacks.borrow().context {
+                f(target, (x, y));
+            };
+        });
+        self.area.add_controller(menu);
+
         // keys
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
@@ -412,7 +537,24 @@ impl Canvas {
         let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         let w = self.model.borrow().to_world(at);
         let hit = self.model.borrow().node_at(w).map(String::from);
+        if self.wire_mode.get() {
+            if let Some(from) = hit {
+                *self.drag.borrow_mut() = Drag::Wire { from, to: w };
+            }
+            return;
+        }
+        let cable = if hit.is_none() {
+            let m = self.model.borrow();
+            m.cable_at(w, 6.0).map(String::from)
+        } else {
+            None
+        };
+        if let Some(c) = cable {
+            self.select_cable(Some(&c));
+            return;
+        }
         let mut m = self.model.borrow_mut();
+        let had_cable = m.selected_cable.take().is_some();
         let before = m.selection.clone();
         let drag = match hit {
             Some(name) => {
@@ -444,7 +586,7 @@ impl Canvas {
                 Drag::Rubber { start: w, base }
             }
         };
-        let changed = m.selection != before;
+        let changed = had_cable || m.selection != before;
         drop(m);
         *self.drag.borrow_mut() = drag;
         if changed {
@@ -477,6 +619,12 @@ impl Canvas {
                 self.model.borrow_mut().selection = base.union(&inside).cloned().collect();
                 self.overlay.borrow_mut().rubber = Some((*start, end));
             }
+            Drag::Wire { from, to } => {
+                let start = self.model.borrow().node(from).map(|n| n.pos).unwrap_or(*to);
+                let begin = self.model.borrow().to_screen(start);
+                *to = self.model.borrow().to_world((begin.0 + dx, begin.1 + dy));
+                self.overlay.borrow_mut().wire = Some((start, *to));
+            }
             Drag::Pan { start } => {
                 self.model.borrow_mut().pan = (start.0 + dx, start.1 + dy);
                 drop(d);
@@ -493,8 +641,18 @@ impl Canvas {
             let mut o = self.overlay.borrow_mut();
             o.guides.clear();
             o.rubber = None;
+            o.wire = None;
         }
         match d {
+            Drag::Wire { from, to } => {
+                let target = self.model.borrow().node_at(to).map(String::from);
+                if let Some(b) = target.filter(|b| *b != from) {
+                    let at = self.model.borrow().to_screen(to);
+                    if let Some(f) = &self.callbacks.borrow().connect {
+                        f(from, b, at);
+                    }
+                }
+            }
             Drag::Move { moved: true, .. } => self.report_positions(),
             Drag::Rubber { .. } => self.selection_changed(),
             _ => {}
@@ -529,7 +687,19 @@ impl Canvas {
                 let names: Vec<&str> = all.iter().map(String::as_str).collect();
                 self.select(&names);
             }
-            gdk::Key::Escape => self.select(&[]),
+            gdk::Key::Escape => {
+                self.select(&[]);
+                self.select_cable(None);
+                if self.wire_mode.get() {
+                    let _ = WidgetExt::activate_action(&self.area, "win.cable-tool", None);
+                }
+            }
+            gdk::Key::Delete | gdk::Key::KP_Delete => {
+                let _ = WidgetExt::activate_action(&self.area, "win.delete", None);
+            }
+            gdk::Key::F2 => {
+                let _ = WidgetExt::activate_action(&self.area, "win.rename", None);
+            }
             gdk::Key::_0 | gdk::Key::KP_0 if ctrl => self.fit(),
             gdk::Key::_1 | gdk::Key::KP_1 if ctrl => self.reset_zoom(),
             gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add if ctrl => self.zoom_by(1.25),

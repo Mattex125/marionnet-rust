@@ -25,8 +25,15 @@ gtk = { package = "gtk4", version = "0.11", features = ["gnome_46"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 # the export of the drawing (same cairo as gtk4's)
 cairo-rs = { version = "0.22", features = ["png", "svg"] }
+# text on the canvas (font fallback, any script)
+pangocairo = "0.22"
 async-channel = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# the editing test hands its project to a real oracle session when one is installed
+oracle-harness = { path = "../oracle-harness" }
+libc = "0.2"
 
 # GTK keeps to one thread: the smoke test has its own main (skipped without a display).
 [[test]]
@@ -35,4 +42,8 @@ harness = false
 
 [[test]]
 name = "canvas"
+harness = false
+
+[[test]]
+name = "editing"
 harness = false
