@@ -39,6 +39,9 @@ pub struct Client {
     pub socket: PathBuf,
 }
 
+/// The read deadline of the project verbs (see `Client::request`).
+pub const PROJECT_VERB_READ_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// The transport timeout for a request: the `--timeout=N` it carries plus a margin, else a
 /// default — the same rule as `mrnctl` (`transport_timeout_for`).
 pub fn transport_timeout_for(line: &str) -> Duration {
@@ -77,7 +80,16 @@ impl Client {
         } else {
             format!("{line} --timeout=30")
         };
-        self.request_with_timeout(&line, transport_timeout_for(&line))
+        // The project verbs block for as long as they need (they shut the network down and
+        // write or unpack the archive in the serving thread): the oracle's own contract asks a
+        // client for "a generous read timeout, not a --timeout" (control_server.ml, the
+        // comment of `leave_current_project`). Measured once at the Phase 3 closure: an
+        // oracle `close --no-save` unanswered after 45 s under `--jobs 4` (quirk Q-23).
+        let mut timeout = transport_timeout_for(&line);
+        if ["new", "open", "close", "save", "save-as"].contains(&verb) {
+            timeout = timeout.max(PROJECT_VERB_READ_TIMEOUT);
+        }
+        self.request_with_timeout(&line, timeout)
     }
 
     pub fn request_with_timeout(&self, line: &str, timeout: Duration) -> Result<Reply, String> {
