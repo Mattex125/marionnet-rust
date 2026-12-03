@@ -1286,6 +1286,51 @@ fn l1_21(ctx: &mut Ctx) -> R {
         "the core reads the layout wrongly: {parsed:?}"
     );
     s.ok("close --no-save")?;
+    // written by the GUI's own path (positions, view and labels through `marionnet_core::api`,
+    // then the core's save): kept byte for byte too
+    let gui = mar_path(&s, "gui.mar");
+    std::fs::copy(&base, &gui)?;
+    let written = {
+        use marionnet_core::{api, layout};
+        let mut st = marionnet_core::project::State::new(std::sync::Arc::new(
+            marionnet_core::inventory::Inventory::default(),
+        ));
+        st.open_project(&gui);
+        api::set_positions(
+            &mut st,
+            &[("s1".into(), 140.0, 90.0), ("h1".into(), 330.5, -12.25)],
+        );
+        api::set_view(
+            &mut st,
+            layout::View {
+                zoom: 1.25,
+                cx: 200.0,
+                cy: 40.0,
+            },
+        );
+        api::set_labels(
+            &mut st,
+            layout::Labels {
+                ports: true,
+                ip: true,
+            },
+        );
+        st.save_project(None).map_err(|e| Fault::Fail(e.0))?;
+        st.close();
+        read_mar(&gui)?
+            .file("netmodel/layout.json")
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| Fault::Fail("the core wrote no netmodel/layout.json".into()))?
+    };
+    crate::session::chown_tree(&gui, s.env());
+    open_ok(&s, &gui)?;
+    save(&s)?;
+    let gui_kept = read_mar(&gui)?.file("netmodel/layout.json") == Some(written.as_slice());
+    ensure!(
+        gui_kept,
+        "the layout written by the GUI's path was not kept byte for byte"
+    );
+    s.ok("close --no-save")?;
     // at the root level: refused
     let r = s.ctl(&format!("open {} --timeout=60", at_root.display()))?;
     let st = s.ok("status")?;
@@ -1294,6 +1339,7 @@ fn l1_21(ctx: &mut Ctx) -> R {
         "layout",
         &json!({
             "kept": kept,
+            "gui_written_kept": gui_kept,
             "root_level": n.json(&json!({"open": r.json, "active_after": st.json["active"]})),
         }),
     )?;

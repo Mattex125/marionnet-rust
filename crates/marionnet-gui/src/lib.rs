@@ -6,5 +6,7 @@
 //! [`link::CoreLink`]; the main thread never takes the core's lock.
 
 pub mod app;
+pub mod canvas;
 pub mod link;
+pub mod scene;
 pub mod ui;

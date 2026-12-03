@@ -97,6 +97,28 @@ impl CoreLink {
         .await
     }
 
+    /// Several steps as one job of the ordered queue (nothing else runs in between): e.g. a
+    /// verb and the typed operation that completes it.
+    pub async fn with_server<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Server) -> T + Send + 'static,
+    ) -> Option<T> {
+        self.run(false, f).await
+    }
+
+    /// A read of the state (a read-only guard: reading publishes no event, so a refresh
+    /// triggered by an event never triggers another one).
+    pub async fn read_state<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&State) -> T + Send + 'static,
+    ) -> Option<T> {
+        self.run(false, move |s| {
+            let g = s.lock();
+            f(&g)
+        })
+        .await
+    }
+
     /// The core's events (the complete state first, then the changes).
     pub fn events(&self) -> async_channel::Receiver<Event> {
         self.server.subscribe()

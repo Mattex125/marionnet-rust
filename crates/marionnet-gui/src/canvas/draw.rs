@@ -1,0 +1,476 @@
+// Drawing the canvas with cairo (the widget, and the PNG/SVG export).
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Vector drawings only: every kind of component has its own glyph, drawn here, so the
+//! canvas needs no image file and follows the light and dark styles.
+
+use super::model::{Guide, Model, VNode, HALF};
+use crate::scene::SceneCable;
+use gtk::cairo;
+use marionnet_core::model::{DevState, Kind};
+
+type Rgb = (f64, f64, f64);
+
+fn hex(v: u32) -> Rgb {
+    (
+        f64::from((v >> 16) & 0xff) / 255.0,
+        f64::from((v >> 8) & 0xff) / 255.0,
+        f64::from(v & 0xff) / 255.0,
+    )
+}
+
+/// The colours of a style.
+#[derive(Debug, Clone, Copy)]
+pub struct Palette {
+    pub background: Rgb,
+    pub grid: Rgb,
+    pub card: Rgb,
+    pub border: Rgb,
+    pub text: Rgb,
+    pub dim: Rgb,
+    pub accent: Rgb,
+    pub direct: Rgb,
+    pub crossover: Rgb,
+    pub incorrect: Rgb,
+    pub on: Rgb,
+    pub sleeping: Rgb,
+    pub off: Rgb,
+}
+
+impl Palette {
+    pub fn light() -> Palette {
+        Palette {
+            background: hex(0xfafafb),
+            grid: hex(0xdcdce0),
+            card: hex(0xffffff),
+            border: hex(0xc0bfbc),
+            text: hex(0x241f31),
+            dim: hex(0x77767b),
+            accent: hex(0x3584e4),
+            direct: hex(0x3d3846),
+            crossover: hex(0x1c71d8),
+            incorrect: hex(0x9a9996),
+            on: hex(0x2ec27e),
+            sleeping: hex(0xe5a50a),
+            off: hex(0xc01c28),
+        }
+    }
+
+    pub fn dark() -> Palette {
+        Palette {
+            background: hex(0x1e1e1e),
+            grid: hex(0x3a3a3d),
+            card: hex(0x303030),
+            border: hex(0x5e5c64),
+            text: hex(0xf6f5f4),
+            dim: hex(0x9a9996),
+            accent: hex(0x78aeed),
+            direct: hex(0xdeddda),
+            crossover: hex(0x62a0ea),
+            incorrect: hex(0x77767b),
+            on: hex(0x57e389),
+            sleeping: hex(0xf8e45c),
+            off: hex(0xff7b63),
+        }
+    }
+}
+
+/// What the gestures add on top of the drawing.
+#[derive(Debug, Clone, Default)]
+pub struct Overlay {
+    /// The rubber band, in world coordinates.
+    pub rubber: Option<((f64, f64), (f64, f64))>,
+    pub guides: Vec<Guide>,
+    /// Draw the grid and the selection (not in an export).
+    pub interactive: bool,
+}
+
+fn set(cr: &cairo::Context, c: Rgb) {
+    cr.set_source_rgb(c.0, c.1, c.2);
+}
+
+fn set_a(cr: &cairo::Context, c: Rgb, a: f64) {
+    cr.set_source_rgba(c.0, c.1, c.2, a);
+}
+
+fn rounded(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    use std::f64::consts::PI;
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -PI / 2.0, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, PI / 2.0);
+    cr.arc(x + r, y + h - r, r, PI / 2.0, PI);
+    cr.arc(x + r, y + r, r, PI, 1.5 * PI);
+    cr.close_path();
+}
+
+/// The colour of a kind of component.
+pub fn kind_color(k: Kind) -> Rgb {
+    match k {
+        Kind::Machine => hex(0x3584e4),
+        Kind::Router => hex(0x9141ac),
+        Kind::Switch => hex(0x26a269),
+        Kind::Hub => hex(0x2190a4),
+        Kind::Cloud => hex(0x77767b),
+        Kind::WorldGateway => hex(0xe66100),
+        Kind::WorldBridge => hex(0xc64600),
+        Kind::NatBridge => hex(0xa51d2d),
+    }
+}
+
+fn state_color(p: &Palette, s: DevState) -> Rgb {
+    match s {
+        DevState::On => p.on,
+        DevState::Sleeping => p.sleeping,
+        DevState::Off => p.off,
+        DevState::NoDevice => p.dim,
+    }
+}
+
+fn arrow(cr: &cairo::Context, from: (f64, f64), to: (f64, f64)) {
+    cr.move_to(from.0, from.1);
+    cr.line_to(to.0, to.1);
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let l = (dx * dx + dy * dy).sqrt().max(1e-6);
+    let (ux, uy) = (dx / l, dy / l);
+    let h = 4.0;
+    cr.move_to(to.0 - ux * h - uy * h, to.1 - uy * h + ux * h);
+    cr.line_to(to.0, to.1);
+    cr.line_to(to.0 - ux * h + uy * h, to.1 - uy * h - ux * h);
+}
+
+fn globe(cr: &cairo::Context) {
+    use std::f64::consts::PI;
+    cr.arc(0.0, 0.0, 13.0, 0.0, 2.0 * PI);
+    cr.move_to(-13.0, 0.0);
+    cr.line_to(13.0, 0.0);
+    cr.save().ok();
+    cr.scale(0.45, 1.0);
+    cr.new_sub_path();
+    cr.arc(0.0, 0.0, 13.0, 0.0, 2.0 * PI);
+    cr.restore().ok();
+    cr.move_to(-11.0, -6.5);
+    cr.line_to(11.0, -6.5);
+    cr.move_to(-11.0, 6.5);
+    cr.line_to(11.0, 6.5);
+}
+
+/// The glyph of a kind, in a box of about 32 units centred on the origin.
+pub fn glyph(cr: &cairo::Context, k: Kind) {
+    use std::f64::consts::PI;
+    cr.set_line_width(2.2);
+    cr.set_line_cap(cairo::LineCap::Round);
+    cr.set_line_join(cairo::LineJoin::Round);
+    match k {
+        Kind::Machine => {
+            rounded(cr, -14.0, -12.0, 28.0, 19.0, 2.5);
+            cr.move_to(-5.0, 12.0);
+            cr.line_to(5.0, 12.0);
+            cr.move_to(0.0, 7.0);
+            cr.line_to(0.0, 12.0);
+        }
+        Kind::Router => {
+            cr.arc(0.0, 0.0, 14.0, 0.0, 2.0 * PI);
+            arrow(cr, (-10.0, -3.0), (-2.0, -3.0));
+            arrow(cr, (10.0, 3.0), (2.0, 3.0));
+            arrow(cr, (3.0, -10.0), (3.0, -3.5));
+            arrow(cr, (-3.0, 10.0), (-3.0, 3.5));
+        }
+        Kind::Switch => {
+            rounded(cr, -15.0, -10.0, 30.0, 20.0, 3.0);
+            arrow(cr, (-9.0, -3.0), (9.0, -3.0));
+            arrow(cr, (9.0, 4.0), (-9.0, 4.0));
+        }
+        Kind::Hub => {
+            rounded(cr, -15.0, -10.0, 30.0, 20.0, 3.0);
+            for x in [-8.0, 0.0, 8.0] {
+                cr.move_to(x, 5.0);
+                cr.line_to(0.0, -4.0);
+            }
+        }
+        Kind::Cloud => {
+            cr.move_to(-10.0, 8.0);
+            cr.arc(-9.0, 2.0, 6.0, 0.6 * PI, 1.5 * PI);
+            cr.arc(-1.0, -4.0, 8.0, 1.1 * PI, 1.9 * PI);
+            cr.arc(9.0, 2.0, 6.0, 1.5 * PI, 0.4 * PI);
+            cr.close_path();
+        }
+        Kind::WorldGateway => globe(cr),
+        Kind::WorldBridge => {
+            globe(cr);
+            cr.move_to(-16.0, 14.0);
+            cr.line_to(16.0, 14.0);
+        }
+        Kind::NatBridge => {
+            globe(cr);
+            rounded(cr, 4.0, 4.0, 13.0, 10.0, 2.0);
+        }
+    }
+    cr.stroke().ok();
+}
+
+/// A line of text centred on `x`, its baseline at `y`, on a halo of the background (cables
+/// pass under names).
+/// `font`: size and boldness.
+fn text_at(
+    cr: &cairo::Context,
+    p: &Palette,
+    s: &str,
+    (x, y): (f64, f64),
+    font: (f64, bool),
+    c: Rgb,
+) {
+    let (size, bold) = font;
+    cr.select_font_face(
+        "Sans",
+        cairo::FontSlant::Normal,
+        if bold {
+            cairo::FontWeight::Bold
+        } else {
+            cairo::FontWeight::Normal
+        },
+    );
+    cr.set_font_size(size);
+    let w = cr.text_extents(s).map(|e| e.x_advance()).unwrap_or(0.0);
+    set_a(cr, p.background, 0.85);
+    rounded(cr, x - w / 2.0 - 3.0, y - size, w + 6.0, size * 1.35, 3.0);
+    cr.fill().ok();
+    set(cr, c);
+    cr.move_to(x - w / 2.0, y);
+    cr.show_text(s).ok();
+}
+
+/// A label on a small rounded background, centred on `(x, y)`.
+fn tag(cr: &cairo::Context, p: &Palette, s: &str, x: f64, y: f64, c: Rgb) {
+    cr.select_font_face("Sans", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+    cr.set_font_size(9.0);
+    let w = cr.text_extents(s).map(|e| e.x_advance()).unwrap_or(0.0);
+    set_a(cr, p.background, 0.9);
+    rounded(cr, x - w / 2.0 - 3.0, y - 7.5, w + 6.0, 12.0, 3.0);
+    cr.fill().ok();
+    set(cr, c);
+    cr.move_to(x - w / 2.0, y + 2.0);
+    cr.show_text(s).ok();
+}
+
+fn cable_color(p: &Palette, c: &SceneCable) -> Rgb {
+    if !c.correct {
+        p.incorrect
+    } else if c.crossover {
+        p.crossover
+    } else {
+        p.direct
+    }
+}
+
+fn draw_cable(cr: &cairo::Context, m: &Model, p: &Palette, c: &SceneCable) {
+    let Some((a, b)) = m.cable_ends(c) else {
+        return;
+    };
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l = (dx * dx + dy * dy).sqrt();
+    if l < 1.0 {
+        return;
+    }
+    let (ux, uy) = (dx / l, dy / l);
+    let color = cable_color(p, c);
+    set(cr, color);
+    cr.set_line_width(if c.crossover { 2.0 } else { 2.4 });
+    if !c.correct || !c.connected {
+        cr.set_dash(&[6.0, 4.0], 0.0);
+    }
+    cr.move_to(a.0, a.1);
+    cr.line_to(b.0, b.1);
+    cr.stroke().ok();
+    cr.set_dash(&[], 0.0);
+    // the ends: one LED each, lit when the cable carries traffic
+    let lit = c.state == DevState::On && c.connected;
+    for (o, s) in [(a, 1.0), (b, -1.0)] {
+        let e = (o.0 + s * ux * (HALF + 9.0), o.1 + s * uy * (HALF + 9.0));
+        set(cr, if lit { p.on } else { p.background });
+        cr.arc(e.0, e.1, 3.6, 0.0, 2.0 * std::f64::consts::PI);
+        cr.fill_preserve().ok();
+        set(cr, if lit { p.on } else { color });
+        cr.set_line_width(1.2);
+        cr.stroke().ok();
+    }
+    // labels: ports and addresses near the ends, the name in the middle
+    let ends = [(a, 1.0, &c.left), (b, -1.0, &c.right)];
+    for (o, s, (node, port)) in ends {
+        let at = (o.0 + s * ux * (HALF + 26.0), o.1 + s * uy * (HALF + 26.0));
+        let mut row = 0.0;
+        if m.labels.ports {
+            tag(cr, p, port, at.0, at.1, p.dim);
+            row += 13.0;
+        }
+        if m.labels.ip {
+            if let Some(addr) = m.addresses.get(&(node.clone(), port.clone())) {
+                tag(cr, p, addr, at.0, at.1 + row, p.accent);
+            }
+        }
+    }
+    if m.zoom >= 0.6 || !m.labels.ports {
+        let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let name = if c.label.is_empty() {
+            c.name.clone()
+        } else {
+            format!("{} {}", c.name, c.label)
+        };
+        tag(
+            cr,
+            p,
+            &name,
+            mid.0,
+            mid.1,
+            if c.correct { p.dim } else { p.off },
+        );
+    }
+}
+
+fn draw_node(cr: &cairo::Context, p: &Palette, n: &VNode, selected: bool) {
+    let (x, y) = n.pos;
+    if selected {
+        set_a(cr, p.accent, 0.18);
+        rounded(
+            cr,
+            x - HALF - 6.0,
+            y - HALF - 6.0,
+            2.0 * HALF + 12.0,
+            2.0 * HALF + 12.0,
+            12.0,
+        );
+        cr.fill().ok();
+    }
+    set(cr, p.card);
+    rounded(cr, x - HALF, y - HALF, 2.0 * HALF, 2.0 * HALF, 9.0);
+    cr.fill_preserve().ok();
+    set(cr, if selected { p.accent } else { p.border });
+    cr.set_line_width(if selected { 2.4 } else { 1.2 });
+    cr.stroke().ok();
+    // the glyph, dimmed while there is no device
+    cr.save().ok();
+    cr.translate(x, y);
+    let k = kind_color(n.kind);
+    if n.state == DevState::NoDevice || n.state == DevState::Off {
+        set_a(cr, k, 0.85);
+    } else {
+        set(cr, k);
+    }
+    glyph(cr, n.kind);
+    cr.restore().ok();
+    // the state
+    let s = (x + HALF - 7.0, y - HALF + 7.0);
+    set(cr, state_color(p, n.state));
+    cr.arc(s.0, s.1, 4.2, 0.0, 2.0 * std::f64::consts::PI);
+    if n.state == DevState::NoDevice {
+        cr.set_line_width(1.4);
+        cr.stroke().ok();
+    } else {
+        cr.fill().ok();
+    }
+    text_at(cr, p, &n.name, (x, y + HALF + 14.0), (11.0, true), p.text);
+    if !n.label.is_empty() {
+        text_at(cr, p, &n.label, (x, y + HALF + 27.0), (9.5, false), p.dim);
+    }
+}
+
+/// Draw the model in a `width`×`height` area (screen units).
+pub fn draw(cr: &cairo::Context, m: &Model, p: &Palette, o: &Overlay, width: f64, height: f64) {
+    set(cr, p.background);
+    cr.paint().ok();
+    cr.save().ok();
+    cr.translate(m.pan.0, m.pan.1);
+    cr.scale(m.zoom, m.zoom);
+    if o.interactive && m.zoom >= 0.35 {
+        // a dot grid on the visible part
+        let tl = m.to_world((0.0, 0.0));
+        let br = m.to_world((width, height));
+        let step = 40.0;
+        set(cr, p.grid);
+        let mut gx = (tl.0 / step).floor() * step;
+        while gx <= br.0 {
+            let mut gy = (tl.1 / step).floor() * step;
+            while gy <= br.1 {
+                cr.rectangle(gx - 0.75, gy - 0.75, 1.5, 1.5);
+                gy += step;
+            }
+            gx += step;
+        }
+        cr.fill().ok();
+    }
+    for c in &m.cables {
+        draw_cable(cr, m, p, c);
+    }
+    for n in m.nodes.iter().filter(|n| n.placed) {
+        draw_node(cr, p, n, o.interactive && m.selection.contains(&n.name));
+    }
+    if o.interactive {
+        set_a(cr, p.accent, 0.8);
+        cr.set_line_width(1.0 / m.zoom);
+        cr.set_dash(&[4.0 / m.zoom, 3.0 / m.zoom], 0.0);
+        let tl = m.to_world((0.0, 0.0));
+        let br = m.to_world((width, height));
+        for g in &o.guides {
+            match *g {
+                Guide::X(x) => {
+                    cr.move_to(x, tl.1);
+                    cr.line_to(x, br.1);
+                }
+                Guide::Y(y) => {
+                    cr.move_to(tl.0, y);
+                    cr.line_to(br.0, y);
+                }
+            }
+        }
+        cr.stroke().ok();
+        cr.set_dash(&[], 0.0);
+        if let Some((a, b)) = o.rubber {
+            let (x, y) = (a.0.min(b.0), a.1.min(b.1));
+            let (w, h) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
+            set_a(cr, p.accent, 0.12);
+            cr.rectangle(x, y, w, h);
+            cr.fill_preserve().ok();
+            set_a(cr, p.accent, 0.9);
+            cr.stroke().ok();
+        }
+    }
+    cr.restore().ok();
+}
+
+/// The drawing of everything, scaled by `scale`, for an export: the size of the picture and
+/// the model positioned in it.
+pub fn export_frame(m: &Model, scale: f64) -> (Model, f64, f64) {
+    let mut e = m.clone();
+    let (l, t, r, b) = m.placed_bounds().unwrap_or((0.0, 0.0, 100.0, 100.0));
+    let margin = 40.0;
+    e.zoom = scale;
+    e.pan = ((margin - l) * scale, (margin - t) * scale);
+    (
+        e,
+        ((r - l) + 2.0 * margin) * scale,
+        ((b - t) + 2.0 * margin) * scale,
+    )
+}
+
+/// Write the drawing as a PNG (at twice the size) or an SVG.
+pub fn export(m: &Model, p: &Palette, path: &std::path::Path, svg: bool) -> Result<(), String> {
+    let (e, w, h) = export_frame(m, if svg { 1.0 } else { 2.0 });
+    let o = Overlay::default();
+    if svg {
+        let surface = cairo::SvgSurface::new(w, h, Some(path)).map_err(|e| e.to_string())?;
+        let cr = cairo::Context::new(&surface).map_err(|e| e.to_string())?;
+        draw(&cr, &e, p, &o, w, h);
+        drop(cr);
+        surface.finish();
+        Ok(())
+    } else {
+        let surface =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, w.ceil() as i32, h.ceil() as i32)
+                .map_err(|e| e.to_string())?;
+        let cr = cairo::Context::new(&surface).map_err(|e| e.to_string())?;
+        draw(&cr, &e, p, &o, w, h);
+        drop(cr);
+        let mut f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+        surface.write_to_png(&mut f).map_err(|e| e.to_string())
+    }
+}

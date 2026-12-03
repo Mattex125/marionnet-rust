@@ -9,7 +9,9 @@
 //! activate them, and so do the tests. Those which need a file have two forms: `win.open`
 //! asks with a file chooser, `win.open-at` takes the path as a parameter.
 
+use crate::canvas::Canvas;
 use crate::link::CoreLink;
+use crate::scene::Scene;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use marionnet_core::events::Event;
@@ -26,7 +28,7 @@ pub struct ProjectView {
     pub saved: bool,
 }
 
-/// A component as `ls` lists it.
+/// A component as the canvas shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Component {
     pub name: String,
@@ -40,16 +42,132 @@ pub struct Ui {
     app: adw::Application,
     toasts: adw::ToastOverlay,
     topology: gtk::Stack,
-    components: gtk::ListBox,
+    pub canvas: Rc<Canvas>,
     project_label: gtk::Label,
     project: RefCell<ProjectView>,
-    listed: RefCell<Vec<Component>>,
+    /// The last scene read from the core.
+    scene: RefCell<Scene>,
+    /// Graphviz is placing components: one placement at a time.
+    placing: Cell<bool>,
     toast_log: RefCell<Vec<String>>,
     refresh_pending: Cell<bool>,
     /// For tests: the answer to give instead of asking ("save", "discard", "cancel").
     answer: RefCell<Option<String>>,
     /// The actions that need an open project.
     project_actions: RefCell<Vec<gio::SimpleAction>>,
+}
+
+/// The floating toolbar of the canvas: zoom, arrangement, labels, export.
+fn canvas_toolbar() -> gtk::Box {
+    let bar = gtk::Box::builder()
+        .spacing(4)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Start)
+        .margin_top(12)
+        .margin_end(12)
+        .css_classes(["toolbar", "card"])
+        .build();
+    let icon = |icon: &str, action: &str, tip: &str| {
+        gtk::Button::builder()
+            .icon_name(icon)
+            .action_name(action)
+            .tooltip_text(tip)
+            .css_classes(["flat"])
+            .build()
+    };
+    bar.append(&icon(
+        "zoom-out-symbolic",
+        "win.zoom-out",
+        "Zoom out (Ctrl+minus)",
+    ));
+    bar.append(&icon(
+        "zoom-in-symbolic",
+        "win.zoom-in",
+        "Zoom in (Ctrl+plus)",
+    ));
+    bar.append(&icon(
+        "zoom-fit-best-symbolic",
+        "win.zoom-fit",
+        "Show everything (Ctrl+0)",
+    ));
+
+    // auto-arrange: the options of the oracle's tuning bar that make sense here
+    let pop = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    let direction = gtk::DropDown::from_strings(&["Top to bottom", "Left to right"]);
+    let spacing = gtk::SpinButton::with_range(0.1, 5.0, 0.1);
+    spacing.set_value(0.5);
+    spacing.set_digits(1);
+    let curved = gtk::Switch::builder().valign(gtk::Align::Center).build();
+    let grid = gtk::Grid::builder()
+        .row_spacing(8)
+        .column_spacing(12)
+        .build();
+    for (row, (label, w)) in [
+        ("Direction", direction.clone().upcast::<gtk::Widget>()),
+        ("Spacing (inches)", spacing.clone().upcast()),
+        ("Curved lines (classic drawing)", curved.clone().upcast()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let l = gtk::Label::builder().label(label).xalign(0.0).build();
+        grid.attach(&l, 0, row as i32, 1, 1);
+        grid.attach(&w, 1, row as i32, 1, 1);
+    }
+    pop.append(&grid);
+    let apply = gtk::Button::builder()
+        .label("Arrange All")
+        .css_classes(["suggested-action"])
+        .build();
+    apply.connect_clicked(move |b| {
+        let rankdir = if direction.selected() == 1 {
+            "LR"
+        } else {
+            "TB"
+        };
+        let p = format!("{rankdir} {} {}", spacing.value(), curved.is_active());
+        let _ = WidgetExt::activate_action(b, "win.arrange-with", Some(&p.to_variant()));
+    });
+    pop.append(&apply);
+    let popover = gtk::Popover::builder().child(&pop).build();
+    bar.append(
+        &gtk::MenuButton::builder()
+            .icon_name("view-grid-symbolic")
+            .tooltip_text("Arrange the components with Graphviz")
+            .popover(&popover)
+            .css_classes(["flat"])
+            .build(),
+    );
+
+    let view = gio::Menu::new();
+    view.append(Some("Port Names"), Some("win.show-ports"));
+    view.append(Some("IPv4 Addresses"), Some("win.show-addresses"));
+    let export = gio::Menu::new();
+    export.append(Some("PNG Image…"), Some("win.export-png"));
+    export.append(Some("SVG Image…"), Some("win.export-svg"));
+    export.append(
+        Some("Graphviz Source (Classic Drawing)…"),
+        Some("win.export-dot"),
+    );
+    let menu = gio::Menu::new();
+    menu.append_section(Some("Labels"), &view);
+    menu.append_section(Some("Export"), &export);
+    bar.append(
+        &gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text("Labels and export")
+            .menu_model(&menu)
+            .css_classes(["flat"])
+            .build(),
+    );
+    bar
 }
 
 const EXAM_BANNER: &str =
@@ -145,23 +263,11 @@ impl Ui {
         buttons.append(&open_b);
         empty.set_child(Some(&buttons));
         topology.add_named(&empty, Some("empty"));
-        let components = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .valign(gtk::Align::Start)
-            .css_classes(["boxed-list"])
-            .build();
-        let clamp = adw::Clamp::builder()
-            .maximum_size(720)
-            .margin_top(24)
-            .margin_bottom(24)
-            .margin_start(12)
-            .margin_end(12)
-            .child(&components)
-            .build();
-        topology.add_named(
-            &gtk::ScrolledWindow::builder().child(&clamp).build(),
-            Some("project"),
-        );
+        let canvas = Canvas::new();
+        let page = gtk::Overlay::new();
+        page.set_child(Some(&canvas.area));
+        page.add_overlay(&canvas_toolbar());
+        topology.add_named(&page, Some("project"));
         topology.set_visible_child_name("empty");
         stack.add_titled_with_icon(
             &topology,
@@ -250,16 +356,18 @@ impl Ui {
             app: app.clone(),
             toasts,
             topology,
-            components,
+            canvas,
             project_label,
             project: RefCell::default(),
-            listed: RefCell::default(),
+            scene: RefCell::default(),
+            placing: Cell::new(false),
             toast_log: RefCell::default(),
             refresh_pending: Cell::new(false),
             answer: RefCell::default(),
             project_actions: RefCell::default(),
         });
         ui.install_actions();
+        ui.install_canvas();
         ui.listen();
         {
             let ui2 = ui.clone();
@@ -280,7 +388,21 @@ impl Ui {
     }
 
     pub fn components(&self) -> Vec<Component> {
-        self.listed.borrow().clone()
+        self.canvas
+            .model()
+            .nodes
+            .into_iter()
+            .map(|n| Component {
+                name: n.name,
+                kind: n.kind.name().into(),
+                state: format!("{:?}", n.state).to_lowercase(),
+            })
+            .collect()
+    }
+
+    /// Wait (bounded) until every component has a place on the canvas (tests).
+    pub fn all_placed(&self) -> bool {
+        !self.placing.get() && self.canvas.model().unplaced().is_empty()
     }
 
     pub fn toasts_shown(&self) -> Vec<String> {
@@ -367,37 +489,190 @@ impl Ui {
         }
         let ui = self.clone();
         glib::spawn_future_local(async move {
-            let v = ui.link.request("ls").await;
+            let scene = ui.link.read_state(Scene::of).await;
             ui.refresh_pending.set(false);
-            ui.show_components(&v);
+            if let Some(scene) = scene {
+                ui.show_scene(scene).await;
+            }
         });
     }
 
-    fn show_components(&self, ls: &Value) {
-        let list: Vec<Component> = ls["nodes"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .map(|n| Component {
-                        name: n["name"].as_str().unwrap_or("").into(),
-                        kind: n["kind"].as_str().unwrap_or("").into(),
-                        state: n["state"].as_str().unwrap_or("").into(),
-                    })
-                    .collect()
+    async fn show_scene(self: &Rc<Self>, scene: Scene) {
+        let fresh = scene.project != self.scene.borrow().project;
+        let unplaced = self.canvas.set_scene(&scene, fresh);
+        if fresh {
+            let labels = self.canvas.model().labels;
+            for (which, on) in [("show-ports", labels.ports), ("show-addresses", labels.ip)] {
+                if let Some(a) = self.window.lookup_action(which) {
+                    a.change_state(&on.to_variant());
+                }
+            }
+        }
+        let dot = scene.dot.clone();
+        *self.scene.borrow_mut() = scene;
+        if !unplaced.is_empty() && !self.placing.replace(true) {
+            // Graphviz, off the main thread; a component still unplaced afterwards (the
+            // scene changed meanwhile) is placed at the next refresh
+            let positions = gio::spawn_blocking(move || marionnet_core::dot::layout(&dot))
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            self.canvas.place(&positions, false);
+            self.placing.set(false);
+            if !self.canvas.model().unplaced().is_empty() {
+                self.schedule_refresh();
+            }
+        }
+    }
+
+    /// Everything placed again by Graphviz, with these drawing options (saved in the
+    /// project's `dotoptions`, as the oracle's tuning bar does).
+    pub async fn arrange(self: &Rc<Self>, rankdir: String, nodesep: f64, curved: bool) {
+        let dot = self
+            .link
+            .with_state(move |st| {
+                marionnet_core::api::set_dot_options(st, &rankdir, nodesep, curved);
+                marionnet_core::dot::sketch(&st.net, "")
             })
-            .unwrap_or_default();
-        while let Some(row) = self.components.first_child() {
-            self.components.remove(&row);
+            .await;
+        let Some(dot) = dot else { return };
+        self.placing.set(true);
+        let positions = gio::spawn_blocking(move || marionnet_core::dot::layout(&dot))
+            .await
+            .ok()
+            .flatten();
+        self.placing.set(false);
+        match positions {
+            Some(p) => self.canvas.place(&p, true),
+            None => self.toast("Graphviz (dot) is needed to arrange the components"),
         }
-        for c in &list {
-            let row = adw::ActionRow::builder()
-                .title(&c.name)
-                .subtitle(&c.kind)
-                .build();
-            row.add_suffix(&gtk::Label::new(Some(&c.state)));
-            self.components.append(&row);
+    }
+
+    /// Export the drawing: `png`, `svg`, or `dot` (the oracle's Graphviz source).
+    pub async fn export(&self, path: &Path, format: &str) {
+        let r = match format {
+            "dot" => std::fs::write(path, &self.scene.borrow().dot).map_err(|e| e.to_string()),
+            f => crate::canvas::draw::export(
+                &self.canvas.model(),
+                &crate::canvas::draw::Palette::light(),
+                path,
+                f == "svg",
+            ),
+        };
+        match r {
+            Ok(()) => self.toast(&format!("Exported to {}", path.display())),
+            Err(e) => self.toast(&format!("The export failed: {e}")),
         }
-        *self.listed.borrow_mut() = list;
+    }
+
+    fn install_canvas(self: &Rc<Self>) {
+        let simple =
+            |name: &str, param: Option<&glib::VariantTy>, f: fn(Rc<Ui>, Option<String>)| {
+                let a = gio::SimpleAction::new(name, param);
+                let ui = Rc::downgrade(self);
+                a.connect_activate(move |_, p| {
+                    if let Some(ui) = ui.upgrade() {
+                        f(ui, p.and_then(|v| v.get::<String>()));
+                    }
+                });
+                self.window.add_action(&a);
+                self.project_actions.borrow_mut().push(a);
+            };
+        let string = Some(glib::VariantTy::STRING);
+        simple("zoom-in", None, |ui, _| ui.canvas.zoom_by(1.25));
+        simple("zoom-out", None, |ui, _| ui.canvas.zoom_by(0.8));
+        simple("zoom-fit", None, |ui, _| ui.canvas.fit());
+        simple("zoom-reset", None, |ui, _| ui.canvas.reset_zoom());
+        simple("arrange", None, |ui, _| {
+            let (r, n, c) = {
+                let s = ui.scene.borrow();
+                (s.rankdir.clone(), s.nodesep, s.curved)
+            };
+            glib::spawn_future_local(async move { ui.arrange(r, n, c).await });
+        });
+        // "<TB|LR> <spacing> <curved: true|false>"
+        simple("arrange-with", string, |ui, p| {
+            let p = p.unwrap_or_default();
+            let w: Vec<&str> = p.split_whitespace().collect();
+            let rankdir = w.first().copied().unwrap_or("TB").to_string();
+            let nodesep = w.get(1).and_then(|x| x.parse().ok()).unwrap_or(0.5);
+            let curved = w.get(2) == Some(&"true");
+            glib::spawn_future_local(async move { ui.arrange(rankdir, nodesep, curved).await });
+        });
+        for (format, title) in [
+            ("png", "Export as PNG"),
+            ("svg", "Export as SVG"),
+            ("dot", "Export the Graphviz Source"),
+        ] {
+            let ui = Rc::downgrade(self);
+            let a = gio::SimpleAction::new(&format!("export-{format}"), None);
+            a.connect_activate(move |_, _| {
+                let Some(ui) = ui.upgrade() else { return };
+                glib::spawn_future_local(async move {
+                    let name = format!("network.{format}");
+                    if let Some(p) = ui.choose_path(title, &name, format).await {
+                        ui.export(&p, format).await;
+                    }
+                });
+            });
+            self.window.add_action(&a);
+            self.project_actions.borrow_mut().push(a);
+            let ui = Rc::downgrade(self);
+            let a = gio::SimpleAction::new(&format!("export-{format}-at"), string);
+            a.connect_activate(move |_, p| {
+                let (Some(ui), Some(p)) = (ui.upgrade(), p.and_then(|v| v.get::<String>())) else {
+                    return;
+                };
+                glib::spawn_future_local(async move { ui.export(Path::new(&p), format).await });
+            });
+            self.window.add_action(&a);
+            self.project_actions.borrow_mut().push(a);
+        }
+        for which in ["show-ports", "show-addresses"] {
+            let a = gio::SimpleAction::new_stateful(which, None, &false.to_variant());
+            let ui = Rc::downgrade(self);
+            a.connect_activate(move |a, _| {
+                let Some(ui) = ui.upgrade() else { return };
+                let on = !a.state().and_then(|v| v.get::<bool>()).unwrap_or(false);
+                a.set_state(&on.to_variant());
+                let mut labels = ui.canvas.model().labels;
+                if a.name() == "show-ports" {
+                    labels.ports = on;
+                } else {
+                    labels.ip = on;
+                }
+                ui.canvas.set_labels(labels);
+                let link = ui.link.clone();
+                glib::spawn_future_local(async move {
+                    link.with_state(move |st| marionnet_core::api::set_labels(st, labels))
+                        .await;
+                });
+            });
+            self.window.add_action(&a);
+            self.project_actions.borrow_mut().push(a);
+        }
+        let link = self.link.clone();
+        self.canvas.on_positions(move |p| {
+            let link = link.clone();
+            glib::spawn_future_local(async move {
+                link.with_state(move |st| marionnet_core::api::set_positions(st, &p))
+                    .await;
+            });
+        });
+        let link = self.link.clone();
+        self.canvas.on_view(move |v| {
+            let link = link.clone();
+            glib::spawn_future_local(async move {
+                // remembered only with positions: a view alone does not make a layout file
+                link.with_state(move |st| {
+                    if st.net.layout.is_some() {
+                        marionnet_core::api::set_view(st, v);
+                    }
+                })
+                .await;
+            });
+        });
     }
 
     pub fn toast(&self, title: &str) {
@@ -589,6 +864,20 @@ impl Ui {
             "discard" => Some(" --no-save"),
             _ => None,
         }
+    }
+
+    async fn choose_path(&self, title: &str, name: &str, ext: &str) -> Option<PathBuf> {
+        let d = gtk::FileDialog::builder()
+            .title(title)
+            .modal(true)
+            .initial_name(name)
+            .build();
+        let p = d.save_future(Some(&self.window)).await.ok()?.path()?;
+        Some(if p.extension().is_none() {
+            p.with_extension(ext)
+        } else {
+            p
+        })
     }
 
     async fn choose_file(&self, save: bool, title: &str) -> Option<PathBuf> {
