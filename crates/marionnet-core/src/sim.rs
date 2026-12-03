@@ -14,6 +14,7 @@
 //!   names are `<working dir>/<prefix><digits>`, as the oracle draws them.
 
 use crate::ocaml::Rng;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -836,26 +837,129 @@ pub fn ask_snapshot(socket: &Path, tables: &[&str]) -> std::io::Result<Vec<VdeTa
     Ok(out)
 }
 
-/// The blinker socket the oracle's LED grid listens on; cables send it their activity.
+/// Which cable a blink end `(id, port)` belongs to: written when a cable starts or stops
+/// (under the session lock), read by the blinker thread (which never takes that lock).
+pub type BlinkMap = Arc<std::sync::RwLock<HashMap<(i64, i64), String>>>;
+
+/// At most one `Traffic` event per cable in this interval.
+const TRAFFIC_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The blinker socket the oracle's LED grid listens on; cables send it their activity
+/// (`wirefilter --blink`): it becomes `Traffic` events (throttled), published without the
+/// session lock. An end whose node has no LED grid (a machine) says `id: -1`: a cable between
+/// two such nodes gives no traffic, as in the oracle.
 pub struct Blinker {
     pub path: PathBuf,
+    pub map: BlinkMap,
 }
 
 impl Blinker {
-    pub fn start(rng: &mut Rng) -> Blinker {
+    pub fn start(rng: &mut Rng, bus: Arc<crate::events::EventBus>) -> Blinker {
         let path = reserve_socket_name(Path::new("/tmp"), ".marionnet-blinker-server-socket-", rng);
+        let map: BlinkMap = Arc::default();
         if let Ok(sock) = std::os::unix::net::UnixDatagram::bind(&path) {
+            let map = map.clone();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 1024];
-                while sock.recv(&mut buf).is_ok() {}
+                let mut last: HashMap<String, std::time::Instant> = HashMap::new();
+                while let Ok(n) = sock.recv(&mut buf) {
+                    let msg = String::from_utf8_lossy(&buf[..n]);
+                    let Some(ends) = parse_blink(&msg) else {
+                        continue;
+                    };
+                    let cable = ends.iter().filter(|(id, _)| *id >= 0).find_map(|k| {
+                        map.read()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .get(k)
+                            .cloned()
+                    });
+                    let Some(cable) = cable else { continue };
+                    let now = std::time::Instant::now();
+                    let due = last
+                        .get(&cable)
+                        .map(|t| now.duration_since(*t) >= TRAFFIC_INTERVAL)
+                        .unwrap_or(true);
+                    if due {
+                        last.insert(cable.clone(), now);
+                        bus.publish(vec![crate::events::Event::Traffic { cable }]);
+                    }
+                }
             });
         }
-        Blinker { path }
+        Blinker { path, map }
+    }
+
+    pub fn register(&self, cable: &str, ends: &[(i64, i64)]) {
+        let mut m = self.map.write().unwrap_or_else(|p| p.into_inner());
+        for k in ends.iter().filter(|(id, _)| *id >= 0) {
+            m.insert(*k, cable.to_string());
+        }
+    }
+
+    pub fn unregister(&self, cable: &str) {
+        self.map
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|_, c| c != cable);
+    }
+}
+
+/// `((id: X; port: P)(id: Y; port: Q))`, the message of `wirefilter --blinkid` (the format
+/// `ledgrid_manager.ml` reads).
+pub fn parse_blink(msg: &str) -> Option<[(i64, i64); 2]> {
+    let nums: Vec<i64> = msg
+        .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .filter(|t| !t.is_empty() && *t != "-")
+        .map(|t| t.parse().ok())
+        .collect::<Option<Vec<i64>>>()?;
+    match nums.as_slice() {
+        [a, b, c, d] if msg.trim_start().starts_with("((id:") => Some([(*a, *b), (*c, *d)]),
+        _ => None,
     }
 }
 
 impl Drop for Blinker {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{Event, EventBus};
+
+    #[test]
+    fn blink_messages_are_parsed_as_the_ledgrid_reads_them() {
+        assert_eq!(
+            parse_blink("((id: 7; port: 2)(id: -1; port: -1))"),
+            Some([(7, 2), (-1, -1)])
+        );
+        assert_eq!(parse_blink("please-die"), None);
+        assert_eq!(parse_blink("((id: 7; port: 2))"), None);
+    }
+
+    #[test]
+    fn traffic_is_published_per_cable_and_throttled() {
+        let bus = Arc::new(EventBus::default());
+        let rx = bus.subscribe();
+        let mut rng = Rng::new();
+        let b = Blinker::start(&mut rng, bus.clone());
+        b.register("c1", &[(7, 2), (-1, -1)]);
+        let s = std::os::unix::net::UnixDatagram::unbound().unwrap();
+        for _ in 0..20 {
+            s.send_to(b"((id: -1; port: -1)(id: 7; port: 2))", &b.path)
+                .unwrap();
+        }
+        // an end nobody registered, and a machine-machine cable: nothing
+        s.send_to(b"((id: 9; port: 0)(id: -1; port: -1))", &b.path)
+            .unwrap();
+        s.send_to(b"((id: -1; port: -1)(id: -1; port: -1))", &b.path)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let got: Vec<Event> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(got, vec![Event::Traffic { cable: "c1".into() }]);
+        b.unregister("c1");
+        assert!(b.map.read().unwrap().is_empty());
     }
 }

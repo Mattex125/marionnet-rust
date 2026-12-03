@@ -84,6 +84,10 @@ impl ProjectPaths {
     pub fn dotoptions(&self) -> PathBuf {
         self.root.join("netmodel/dotoptions.json")
     }
+    /// The positions of the GUI (`crate::layout`): inside `netmodel/`, never at the root.
+    pub fn layout(&self) -> PathBuf {
+        self.root.join("netmodel/layout.json")
+    }
     pub fn states_dir(&self) -> PathBuf {
         self.root.join("states")
     }

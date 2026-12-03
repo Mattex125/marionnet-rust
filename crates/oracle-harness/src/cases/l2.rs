@@ -1116,6 +1116,131 @@ fn l2_21(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L2-22 — the drawing: the DOT text the oracle writes to `tmp/sketch.dot` (and renders with
+// `dot`), compared with the port of its generator (`marionnet_core::dot`) on the archive the
+// session saved. Every kind, labels (node, cable, a gateway's and a NAT bridge's address),
+// straight, crossover and incorrect cables, and tuned drawing options (direction, curves,
+// spacing, label distance, icon size, a shuffled order, a reversed cable). Added for Phase 4
+// (docs/FASE4-PLAN.md, B5): the GUI places the components of an oracle project with it.
+const DOT_TOPOLOGY: &str = "add machine m1 --label=web
+add machine m2
+add router r1
+add switch s1 --label=core
+add hub h1
+add cloud k1
+add world_gateway g1
+add nat_bridge nb1 --label=internet
+add world_bridge wb1
+connect c1 m1:eth0 s1:port1
+connect c2 r1:port0 s1:port2
+connect c3 s1:port3 h1:port1 --crossover
+connect c4 h1:port2 k1:port0
+connect c5 k1:port1 g1:port1
+connect c6 nb1:port1 s1:port4
+connect c7 wb1:port1 r1:port1
+connect c8 m2:eth0 r1:port2
+set c3 label uplink";
+
+/// The images directory of a drawing, whatever the installation.
+fn normalize_dot(text: &str) -> Vec<String> {
+    let re = regex::Regex::new(r#"SRC="[^"]*/ico\."#).unwrap();
+    text.lines()
+        .map(|l| re.replace_all(l, "SRC=\"<IMAGES>/ico.").into_owned())
+        .collect()
+}
+
+/// The DOT the core makes of an archive (with the session's images installed).
+fn core_sketch(s: &Session, archive: &std::path::Path) -> Result<String, Fault> {
+    use marionnet_core::{inventory::Inventory, project::State};
+    let inv = Inventory::from_dirs(&[s.env().kernels_dir()], &[s.env().filesystems_dir()]);
+    let mut st = State::new(std::sync::Arc::new(inv));
+    st.open_project(archive);
+    if !st.active() {
+        return fail(format!("the core cannot open {}", archive.display()));
+    }
+    let text = marionnet_core::dot::sketch(&st.net, "<IMAGES>/");
+    st.close();
+    Ok(text)
+}
+
+/// The oracle's `tmp/sketch.dot`, once it has stopped changing.
+fn oracle_sketch(s: &Session, root: &str) -> Result<String, Fault> {
+    let within = format!("/{root}/tmp/");
+    let t0 = std::time::Instant::now();
+    let mut last: Option<(std::time::SystemTime, String)> = None;
+    while t0.elapsed() < Duration::from_secs(30) {
+        if let Some(p) = find_file(&s.dir, "sketch.dot", &within) {
+            if let (Ok(m), Ok(t)) = (
+                std::fs::metadata(&p).and_then(|m| m.modified()),
+                std::fs::read_to_string(&p),
+            ) {
+                if t.contains("END of digraph") {
+                    if let Some((lm, lt)) = &last {
+                        if *lm == m && *lt == t {
+                            return Ok(t);
+                        }
+                    }
+                    last = Some((m, t));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+    fail("the oracle wrote no stable tmp/sketch.dot")
+}
+
+fn l2_22(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    let built = new_project(&s, "dot.mar")?;
+    play(&s, DOT_TOPOLOGY)?;
+    save(&s)?;
+    s.ok("close --no-save")?;
+    let tuned = mar_path(&s, "dottuned.mar");
+    rewrite_mar(&s, &built, &tuned, |root| {
+        edit_json(&root.join("netmodel/dotoptions.json"), |doc| {
+            if let Some(attrs) = doc["roots"][0]["attrs"].as_array_mut() {
+                for a in attrs.iter_mut() {
+                    let v = match a[0].as_str().unwrap_or("") {
+                        "rankdir" => "LR",
+                        "curved_lines" => "true",
+                        "nodesep" => "0.8",
+                        "labeldistance" => "2.",
+                        "iconsize" => "small",
+                        "inverted_cable_names" => "c2",
+                        "shuffler_indexes" => "1 0 2 3 4 5 6 7 8",
+                        _ => continue,
+                    };
+                    a[1] = json!(v);
+                }
+            }
+        })
+    })?;
+    let r = s.ctl(&format!("open {} --timeout=60", tuned.display()))?;
+    ensure!(r.ok(), "open refused: {}", r.raw);
+    save(&s)?;
+    let core = normalize_dot(&core_sketch(&s, &tuned)?);
+    if ctx.backend == crate::session::Backend::Oracle {
+        let oracle = normalize_dot(&oracle_sketch(&s, "dot")?); // the root inside the archive
+        if oracle != core {
+            let first = oracle
+                .iter()
+                .zip(core.iter())
+                .position(|(a, b)| a != b)
+                .unwrap_or(oracle.len().min(core.len()));
+            return fail(format!(
+                "the core's DOT differs from the oracle's at line {}: oracle {:?} / core {:?}",
+                first + 1,
+                oracle.get(first),
+                core.get(first)
+            ));
+        }
+        ctx.golden("sketch", &json!(oracle))?;
+    } else {
+        ctx.golden("sketch", &json!(core))?;
+    }
+    Ok(())
+}
+
 pub static CASES: &[Case] = &[
     Case {
         id: "L2-01",
@@ -1284,6 +1409,14 @@ pub static CASES: &[Case] = &[
         needs: &[],
         timeout: Duration::from_secs(400),
         run: l2_21,
+    },
+    Case {
+        id: "L2-22",
+        level: Level::L2,
+        title: "drawing: the DOT of the oracle (tmp/sketch.dot) = the core's, tuned options",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(240),
+        run: l2_22,
     },
 ];
 

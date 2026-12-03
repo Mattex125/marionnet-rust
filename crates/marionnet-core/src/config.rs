@@ -8,7 +8,8 @@
 //! `/etc/marionnet/marionnet.conf`, then in the defaults of the distributed `marionnet.conf`.
 
 use std::path::Path;
-use std::sync::OnceLock;
+use std::path::PathBuf;
+use std::sync::RwLock;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -46,15 +47,54 @@ impl Options {
     }
 }
 
-static OPTIONS: OnceLock<Options> = OnceLock::new();
+/// The options of the session: set from the command line at start-up, some of them
+/// changeable afterwards (the oracle's Options menu, see [`crate::api`]).
+static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
 
-/// Set once, at startup.
+/// Set at startup.
 pub fn set_options(o: Options) {
-    let _ = OPTIONS.set(o);
+    *OPTIONS.write().unwrap_or_else(|p| p.into_inner()) = Some(o);
 }
 
 pub fn options() -> Options {
-    OPTIONS.get().cloned().unwrap_or_default()
+    OPTIONS
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+        .unwrap_or_default()
+}
+
+/// Change the options in place (debug mode, deletion in exam mode).
+pub fn update_options(f: impl FnOnce(&mut Options)) {
+    let mut g = OPTIONS.write().unwrap_or_else(|p| p.into_inner());
+    let mut o = g.clone().unwrap_or_default();
+    f(&mut o);
+    *g = Some(o);
+}
+
+/// Runtime overrides of two configuration variables (the oracle's Options menu).
+static KEEP_ALL_SNAPSHOTS: RwLock<Option<bool>> = RwLock::new(None);
+static TEMPORARY_DIRECTORY: RwLock<Option<PathBuf>> = RwLock::new(None);
+
+pub fn set_keep_all_snapshots_when_saving(v: bool) {
+    *KEEP_ALL_SNAPSHOTS
+        .write()
+        .unwrap_or_else(|p| p.into_inner()) = Some(v);
+}
+
+/// The directory the next project's working directory is created in (`None`: back to
+/// `MARIONNET_TMPDIR`/`TMPDIR`).
+pub fn set_temporary_directory(d: Option<PathBuf>) {
+    *TEMPORARY_DIRECTORY
+        .write()
+        .unwrap_or_else(|p| p.into_inner()) = d;
+}
+
+pub fn temporary_directory_override() -> Option<PathBuf> {
+    TEMPORARY_DIRECTORY
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
 }
 
 /// The defaults of the distributed `etc/marionnet.conf`.
@@ -135,17 +175,27 @@ pub fn keyboard_layout() -> Option<String> {
 }
 
 pub fn keep_all_snapshots_when_saving() -> bool {
+    if let Some(v) = *KEEP_ALL_SNAPSHOTS.read().unwrap_or_else(|p| p.into_inner()) {
+        return v;
+    }
     variable("MARIONNET_KEEP_ALL_SNAPSHOTS_WHEN_SAVING").as_deref() == Some("true")
 }
 
 /// `Development_tree.companion_binary_path`: beside the executable, else on the PATH.
+/// The port helper is the exception: any of our executables can be one
+/// (`port_helper::dispatch`), so without a sibling it is the absolute path of this very
+/// executable — never a bare name, which the xterm wrapper would not substitute.
 pub fn companion_binary_path(name: &str) -> String {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let p = dir.join(name);
-            if p.exists() {
-                return p.display().to_string();
-            }
+    let exe = std::env::current_exe().ok();
+    if let Some(dir) = exe.as_ref().and_then(|e| e.parent()) {
+        let p = dir.join(name);
+        if p.exists() {
+            return p.display().to_string();
+        }
+    }
+    if name == "marionnet_uml_port_helper" {
+        if let Some(e) = exe {
+            return e.display().to_string();
         }
     }
     name.to_string()

@@ -1,0 +1,21 @@
+{
+  "kept": true,
+  "root_level": {
+    "open": {
+      "ok": false,
+      "error": "internal",
+      "detail": "no active project after opening \"<WORK>/at-root.mar\" (see the log)",
+      "notifications": [
+        {
+          "seq": 1,
+          "time": "<time>",
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "<tt><small><WORK>/at-root.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
+          "items": []
+        }
+      ]
+    },
+    "active_after": false
+  }
+}

@@ -120,6 +120,55 @@ fn import(st: &mut State, path: &Path, move_it: bool, title: String, kind: &str)
     );
 }
 
+/// `get_full_user_name`: the GECOS name of `$USER`, as `getent passwd` gives it.
+fn full_user_name() -> Option<String> {
+    let user = std::env::var("USER").ok()?;
+    let (out, ok) = crate::uml::run(&format!(
+        "getent passwd {} | cut -d: -f 5 | cut -d, -f 1",
+        crate::uml::quote(&user)
+    ));
+    ok.then(|| out.trim_end_matches('\n').to_string())
+}
+
+/// `import_document` (the "Import a document" menu): a copy in the documents directory, a
+/// row titled after the file, typed after its extension, signed by the user. `None` when
+/// the format is not one the documents know, or the copy failed.
+pub fn import_user_document(st: &mut State, path: &Path) -> Option<String> {
+    let (file, format) = import_file(st, path, false)?;
+    let mut fields = vec![
+        ("FileName", Item::Str(file)),
+        ("Format", Item::Str(format.into())),
+    ];
+    if let Some(stem) = path.file_stem() {
+        fields.push(("Title", Item::Str(stem.to_string_lossy().into_owned())));
+    }
+    if let Some(ext) = path.extension() {
+        fields.push(("Type", Item::Str(ext.to_string_lossy().into_owned())));
+    }
+    if let Some(author) = full_user_name() {
+        fields.push(("Author", Item::Str(author)));
+    }
+    let rng = &mut st.net.rng;
+    Some(st.net.documents.add_row(None, fields, rng))
+}
+
+/// The file of a document row.
+pub fn document_path(st: &State, id: &str) -> Option<PathBuf> {
+    let file = st.net.documents.find(id)?.str("FileName");
+    (!file.is_empty()).then(|| st.net.states_dir().join(file))
+}
+
+/// "Remove this document": the file, then the row.
+pub fn remove_document(st: &mut State, id: &str) -> bool {
+    if st.net.documents.find(id).is_none() {
+        return false;
+    }
+    if let Some(p) = document_path(st, id) {
+        let _ = std::fs::remove_file(p);
+    }
+    st.net.documents.remove_row(id)
+}
+
 /// `Terminal_recording.strip`: what `script(1)` recorded, without its escape sequences (CSI,
 /// OSC and the two-character escapes); a lone CR becomes a newline, the CR of a CRLF goes.
 /// Erasures are not applied: a line retyped by the student appears twice.

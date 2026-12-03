@@ -248,6 +248,18 @@ impl Inventory {
             "MARIONNET_FILESYSTEMS_PATH",
             "/usr/local/share/marionnet/filesystems",
         );
+        Inventory::from_dirs(&kdirs, &fdirs)
+    }
+
+    /// The installations found in the given directories (what `discover` does with the
+    /// search lists of the environment).
+    pub fn from_dirs(kdirs: &[PathBuf], fdirs: &[PathBuf]) -> Inventory {
+        let kdirs: Vec<PathBuf> = if kdirs.is_empty() {
+            vec![PathBuf::from("/usr/local/share/marionnet/kernels")]
+        } else {
+            kdirs.to_vec()
+        };
+        let fdirs = fdirs.to_vec();
         let klist = listing(&kdirs);
         let kernels_dir = klist
             .values()

@@ -14,14 +14,14 @@ use crate::persist::{counters, mar, treeview as ptv, xforest};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NotifItem {
     pub summary: String,
     pub detail: String,
     pub severity: &'static str,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Notification {
     pub seq: i64,
     pub time: f64,
@@ -73,6 +73,12 @@ pub struct State {
     rng: Rng,
     /// The processes of the simulation (absent in a state built without a runtime).
     pub sim: Option<crate::life::SimState>,
+    /// The subscribers of the session's events (see [`crate::events`]).
+    pub events: Arc<crate::events::EventBus>,
+    /// What was last published to them.
+    pub(crate) published: crate::events::Snapshot,
+    /// Bumped at every publication (the `revision` of `ModelChanged`).
+    pub revision: u64,
 }
 
 fn well_formed_body(filename: &Path) -> String {
@@ -94,6 +100,9 @@ impl State {
             inv,
             rng: Rng::new(),
             sim: None,
+            events: Arc::default(),
+            published: crate::events::Snapshot::default(),
+            revision: 0,
         }
     }
 
@@ -300,6 +309,10 @@ impl State {
                 self.net.import_in_progress = false;
             }
         }
+        // the GUI's positions: an unreadable file is left as it is (and the project has none)
+        self.net.layout = std::fs::read(paths.layout())
+            .ok()
+            .and_then(|b| crate::layout::Layout::parse(&b));
         // drawing options (after the network: they name cables)
         match std::fs::read(paths.dotoptions())
             .ok()
@@ -329,6 +342,34 @@ impl State {
             );
         }
         self.dirty = false;
+    }
+
+    /// `copy_project_into` (the "Copy to" menu): the project is saved under another name,
+    /// then goes back to its own name and root directory; whether it counts as saved does
+    /// not change (the copy is not the project).
+    pub fn copy_project_to(&mut self, filename: &Path) -> Result<(), SaveError> {
+        if !self.active() {
+            return Ok(());
+        }
+        let (old_file, old_root, dirty) = (
+            self.filename.clone(),
+            self.root_basename.clone(),
+            self.dirty,
+        );
+        let r = self.save_project(Some(filename));
+        if let (Some(f), Some(rb)) = (old_file, old_root) {
+            let copy_root = self.root_pathname();
+            self.filename = Some(f);
+            self.root_basename = Some(rb);
+            if let (Some(a), Some(b)) = (copy_root, self.root_pathname()) {
+                if a != b {
+                    let _ = std::fs::rename(&a, &b);
+                }
+            }
+            self.point_network_at_root();
+        }
+        self.dirty = dirty;
+        r
     }
 
     /// `save` (and, with a new file name, `save-as`: the root directory is renamed after it).
@@ -370,6 +411,11 @@ impl State {
         let _ = std::fs::create_dir_all(paths.root.join("states"));
         let r: std::io::Result<()> = (|| {
             write(paths.network(), xforest::to_text(&self.net.to_forest()))?;
+            // written only when changed: an untouched file stays byte for byte as it was
+            if let Some(l) = self.net.layout.as_mut().filter(|l| l.modified) {
+                std::fs::write(paths.layout(), l.to_json())?;
+                l.modified = false;
+            }
             write(paths.dotoptions(), xforest::to_text(&self.net.dot_tree()))?;
             write(
                 paths.ifconfig(),

@@ -18,20 +18,27 @@
 //! - [`host`], [`bridge`]: the privileged boundary (the oracle's gate scripts) and the two
 //!   bridges built on it.
 
+pub mod api;
 pub mod bridge;
 pub mod config;
 pub mod control;
 pub mod documents;
+pub mod dot;
+pub mod events;
 pub mod history;
 pub mod host;
 pub mod inventory;
+pub mod layout;
 pub mod life;
 pub mod model;
 pub mod net;
 pub mod ocaml;
 pub mod persist;
+pub mod port_helper;
 pub mod project;
+pub mod registry;
 pub mod sim;
 pub mod treeview;
 pub mod uml;
 pub mod vm;
+pub mod wiring;
