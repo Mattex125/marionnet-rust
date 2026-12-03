@@ -1237,6 +1237,69 @@ fn l1_20(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L1-21 — the GUI's positions: `<root>/netmodel/layout.json` goes through an open and a save
+// untouched, on either backend; at the root level the project is refused (as any unexpected
+// entry, L1-12). Added for Phase 4 (docs/FASE4-PLAN.md, B5).
+const LAYOUT_BYTES: &str = "{\n  \"format\": \"marionnet-rs/layout\",\n  \"version\": 1,\n  \"nodes\": {\"s1\": {\"x\": 120.5, \"y\": 80}, \"h1\": {\"x\": 300, \"y\": 80}, \"ghost\": {\"x\": 1, \"y\": 2}},\n  \"labels\": {\"ports\": true, \"ip\": false}\n}\n";
+
+fn l1_21(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let base = new_project(&s, "lay.mar")?;
+    play(
+        &s,
+        "add switch s1\nadd hub h1\nconnect c1 s1:port1 h1:port1",
+    )?;
+    save(&s)?;
+    s.ok("close --no-save")?;
+    let scratch = s.dir.join("l121");
+    std::fs::create_dir_all(&scratch)?;
+    std::fs::write(scratch.join("layout.json"), LAYOUT_BYTES)?;
+    let mk = |name: &str, script: &str| -> Result<PathBuf, Fault> {
+        let p = mar_path(&s, name);
+        let d = scratch.join(name.trim_end_matches(".mar"));
+        std::fs::create_dir_all(&d)?;
+        sh(&format!(
+            "cd '{}' && tar -xzf '{}' && {script} && tar -czf '{}' $(ls -A)",
+            d.display(),
+            base.display(),
+            p.display()
+        ))?;
+        crate::session::chown_tree(&p, s.env());
+        Ok(p)
+    };
+    let inside = mk("inside.mar", "cp ../layout.json lay/netmodel/layout.json")?;
+    let at_root = mk("at-root.mar", "cp ../layout.json lay/layout.json")?;
+    // inside netmodel/: kept byte for byte by an open and a save
+    open_ok(&s, &inside)?;
+    save(&s)?;
+    let m = read_mar(&inside)?;
+    let kept = m.file("netmodel/layout.json") == Some(LAYOUT_BYTES.as_bytes());
+    ensure!(
+        kept,
+        "netmodel/layout.json was not kept byte for byte: {:?}",
+        m.file("netmodel/layout.json").map(String::from_utf8_lossy)
+    );
+    let parsed = marionnet_core::layout::Layout::parse(LAYOUT_BYTES.as_bytes())
+        .ok_or_else(|| Fault::Fail("the core does not read the layout".into()))?;
+    ensure!(
+        parsed.nodes.get("s1") == Some(&(120.5, 80.0)) && parsed.labels.ports,
+        "the core reads the layout wrongly: {parsed:?}"
+    );
+    s.ok("close --no-save")?;
+    // at the root level: refused
+    let r = s.ctl(&format!("open {} --timeout=60", at_root.display()))?;
+    let st = s.ok("status")?;
+    let mut n = normalizer(&s);
+    ctx.golden(
+        "layout",
+        &json!({
+            "kept": kept,
+            "root_level": n.json(&json!({"open": r.json, "active_after": st.json["active"]})),
+        }),
+    )?;
+    Ok(())
+}
+
 // L1-17 — property: random topologies (seeded) survive build → save → reopen.
 fn l1_17(ctx: &mut Ctx) -> R {
     let seeds: Vec<u64> = (1..=12).collect();
@@ -1739,6 +1802,14 @@ pub static CASES: &[Case] = &[
         needs: &[Need::Oracle],
         timeout: Duration::from_secs(240),
         run: l1_19,
+    },
+    Case {
+        id: "L1-21",
+        level: Level::L1,
+        title: "GUI positions: netmodel/layout.json kept by open + save, refused at the root",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l1_21,
     },
     Case {
         id: "L1-20",

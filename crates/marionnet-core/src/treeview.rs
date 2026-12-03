@@ -396,6 +396,18 @@ impl Treeview {
         id
     }
 
+    /// Remove the row `id`, wherever it is (with its children); `false` if there is none.
+    pub fn remove_row(&mut self, id: &str) -> bool {
+        fn go(rows: &mut Vec<Row>, id: &str) -> bool {
+            if let Some(i) = rows.iter().position(|r| r.id == id) {
+                rows.remove(i);
+                return true;
+            }
+            rows.iter_mut().any(|r| go(&mut r.children, id))
+        }
+        go(&mut self.rows, id)
+    }
+
     pub fn remove_root_by_name(&mut self, name: &str) {
         self.rows.retain(|r| r.name() != Some(name));
     }

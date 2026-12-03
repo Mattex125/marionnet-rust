@@ -112,7 +112,7 @@ fn session(server: Arc<Server>, stream: UnixStream) {
         }
         let _ = out.flush();
         if let After::Quit = after {
-            let mut st = server.state.lock().unwrap_or_else(|p| p.into_inner());
+            let mut st = server.lock();
             st.close();
             // what the close did not give back (the `at_exit` of the two bridge hosts)
             marionnet_core::host::at_exit();
@@ -164,6 +164,8 @@ fn startup_probes() {
 }
 
 fn main() {
+    // a port helper first, before anything else (fd 0 is a console terminal)
+    marionnet_core::port_helper::dispatch();
     let args: Vec<String> = std::env::args().skip(1).collect();
     marionnet_core::config::set_options(marionnet_core::config::Options::from_args(&args));
     let path = socket_path();

@@ -307,6 +307,8 @@ pub struct Network {
     /// `<working directory>/<root>` of the open project.
     pub root: PathBuf,
     pub working_dir: PathBuf,
+    /// Where the GUI draws the components (`netmodel/layout.json`), when the project has it.
+    pub layout: Option<crate::layout::Layout>,
 }
 
 fn t(s: &str) -> Text {
@@ -339,6 +341,7 @@ impl Network {
             import_warnings: vec![],
             root: PathBuf::new(),
             working_dir: PathBuf::new(),
+            layout: None,
         }
     }
 
@@ -352,6 +355,7 @@ impl Network {
         self.documents.clear();
         self.dot = DotOptions::default();
         self.import_warnings.clear();
+        self.layout = None;
     }
 
     pub fn states_dir(&self) -> PathBuf {
@@ -941,6 +945,9 @@ impl Network {
             self.history.remove_root_by_name(name);
             let _ = std::fs::remove_dir_all(self.hostfs_of(name));
         }
+        if let Some(l) = self.layout.as_mut() {
+            l.remove(name);
+        }
     }
 
     // ---- attributes -------------------------------------------------------------------
@@ -1298,6 +1305,11 @@ impl Network {
         }
         self.set_node_name_plain(i, name)?;
         self.set_port_no_plain(i, port_no);
+        if name != old {
+            if let Some(l) = self.layout.as_mut() {
+                l.rename(&old, name);
+            }
+        }
         Ok(())
     }
 
@@ -1829,6 +1841,9 @@ pub fn host_kernel_breaks_old_uml_stubs() -> bool {
 
 /// Where an archive's working directory is created.
 pub fn temporary_directory() -> PathBuf {
+    if let Some(d) = crate::config::temporary_directory_override() {
+        return d;
+    }
     for v in ["MARIONNET_TMPDIR", "TMPDIR"] {
         if let Ok(d) = std::env::var(v) {
             if !d.is_empty() && Path::new(&d).is_dir() {

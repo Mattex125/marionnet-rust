@@ -32,8 +32,9 @@ pub type Shared = std::sync::Arc<std::sync::Mutex<State>>;
 /// takes its time to shut down) can run without holding the lock.
 pub type Task = Box<dyn FnOnce(&Shared) + Send>;
 
-pub fn lock(sh: &Shared) -> std::sync::MutexGuard<'_, State> {
-    sh.lock().unwrap_or_else(|p| p.into_inner())
+/// Lock the session (the guard publishes, when released, what its holder changed).
+pub fn lock(sh: &Shared) -> crate::events::StateGuard<'_> {
+    crate::events::guard(sh)
 }
 
 /// A task that runs with the session locked.
@@ -634,7 +635,7 @@ pub fn decrement_cable(st: &mut State, name: &str) {
     }
 }
 
-fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String)> {
+fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String, (i64, i64))> {
     let i = st.net.node_index(node)?;
     let n = &st.net.nodes[i];
     let index = st.net.user_port_names(n).iter().position(|p| p == port)?;
@@ -646,12 +647,13 @@ fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String)
         .hublet_sockets
         .get(index)?
         .clone();
-    let blink = if has_ledgrid(n.kind) {
-        format!("(id: {}; port: {index})", n.id)
+    let key = if has_ledgrid(n.kind) {
+        (n.id as i64, index as i64)
     } else {
-        "(id: -1; port: -1)".to_string()
+        (-1, -1)
     };
-    Some((socket, blink))
+    let blink = format!("(id: {}; port: {})", key.0, key.1);
+    Some((socket, blink, key))
 }
 
 /// `startup_right_now` of a cable: only a correct cable runs.
@@ -663,7 +665,7 @@ pub fn startup_cable(st: &mut State, name: &str) {
     if !st.net.cable_is_correct(&cable) || cable.state == DevState::On {
         return;
     }
-    let (Some((ls, lb)), Some((rs, rb))) = (
+    let (Some((ls, lb, lk)), Some((rs, rb, rk))) = (
         hublet_socket(st, &cable.left.0, &cable.left.1),
         hublet_socket(st, &cable.right.0, &cable.right.1),
     ) else {
@@ -680,6 +682,7 @@ pub fn startup_cable(st: &mut State, name: &str) {
     let args = sim::wirefilter_args(Some((&blinker, &id)), &rightward, &leftward, &ls, &rs);
     if let Ok(p) = sp.spawn(&format!("{}wirefilter", sim::vde_prefix()), &args) {
         if let Some(s) = sim_of(st) {
+            s.blinker.register(name, &[lk, rk]);
             s.cables.insert(name.to_string(), p);
         }
     }
@@ -690,6 +693,9 @@ pub fn startup_cable(st: &mut State, name: &str) {
 
 /// `destroy_right_now` of a cable.
 pub fn destroy_cable(st: &mut State, name: &str) {
+    if let Some(s) = st.sim.as_ref() {
+        s.blinker.unregister(name);
+    }
     if let Some(p) = st.sim.as_mut().and_then(|s| s.cables.remove(name)) {
         p.terminate();
     }

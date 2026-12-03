@@ -126,6 +126,15 @@ impl Reply {
         out.push(b'\n');
         out
     }
+
+    /// The reply as JSON (what a client of the socket reads), for an in-process front-end.
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.to_line()).unwrap_or(serde_json::Value::Null)
+    }
+
+    pub fn is_ok(&self) -> bool {
+        self.to_value().get("ok") == Some(&serde_json::Value::Bool(true))
+    }
 }
 
 fn jnotifications(ns: &[Notification]) -> J {
@@ -358,7 +367,7 @@ pub fn parse_request(line: &str) -> Option<Result<Request, String>> {
 // ---- the server state --------------------------------------------------------------------
 
 pub struct Server {
-    pub state: Arc<Mutex<State>>,
+    state: Arc<Mutex<State>>,
     exec_counter: std::sync::atomic::AtomicU64,
     guest_locks: Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>>,
 }
@@ -385,7 +394,7 @@ impl Server {
         let (task_tx, task_rx) = std::sync::mpsc::channel::<Task>();
         state.sim = Some(SimState {
             spawner: Arc::new(crate::sim::Spawner::new(death_tx)?),
-            blinker: crate::sim::Blinker::start(&mut state.net.rng),
+            blinker: crate::sim::Blinker::start(&mut state.net.rng, state.events.clone()),
             nodes: Default::default(),
             cables: Default::default(),
             runner: task_tx,
@@ -404,7 +413,7 @@ impl Server {
             .name("death-monitor".into())
             .spawn(move || {
                 while let Ok(pid) = death_rx.recv() {
-                    let mut g = st.lock().unwrap_or_else(|p| p.into_inner());
+                    let mut g = life::lock(&st);
                     life::on_death(&mut g, pid);
                 }
             })?;
@@ -415,8 +424,24 @@ impl Server {
         })
     }
 
-    fn st(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    fn st(&self) -> crate::events::StateGuard<'_> {
+        life::lock(&self.state)
+    }
+
+    /// The session state, for a worker thread (never the GTK main thread): the guard
+    /// publishes what its holder changed when it is released.
+    pub fn lock(&self) -> crate::events::StateGuard<'_> {
+        self.st()
+    }
+
+    /// Subscribe to the session's events (see [`crate::events`]).
+    /// The subscriber receives the complete state at once (this guard is released mutably),
+    /// then the changes.
+    pub fn subscribe(&self) -> async_channel::Receiver<crate::events::Event> {
+        let mut g = self.st();
+        let rx = g.events.subscribe();
+        g.mark_published_stale();
+        rx
     }
 
     pub fn dispatch(&self, line: &str) -> (Reply, After) {
