@@ -32,6 +32,25 @@ pub fn set_position(st: &mut State, name: &str, x: f64, y: f64) {
     st.changed();
 }
 
+/// Move several components at once (a drag of a selection, an auto-arrangement): the
+/// project then has unsaved changes. Unknown names are ignored.
+pub fn set_positions(st: &mut State, positions: &[(String, f64, f64)]) {
+    let known: Vec<&(String, f64, f64)> = positions
+        .iter()
+        .filter(|(n, x, y)| st.net.node_index(n).is_some() && x.is_finite() && y.is_finite())
+        .collect();
+    if known.is_empty() {
+        return;
+    }
+    let l = layout_mut(st);
+    for (n, x, y) in known {
+        l.set_position(n, *x, *y);
+    }
+    st.changed();
+}
+
+/// The view is remembered with the positions, without making the project unsaved (as a
+/// scroll does not, in an editor).
 pub fn set_view(st: &mut State, view: View) {
     let l = layout_mut(st);
     if l.view != Some(view) {
@@ -45,6 +64,24 @@ pub fn set_labels(st: &mut State, labels: Labels) {
     if l.labels != labels {
         l.labels = labels;
         l.modified = true;
+        st.changed();
+    }
+}
+
+/// The options of the oracle's drawing that the GUI's auto-arrangement honours too
+/// (`dotoptions.json`): the direction (`TB` or `LR`), the spacing (inches), curved lines.
+pub fn set_dot_options(st: &mut State, rankdir: &str, nodesep: f64, curved: bool) {
+    let d = &mut st.net.dot;
+    let rankdir = if rankdir == "LR" { "LR" } else { "TB" };
+    let nodesep = if nodesep.is_finite() {
+        nodesep.clamp(0.1, 5.0)
+    } else {
+        d.nodesep
+    };
+    if d.rankdir != rankdir || d.nodesep != nodesep || d.curved_lines != curved {
+        d.rankdir = rankdir.into();
+        d.nodesep = nodesep;
+        d.curved_lines = curved;
         st.changed();
     }
 }
@@ -119,5 +156,57 @@ mod tests {
         assert!(st.dirty && l.modified);
         st.net.destroy_node("s1");
         assert!(layout(&st).unwrap().nodes.is_empty());
+    }
+
+    #[test]
+    fn a_batch_of_positions_and_the_view() {
+        let mut st = State::new(Arc::new(Inventory::default()));
+        st.net.new_node(Kind::Switch, "s1", None).unwrap();
+        st.net.new_node(Kind::Hub, "h1", None).unwrap();
+        st.dirty = false;
+        set_positions(&mut st, &[("ghost".into(), 0.0, 0.0)]);
+        assert!(!st.dirty && layout(&st).is_none());
+        set_positions(
+            &mut st,
+            &[
+                ("s1".into(), 1.0, 2.0),
+                ("h1".into(), 3.0, 4.0),
+                ("h1".into(), f64::NAN, 0.0),
+            ],
+        );
+        let l = layout(&st).unwrap();
+        assert_eq!(l.nodes.get("h1"), Some(&(3.0, 4.0)));
+        assert!(st.dirty);
+        st.dirty = false;
+        set_view(
+            &mut st,
+            View {
+                zoom: 2.0,
+                cx: 1.0,
+                cy: 1.0,
+            },
+        );
+        assert!(!st.dirty && layout(&st).unwrap().modified);
+    }
+
+    #[test]
+    fn the_drawing_options() {
+        let mut st = State::new(Arc::new(Inventory::default()));
+        st.dirty = false;
+        let (sep, curved) = (st.net.dot.nodesep, st.net.dot.curved_lines);
+        set_dot_options(&mut st, "TB", sep, curved);
+        assert!(!st.dirty);
+        set_dot_options(&mut st, "LR", 9.0, true);
+        assert_eq!(
+            (
+                st.net.dot.rankdir.as_str(),
+                st.net.dot.nodesep,
+                st.net.dot.curved_lines
+            ),
+            ("LR", 5.0, true)
+        );
+        assert!(st.dirty);
+        set_dot_options(&mut st, "sideways", 1.0, true);
+        assert_eq!(st.net.dot.rankdir, "TB");
     }
 }

@@ -23,10 +23,16 @@ marionnet-core = { path = "../marionnet-core" }
 # (GTK 4.14, libadwaita 1.5). Never enable v4_16 / gnome_47 / v1_6 or above.
 gtk = { package = "gtk4", version = "0.11", features = ["gnome_46"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+# the export of the drawing (same cairo as gtk4's)
+cairo-rs = { version = "0.22", features = ["png", "svg"] }
 async-channel = { workspace = true }
 serde_json = { workspace = true }
 
 # GTK keeps to one thread: the smoke test has its own main (skipped without a display).
 [[test]]
 name = "smoke"
+harness = false
+
+[[test]]
+name = "canvas"
 harness = false

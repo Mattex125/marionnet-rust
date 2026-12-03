@@ -1,0 +1,545 @@
+// The topology canvas: a drawing area, its gestures, and its view-model.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The widget only translates gestures into calls on the [`model::Model`] and draws it with
+//! [`draw`]. What has to reach the core (moved components, the view) leaves through the
+//! callbacks the window installs; the canvas never talks to the core itself.
+//!
+//! Gestures: a click selects (Ctrl adds or removes), a drag on a component moves the
+//! selection (aligned on the others' axes, else on the grid; Alt moves freely), a drag on the
+//! background draws a rubber band (Shift or Ctrl adds to the selection), the middle button or
+//! the wheel pans, Ctrl+wheel and pinch zoom at the pointer. Keys: Ctrl+A, Escape, arrows
+//! (Shift: ×10), Ctrl+0 (fit), Ctrl+1 (100 %), Ctrl+plus/minus.
+
+pub mod draw;
+pub mod model;
+
+use crate::scene::Scene;
+use draw::{Overlay, Palette};
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+use marionnet_core::layout::View;
+use model::Model;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::time::Duration;
+
+type Positions = Vec<(String, f64, f64)>;
+
+enum Drag {
+    None,
+    Move {
+        anchor_start: (f64, f64),
+        starts: BTreeMap<String, (f64, f64)>,
+        moved: bool,
+    },
+    Rubber {
+        start: (f64, f64),
+        base: BTreeSet<String>,
+    },
+    Pan {
+        start: (f64, f64),
+    },
+}
+
+#[derive(Default)]
+struct Callbacks {
+    positions: Option<Box<dyn Fn(Positions)>>,
+    view: Option<Box<dyn Fn(View)>>,
+    selection: Option<Box<dyn Fn(BTreeSet<String>)>>,
+}
+
+pub struct Canvas {
+    pub area: gtk::DrawingArea,
+    model: RefCell<Model>,
+    overlay: RefCell<Overlay>,
+    drag: RefCell<Drag>,
+    callbacks: Rc<RefCell<Callbacks>>,
+    /// The view to set once the area has a size: `Some(None)` = fit.
+    pending_view: RefCell<Option<Option<View>>>,
+    /// Bumped at each view change: only the last one is reported, once the gesture settles.
+    view_generation: Rc<Cell<u64>>,
+    pointer: Cell<(f64, f64)>,
+    pinch_start: Cell<f64>,
+}
+
+impl Canvas {
+    pub fn new() -> Rc<Canvas> {
+        let area = gtk::DrawingArea::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .focusable(true)
+            .can_focus(true)
+            .accessible_role(gtk::AccessibleRole::Img)
+            .build();
+        area.update_property(&[gtk::accessible::Property::Label("Network topology")]);
+        let c = Rc::new(Canvas {
+            area,
+            model: RefCell::default(),
+            overlay: RefCell::new(Overlay {
+                interactive: true,
+                ..Overlay::default()
+            }),
+            drag: RefCell::new(Drag::None),
+            callbacks: Rc::default(),
+            pending_view: RefCell::default(),
+            view_generation: Rc::default(),
+            pointer: Cell::new((0.0, 0.0)),
+            pinch_start: Cell::new(1.0),
+        });
+        c.install();
+        c
+    }
+
+    // ---- what the window sees ---------------------------------------------------------------
+
+    pub fn model(&self) -> Model {
+        self.model.borrow().clone()
+    }
+
+    pub fn on_positions(&self, f: impl Fn(Positions) + 'static) {
+        self.callbacks.borrow_mut().positions = Some(Box::new(f));
+    }
+
+    pub fn on_view(&self, f: impl Fn(View) + 'static) {
+        self.callbacks.borrow_mut().view = Some(Box::new(f));
+    }
+
+    pub fn on_selection(&self, f: impl Fn(BTreeSet<String>) + 'static) {
+        self.callbacks.borrow_mut().selection = Some(Box::new(f));
+    }
+
+    /// A new scene; `fresh` for another project (its saved view, or everything in sight).
+    /// Returns the components that need a place.
+    pub fn set_scene(&self, scene: &Scene, fresh: bool) -> Vec<String> {
+        let before = self.model.borrow().selection.clone();
+        self.model.borrow_mut().apply(scene, fresh);
+        if fresh {
+            let view = scene.layout.as_ref().and_then(|l| l.view);
+            *self.pending_view.borrow_mut() = Some(view);
+            self.apply_pending_view();
+        }
+        if self.model.borrow().selection != before {
+            self.selection_changed();
+        }
+        self.area.queue_draw();
+        self.model.borrow().unplaced()
+    }
+
+    /// Positions from Graphviz (see [`Model::place`]); `all` for auto-arrange, which is a
+    /// move like any other (reported).
+    pub fn place(&self, dot: &std::collections::HashMap<String, (f64, f64)>, all: bool) {
+        let had_any = self.model.borrow().placed_bounds().is_some();
+        self.model.borrow_mut().place(dot, all);
+        if all {
+            self.report_positions();
+        }
+        if all || !had_any {
+            *self.pending_view.borrow_mut() = Some(None);
+            self.apply_pending_view();
+        }
+        self.area.queue_draw();
+    }
+
+    pub fn select(&self, names: &[&str]) {
+        self.model.borrow_mut().selection = names.iter().map(|s| s.to_string()).collect();
+        self.selection_changed();
+        self.area.queue_draw();
+    }
+
+    /// Move components by a world offset, as a drag would (reported).
+    pub fn move_nodes(&self, names: &[&str], dx: f64, dy: f64) {
+        let set: BTreeSet<String> = names.iter().map(|s| s.to_string()).collect();
+        let starts = self.model.borrow().starts(&set);
+        self.model.borrow_mut().move_from(&starts, (dx, dy));
+        self.report_positions();
+        self.area.queue_draw();
+    }
+
+    pub fn zoom_by(&self, factor: f64) {
+        let (w, h) = self.size();
+        self.model.borrow_mut().zoom_at(factor, (w / 2.0, h / 2.0));
+        self.view_changed();
+    }
+
+    pub fn pan_by(&self, dx: f64, dy: f64) {
+        {
+            let mut m = self.model.borrow_mut();
+            m.pan = (m.pan.0 + dx, m.pan.1 + dy);
+        }
+        self.view_changed();
+    }
+
+    pub fn fit(&self) {
+        let (w, h) = self.size();
+        self.model.borrow_mut().fit(w, h);
+        self.view_changed();
+    }
+
+    pub fn reset_zoom(&self) {
+        let (w, h) = self.size();
+        let c = self.model.borrow().to_world((w / 2.0, h / 2.0));
+        let mut m = self.model.borrow_mut();
+        m.zoom = 1.0;
+        m.center_on(c, w, h);
+        drop(m);
+        self.view_changed();
+    }
+
+    pub fn set_labels(&self, labels: marionnet_core::layout::Labels) {
+        self.model.borrow_mut().labels = labels;
+        self.area.queue_draw();
+    }
+
+    pub fn palette(&self) -> Palette {
+        if adw::StyleManager::default().is_dark() {
+            Palette::dark()
+        } else {
+            Palette::light()
+        }
+    }
+
+    // ---- internals ---------------------------------------------------------------------------
+
+    fn size(&self) -> (f64, f64) {
+        (
+            f64::from(self.area.width().max(1)),
+            f64::from(self.area.height().max(1)),
+        )
+    }
+
+    fn apply_pending_view(&self) {
+        if self.area.width() <= 1 || self.area.height() <= 1 {
+            return; // at the first size
+        }
+        if self.model.borrow().placed_bounds().is_none() && !self.model.borrow().nodes.is_empty() {
+            return; // once placed
+        }
+        let Some(v) = self.pending_view.borrow_mut().take() else {
+            return;
+        };
+        let (w, h) = self.size();
+        match v {
+            Some(v) => self.model.borrow_mut().set_view(v, w, h),
+            None => self.model.borrow_mut().fit(w, h),
+        }
+        self.area.queue_draw();
+    }
+
+    fn report_positions(&self) {
+        let p = self.model.borrow().positions();
+        if let Some(f) = &self.callbacks.borrow().positions {
+            f(p);
+        }
+    }
+
+    fn selection_changed(&self) {
+        let s = self.model.borrow().selection.clone();
+        if let Some(f) = &self.callbacks.borrow().selection {
+            f(s);
+        }
+    }
+
+    /// Redraw, and report the view once it has not changed for a moment.
+    fn view_changed(self: &Canvas) {
+        self.area.queue_draw();
+        let g = self.view_generation.get() + 1;
+        self.view_generation.set(g);
+        let (w, h) = self.size();
+        let view = self.model.borrow().view(w, h);
+        let (callbacks, generation) = (self.callbacks.clone(), self.view_generation.clone());
+        glib::timeout_add_local_once(Duration::from_millis(600), move || {
+            if generation.get() == g {
+                if let Some(f) = &callbacks.borrow().view {
+                    f(view);
+                }
+            }
+        });
+    }
+
+    fn install(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.area.set_draw_func(move |_, cr, w, h| {
+            if let Some(c) = weak.upgrade() {
+                let p = c.palette();
+                draw::draw(
+                    cr,
+                    &c.model.borrow(),
+                    &p,
+                    &c.overlay.borrow(),
+                    f64::from(w),
+                    f64::from(h),
+                );
+            }
+        });
+        let weak = Rc::downgrade(self);
+        self.area.connect_resize(move |_, _, _| {
+            if let Some(c) = weak.upgrade() {
+                c.apply_pending_view();
+            }
+        });
+        let weak = Rc::downgrade(self);
+        adw::StyleManager::default().connect_dark_notify(move |_| {
+            if let Some(c) = weak.upgrade() {
+                c.area.queue_draw();
+            }
+        });
+
+        // pointer position (zoom at the pointer)
+        let motion = gtk::EventControllerMotion::new();
+        let weak = Rc::downgrade(self);
+        motion.connect_motion(move |_, x, y| {
+            if let Some(c) = weak.upgrade() {
+                c.pointer.set((x, y));
+            }
+        });
+        self.area.add_controller(motion);
+
+        // primary button: select, move, rubber band
+        let drag = gtk::GestureDrag::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .build();
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_begin(move |g, x, y| {
+            if let Some(c) = weak.upgrade() {
+                c.area.grab_focus();
+                let state = g.current_event_state();
+                c.press((x, y), state);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_update(move |g, dx, dy| {
+            if let Some(c) = weak.upgrade() {
+                let free = g
+                    .current_event_state()
+                    .contains(gdk::ModifierType::ALT_MASK);
+                c.drag_to(dx, dy, !free);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |_, _, _| {
+            if let Some(c) = weak.upgrade() {
+                c.release();
+            }
+        });
+        self.area.add_controller(drag);
+
+        // middle button: pan
+        let pan = gtk::GestureDrag::builder()
+            .button(gdk::BUTTON_MIDDLE)
+            .build();
+        let weak = Rc::downgrade(self);
+        pan.connect_drag_begin(move |_, _, _| {
+            if let Some(c) = weak.upgrade() {
+                let p = c.model.borrow().pan;
+                *c.drag.borrow_mut() = Drag::Pan { start: p };
+            }
+        });
+        let weak = Rc::downgrade(self);
+        pan.connect_drag_update(move |_, dx, dy| {
+            if let Some(c) = weak.upgrade() {
+                c.drag_to(dx, dy, false);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        pan.connect_drag_end(move |_, _, _| {
+            if let Some(c) = weak.upgrade() {
+                c.release();
+            }
+        });
+        self.area.add_controller(pan);
+
+        // wheel: pan, Ctrl+wheel: zoom
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+        let weak = Rc::downgrade(self);
+        scroll.connect_scroll(move |s, dx, dy| {
+            let Some(c) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if s.current_event_state()
+                .contains(gdk::ModifierType::CONTROL_MASK)
+            {
+                let f = (-dy * 0.15).exp();
+                c.model.borrow_mut().zoom_at(f, c.pointer.get());
+                c.view_changed();
+            } else {
+                c.pan_by(-dx * 40.0, -dy * 40.0);
+            }
+            glib::Propagation::Stop
+        });
+        self.area.add_controller(scroll);
+
+        // pinch
+        let pinch = gtk::GestureZoom::new();
+        let weak = Rc::downgrade(self);
+        pinch.connect_begin(move |_, _| {
+            if let Some(c) = weak.upgrade() {
+                c.pinch_start.set(1.0);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        pinch.connect_scale_changed(move |g, scale| {
+            if let Some(c) = weak.upgrade() {
+                let f = scale / c.pinch_start.get();
+                c.pinch_start.set(scale);
+                let at = g.bounding_box_center().unwrap_or(c.pointer.get());
+                c.model.borrow_mut().zoom_at(f, at);
+                c.view_changed();
+            }
+        });
+        self.area.add_controller(pinch);
+
+        // keys
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(c) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if c.key(key, state) {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        self.area.add_controller(keys);
+    }
+
+    fn press(&self, at: (f64, f64), state: gdk::ModifierType) {
+        let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+        let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+        let w = self.model.borrow().to_world(at);
+        let hit = self.model.borrow().node_at(w).map(String::from);
+        let mut m = self.model.borrow_mut();
+        let before = m.selection.clone();
+        let drag = match hit {
+            Some(name) => {
+                if ctrl && m.selection.contains(&name) {
+                    m.selection.remove(&name);
+                    Drag::None
+                } else {
+                    if !m.selection.contains(&name) {
+                        if !(ctrl || shift) {
+                            m.selection.clear();
+                        }
+                        m.selection.insert(name.clone());
+                    }
+                    let anchor_start = m.node(&name).map(|n| n.pos).unwrap_or(w);
+                    Drag::Move {
+                        anchor_start,
+                        starts: m.starts(&m.selection),
+                        moved: false,
+                    }
+                }
+            }
+            None => {
+                let base = if ctrl || shift {
+                    m.selection.clone()
+                } else {
+                    BTreeSet::new()
+                };
+                m.selection = base.clone();
+                Drag::Rubber { start: w, base }
+            }
+        };
+        let changed = m.selection != before;
+        drop(m);
+        *self.drag.borrow_mut() = drag;
+        if changed {
+            self.selection_changed();
+        }
+        self.area.queue_draw();
+    }
+
+    fn drag_to(&self, dx: f64, dy: f64, snap: bool) {
+        let zoom = self.model.borrow().zoom;
+        let mut d = self.drag.borrow_mut();
+        match &mut *d {
+            Drag::None => {}
+            Drag::Move {
+                anchor_start,
+                starts,
+                moved,
+            } => {
+                let wanted = (anchor_start.0 + dx / zoom, anchor_start.1 + dy / zoom);
+                let keys: BTreeSet<String> = starts.keys().cloned().collect();
+                let (p, guides) = self.model.borrow().snap(&keys, wanted, snap);
+                let delta = (p.0 - anchor_start.0, p.1 - anchor_start.1);
+                self.model.borrow_mut().move_from(starts, delta);
+                *moved = *moved || delta != (0.0, 0.0);
+                self.overlay.borrow_mut().guides = guides;
+            }
+            Drag::Rubber { start, base } => {
+                let end = (start.0 + dx / zoom, start.1 + dy / zoom);
+                let inside = self.model.borrow().in_rect(*start, end);
+                self.model.borrow_mut().selection = base.union(&inside).cloned().collect();
+                self.overlay.borrow_mut().rubber = Some((*start, end));
+            }
+            Drag::Pan { start } => {
+                self.model.borrow_mut().pan = (start.0 + dx, start.1 + dy);
+                drop(d);
+                self.view_changed();
+                return;
+            }
+        }
+        self.area.queue_draw();
+    }
+
+    fn release(&self) {
+        let d = std::mem::replace(&mut *self.drag.borrow_mut(), Drag::None);
+        {
+            let mut o = self.overlay.borrow_mut();
+            o.guides.clear();
+            o.rubber = None;
+        }
+        match d {
+            Drag::Move { moved: true, .. } => self.report_positions(),
+            Drag::Rubber { .. } => self.selection_changed(),
+            _ => {}
+        }
+        self.area.queue_draw();
+    }
+
+    fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> bool {
+        let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
+        let step = if state.contains(gdk::ModifierType::SHIFT_MASK) {
+            10.0 * model::GRID
+        } else {
+            model::GRID
+        };
+        let nudge = |dx: f64, dy: f64| {
+            let sel: Vec<String> = self.model.borrow().selection.iter().cloned().collect();
+            if sel.is_empty() {
+                return;
+            }
+            let names: Vec<&str> = sel.iter().map(String::as_str).collect();
+            self.move_nodes(&names, dx, dy);
+        };
+        match key {
+            gdk::Key::a | gdk::Key::A if ctrl => {
+                let all: Vec<String> = self
+                    .model
+                    .borrow()
+                    .nodes
+                    .iter()
+                    .map(|n| n.name.clone())
+                    .collect();
+                let names: Vec<&str> = all.iter().map(String::as_str).collect();
+                self.select(&names);
+            }
+            gdk::Key::Escape => self.select(&[]),
+            gdk::Key::_0 | gdk::Key::KP_0 if ctrl => self.fit(),
+            gdk::Key::_1 | gdk::Key::KP_1 if ctrl => self.reset_zoom(),
+            gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add if ctrl => self.zoom_by(1.25),
+            gdk::Key::minus | gdk::Key::KP_Subtract if ctrl => self.zoom_by(0.8),
+            gdk::Key::Left => nudge(-step, 0.0),
+            gdk::Key::Right => nudge(step, 0.0),
+            gdk::Key::Up => nudge(0.0, -step),
+            gdk::Key::Down => nudge(0.0, step),
+            _ => return false,
+        }
+        true
+    }
+}

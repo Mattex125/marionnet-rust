@@ -1,0 +1,388 @@
+// The canvas, for real under a display: placement, moves, layout file, arrangement,
+// labels, export, view, and a 200-component network that must not block the main loop.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Own `main` (`harness = false`, GTK on one thread); skipped without a display or without
+//! Graphviz. `fixtures/all-kinds-oracle.mar` was saved by the oracle (the project of
+//! `oracle-harness/fixtures/all-kinds.mrn`, as L1-05 builds it): it has no layout, as every
+//! project made by the oracle.
+
+use adw::prelude::*;
+use gtk::glib;
+use marionnet_core::control::Server;
+use marionnet_core::inventory::Inventory;
+use marionnet_core::layout::Layout;
+use marionnet_core::project::State;
+use marionnet_gui::link::CoreLink;
+use marionnet_gui::ui::Ui;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+type R = Result<(), String>;
+
+async fn until(what: &str, secs: u64, cond: impl Fn() -> bool) -> R {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(secs) {
+        if cond() {
+            return Ok(());
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    Err(format!("timed out waiting for: {what}"))
+}
+
+/// Wait for a condition on the core's state.
+async fn until_core(
+    ui: &Ui,
+    what: &str,
+    f: impl Fn(&State) -> bool + Send + Sync + Clone + 'static,
+) -> R {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(10) {
+        let f = f.clone();
+        if ui.link.read_state(move |st| f(st)).await == Some(true) {
+            return Ok(());
+        }
+        glib::timeout_future(Duration::from_millis(30)).await;
+    }
+    Err(format!("timed out waiting for the core: {what}"))
+}
+
+fn act(ui: &Ui, action: &str, p: Option<&str>) {
+    let v = p.map(|p| p.to_variant());
+    WidgetExt::activate_action(&ui.window, action, v.as_ref())
+        .unwrap_or_else(|e| panic!("{action}: {e}"));
+}
+
+fn layout_in(mar: &Path) -> Option<Layout> {
+    let out = std::process::Command::new("tar")
+        .args(["-xzOf"])
+        .arg(mar)
+        .args(["--wildcards", "*/netmodel/layout.json"])
+        .output()
+        .ok()?;
+    Layout::parse(&out.stdout)
+}
+
+async fn oracle_project(ui: Rc<Ui>, dir: PathBuf) -> R {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/all-kinds-oracle.mar");
+    let mar = dir.join("kinds.mar");
+    std::fs::copy(&fixture, &mar).map_err(|e| e.to_string())?;
+    if layout_in(&mar).is_some() {
+        return Err("the fixture has a layout".into());
+    }
+    act(&ui, "win.open-at", Some(&mar.display().to_string()));
+    until("the oracle's project opened", 10, || ui.project().active).await?;
+    until("every component placed by Graphviz", 20, || {
+        ui.all_placed() && ui.components().len() == 9
+    })
+    .await?;
+    let m = ui.canvas.model();
+    for (i, a) in m.nodes.iter().enumerate() {
+        for b in &m.nodes[i + 1..] {
+            let d = ((a.pos.0 - b.pos.0).powi(2) + (a.pos.1 - b.pos.1).powi(2)).sqrt();
+            if d < 2.0 * marionnet_gui::canvas::model::HALF {
+                return Err(format!("{} and {} overlap ({d})", a.name, b.name));
+            }
+        }
+    }
+    // placing is not a change: no layout, the project stays saved
+    until_core(&ui, "no layout after placement", |st| {
+        st.net.layout.is_none()
+    })
+    .await?;
+    if !ui.project().saved {
+        return Err("placing the components made the project unsaved".into());
+    }
+
+    // a move: saved in the core's layout at once, in the file at save
+    let s1 = m.node("s1").ok_or("no s1")?.pos;
+    ui.canvas.move_nodes(&["s1"], 50.0, -30.0);
+    let want = (s1.0 + 50.0, s1.1 - 30.0);
+    until_core(&ui, "s1 moved in the core", move |st| {
+        st.net
+            .layout
+            .as_ref()
+            .and_then(|l| l.nodes.get("s1").copied())
+            == Some(want)
+    })
+    .await?;
+    until("unsaved after a move", 5, || !ui.project().saved).await?;
+    act(&ui, "win.save", None);
+    until("saved", 10, || ui.project().saved).await?;
+    let l = layout_in(&mar).ok_or("no layout.json in the saved project")?;
+    if l.nodes.get("s1") != Some(&want) || l.nodes.len() != 9 {
+        return Err(format!("layout.json: {l:?}"));
+    }
+    for n in &ui.canvas.model().nodes {
+        if l.nodes.get(&n.name) != Some(&n.pos) {
+            return Err(format!("{} is not where the canvas shows it", n.name));
+        }
+    }
+
+    // reopened: the positions come from the file
+    act(&ui, "win.close-project", None);
+    until("closed", 10, || !ui.project().active).await?;
+    act(&ui, "win.open-at", Some(&mar.display().to_string()));
+    until("reopened", 10, || {
+        ui.project().active && ui.components().len() == 9
+    })
+    .await?;
+    if ui.canvas.model().node("s1").map(|n| n.pos) != Some(want) {
+        return Err("the saved position was not restored".into());
+    }
+
+    // auto-arrange from left to right: the drawing options are the project's
+    act(&ui, "win.arrange-with", Some("LR 0.8 false"));
+    until_core(&ui, "dotoptions left to right", |st| {
+        st.net.dot.rankdir == "LR" && (st.net.dot.nodesep - 0.8).abs() < 1e-9
+    })
+    .await?;
+    until("s1 moved by the arrangement", 10, || {
+        ui.canvas.model().node("s1").map(|n| n.pos) != Some(want)
+    })
+    .await?;
+    let arranged = ui.canvas.model().positions();
+    until_core(&ui, "the arrangement in the layout", move |st| {
+        let Some(l) = &st.net.layout else {
+            return false;
+        };
+        arranged
+            .iter()
+            .all(|(n, x, y)| l.nodes.get(n) == Some(&(*x, *y)))
+    })
+    .await?;
+
+    // labels
+    act(&ui, "win.show-ports", None);
+    act(&ui, "win.show-addresses", None);
+    until_core(&ui, "labels in the layout", |st| {
+        st.net
+            .layout
+            .as_ref()
+            .is_some_and(|l| l.labels.ports && l.labels.ip)
+    })
+    .await?;
+
+    // the view: zoom and pan are remembered with the layout (not a change)
+    let before = ui.canvas.model().zoom;
+    act(&ui, "win.zoom-in", None);
+    if (ui.canvas.model().zoom - before * 1.25).abs() > 1e-9 && before * 1.25 <= 4.0 {
+        return Err("zoom-in did not zoom".into());
+    }
+    ui.canvas.pan_by(30.0, 20.0);
+    let z = ui.canvas.model().zoom;
+    until_core(&ui, "the view in the layout", move |st| {
+        st.net
+            .layout
+            .as_ref()
+            .and_then(|l| l.view)
+            .is_some_and(|v| (v.zoom - z).abs() < 1e-9)
+    })
+    .await?;
+    act(&ui, "win.zoom-fit", None);
+
+    // export
+    for (f, magic) in [
+        ("png", &b"\x89PNG"[..]),
+        ("svg", b"<?xml"),
+        ("dot", b"digraph"),
+    ] {
+        let out = dir.join(format!("net.{f}"));
+        act(
+            &ui,
+            &format!("win.export-{f}-at"),
+            Some(&out.display().to_string()),
+        );
+        until(&format!("the {f} export"), 10, || {
+            std::fs::read(&out).is_ok_and(|b| b.starts_with(magic) && b.len() > 100)
+        })
+        .await?;
+    }
+    let svg = std::fs::read_to_string(dir.join("net.svg")).unwrap_or_default();
+    if !svg.contains("<svg") {
+        return Err("the SVG export is not an SVG".into());
+    }
+    ui.set_answer(Some("discard"));
+    act(&ui, "win.close-project", None);
+    until("closed", 10, || !ui.project().active).await
+}
+
+/// 200 components and 199 cables: opened, placed, zoomed and panned while a ticker watches
+/// the main loop.
+async fn big_project(ui: Rc<Ui>, dir: PathBuf) -> R {
+    let mar = dir.join("big.mar");
+    let r = ui.link.request(format!("new {}", mar.display())).await;
+    if r["ok"] != true {
+        return Err(format!("new: {r}"));
+    }
+    for i in 0..100 {
+        for line in [
+            format!("add switch s{i} --ports=4"),
+            format!("add hub h{i} --ports=4"),
+        ] {
+            let r = ui.link.request(line.clone()).await;
+            if r["ok"] != true {
+                return Err(format!("{line}: {r}"));
+            }
+        }
+    }
+    let mut lines = vec![];
+    for i in 0..100 {
+        lines.push(format!("connect a{i} s{i}:port1 h{i}:port1 --crossover"));
+        if i > 0 {
+            lines.push(format!(
+                "connect b{i} s{}:port2 s{i}:port3 --crossover",
+                i - 1
+            ));
+        }
+    }
+    for line in lines {
+        let r = ui.link.request(line.clone()).await;
+        if r["ok"] != true {
+            return Err(format!("{line}: {r}"));
+        }
+    }
+    let r = ui.link.request("save").await;
+    if r["ok"] != true {
+        return Err(format!("save: {r}"));
+    }
+    ui.link.request("close --no-save").await;
+    until("closed", 10, || !ui.project().active).await?;
+
+    // the ticker: the longest time the main loop did not run it
+    let last = Rc::new(Cell::new(Instant::now()));
+    let worst = Rc::new(Cell::new(Duration::ZERO));
+    let (l2, w2) = (last.clone(), worst.clone());
+    let ticker = glib::timeout_add_local(Duration::from_millis(5), move || {
+        let now = Instant::now();
+        w2.set(w2.get().max(now - l2.get()));
+        l2.set(now);
+        glib::ControlFlow::Continue
+    });
+    let t0 = Instant::now();
+    act(&ui, "win.open-at", Some(&mar.display().to_string()));
+    until("200 components placed", 60, || {
+        ui.project().active && ui.components().len() == 200 && ui.all_placed()
+    })
+    .await?;
+    let placed_in = t0.elapsed();
+    for i in 0..10 {
+        act(
+            &ui,
+            if i % 2 == 0 {
+                "win.zoom-in"
+            } else {
+                "win.zoom-out"
+            },
+            None,
+        );
+        ui.canvas.pan_by(37.0, -21.0);
+        glib::timeout_future(Duration::from_millis(30)).await; // a frame or two
+    }
+    act(&ui, "win.zoom-fit", None);
+    glib::timeout_future(Duration::from_millis(100)).await;
+    ticker.remove();
+
+    // one full drawing, off screen
+    let m = ui.canvas.model();
+    let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 1600, 1000)
+        .map_err(|e| e.to_string())?;
+    let cr = gtk::cairo::Context::new(&surface).map_err(|e| e.to_string())?;
+    let t1 = Instant::now();
+    marionnet_gui::canvas::draw::draw(
+        &cr,
+        &m,
+        &marionnet_gui::canvas::draw::Palette::light(),
+        &marionnet_gui::canvas::draw::Overlay {
+            interactive: true,
+            ..Default::default()
+        },
+        1600.0,
+        1000.0,
+    );
+    let drawn_in = t1.elapsed();
+    eprintln!(
+        "canvas: 200 components placed in {placed_in:?}; longest main-loop stall {:?}; one drawing {drawn_in:?}",
+        worst.get()
+    );
+    let budget = if cfg!(debug_assertions) { 600 } else { 250 };
+    if worst.get() > Duration::from_millis(budget) {
+        return Err(format!(
+            "the main loop stalled for {:?} (budget {budget} ms)",
+            worst.get()
+        ));
+    }
+    if drawn_in > Duration::from_millis(budget) {
+        return Err(format!(
+            "one drawing took {drawn_in:?} (budget {budget} ms)"
+        ));
+    }
+    ui.link.request("close --no-save").await;
+    Ok(())
+}
+
+fn main() {
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        eprintln!("canvas: skipped (no display; run under xvfb-run)");
+        return;
+    }
+    if marionnet_core::dot::layout("digraph { a }").is_none() {
+        eprintln!("canvas: skipped (Graphviz's dot is not installed)");
+        return;
+    }
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        std::env::set_var("GSK_RENDERER", "cairo");
+    }
+    // the images, as the harness finds them (the fixture has machines and a router)
+    let images = std::env::var("MRN_IMAGES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/opt/oracle/images/share/marionnet"));
+    if images.join("filesystems").is_dir() {
+        std::env::set_var("MARIONNET_KERNELS_PATH", images.join("kernels"));
+        std::env::set_var("MARIONNET_FILESYSTEMS_PATH", images.join("filesystems"));
+    }
+    let dir = std::env::temp_dir().join(format!("mrn-gui-canvas-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::env::set_var("MARIONNET_TMPDIR", &dir);
+    let server = Arc::new(Server::new(State::new(Arc::new(Inventory::discover()))).unwrap());
+    let outcome: Rc<RefCell<Option<R>>> = Rc::default();
+    let out = outcome.clone();
+    let d = dir.clone();
+    let app = marionnet_gui::app::application(CoreLink::new(server), None, move |ui| {
+        let (out, d) = (out.clone(), d.clone());
+        glib::spawn_future_local(async move {
+            let mut r = oracle_project(ui.clone(), d.clone()).await;
+            if r.is_ok() {
+                r = big_project(ui.clone(), d).await;
+            }
+            *out.borrow_mut() = Some(r);
+            ui.set_answer(Some("discard"));
+            if let Some(app) = ui.window.application() {
+                app.activate_action("quit", None);
+            }
+        });
+    });
+    glib::timeout_add_seconds_local_once(240, || {
+        eprintln!("canvas: the application did not end");
+        std::process::exit(1);
+    });
+    let code = app.run_with_args(&["canvas"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let outcome = outcome.borrow().clone();
+    match outcome {
+        Some(Ok(())) if i32::from(code) == 0 => eprintln!("canvas: ok"),
+        Some(Err(e)) => {
+            eprintln!("canvas: FAILED: {e}");
+            std::process::exit(1);
+        }
+        other => {
+            eprintln!("canvas: FAILED: outcome {other:?}, exit code {code:?}");
+            std::process::exit(1);
+        }
+    }
+}
