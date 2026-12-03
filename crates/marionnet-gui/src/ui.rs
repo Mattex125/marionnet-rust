@@ -10,6 +10,8 @@
 //! asks with a file chooser, `win.open-at` takes the path as a parameter.
 
 mod edit;
+mod inspector;
+pub use inspector::validate;
 mod sim;
 
 use crate::canvas::Canvas;
@@ -46,6 +48,9 @@ pub struct Ui {
     toasts: adw::ToastOverlay,
     topology: gtk::Stack,
     pub canvas: Rc<Canvas>,
+    inspector: inspector::Inspector,
+    /// The canvas, and the inspector beside it.
+    split: adw::OverlaySplitView,
     project_label: gtk::Label,
     project: RefCell<ProjectView>,
     /// The last scene read from the core.
@@ -276,7 +281,16 @@ impl Ui {
         page.append(&edit::dock());
         page.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         page.append(&overlay);
-        topology.add_named(&page, Some("project"));
+        let inspector = inspector::Inspector::new();
+        let split = adw::OverlaySplitView::builder()
+            .content(&page)
+            .sidebar(&inspector.root)
+            .sidebar_position(gtk::PackType::End)
+            .show_sidebar(false)
+            .min_sidebar_width(320.0)
+            .max_sidebar_width(420.0)
+            .build();
+        topology.add_named(&split, Some("project"));
         topology.set_visible_child_name("empty");
         stack.add_titled_with_icon(
             &topology,
@@ -376,6 +390,8 @@ impl Ui {
             toasts,
             topology,
             canvas,
+            inspector,
+            split,
             project_label,
             project: RefCell::default(),
             scene: RefCell::default(),
@@ -390,6 +406,7 @@ impl Ui {
         ui.install_canvas();
         ui.install_editing();
         ui.install_simulation();
+        ui.install_inspector();
         ui.listen();
         {
             let ui2 = ui.clone();
@@ -464,7 +481,26 @@ impl Ui {
                 self.schedule_refresh();
             }
             Event::Notification(n) => self.toast(&n.title),
-            Event::Traffic { cable } => self.canvas.flash(&cable),
+            Event::Traffic { cable } => {
+                self.canvas.flash(&cable);
+                if self.inspector.strip.is_visible() {
+                    self.inspector.strip.queue_draw();
+                    let strip = self.inspector.strip.downgrade();
+                    glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(200),
+                        move || {
+                            if let Some(s) = strip.upgrade() {
+                                s.queue_draw();
+                            }
+                        },
+                    );
+                }
+            }
+            Event::NodeState { name, .. } if self.inspector.target().as_deref() == Some(&name) => {
+                // its actions and its state line follow
+                self.reinspect();
+                self.schedule_refresh();
+            }
             _ => self.schedule_refresh(),
         }
     }
