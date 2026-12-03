@@ -78,7 +78,7 @@ fn connect_job(s: &Server, a: &str, pa: Option<String>, b: &str, pb: Option<Stri
 /// Rename a component (`rename`), or a cable as the oracle's GUI does: the cable is
 /// destroyed and made again with the new name, the same ends, kind and label
 /// (`cable.ml`, `Update.reaction`); the channel refuses to rename a cable in place.
-fn rename_job(s: &Server, old: &str, new: &str) -> Value {
+pub(super) fn rename_job(s: &Server, old: &str, new: &str) -> Value {
     let cable = s.lock().net.cables.iter().find(|c| c.name == old).map(|c| {
         (
             c.left.clone(),
@@ -104,6 +104,47 @@ fn rename_job(s: &Server, old: &str, new: &str) -> Value {
     let (r, _) = s.dispatch(&line);
     if r.is_ok() && !label.is_empty() {
         return s.dispatch(&format!("set {new} label {label}")).0.to_value();
+    }
+    r.to_value()
+}
+
+/// Make a cable again with the other kind (straight or crossover): the same name, ends and
+/// label (the oracle's cable dialog does the same, `cable.ml`, `Update.reaction`).
+pub(super) fn recable_job(s: &Server, name: &str, crossover: bool) -> Value {
+    let cable = s
+        .lock()
+        .net
+        .cables
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| {
+            (
+                c.left.clone(),
+                c.right.clone(),
+                c.crossover,
+                c.label.clone(),
+            )
+        });
+    let Some(((a, pa), (b, pb), was, label)) = cable else {
+        return serde_json::json!({"ok": false, "detail": format!("no cable named {name}")});
+    };
+    if was == crossover {
+        return serde_json::json!({"ok": true});
+    }
+    let (r, _) = s.dispatch(&format!("del {name}"));
+    if !r.is_ok() {
+        return r.to_value();
+    }
+    let line = format!(
+        "connect {name} {a}:{pa} {b}:{pb}{}",
+        if crossover { " --crossover" } else { "" }
+    );
+    let (r, _) = s.dispatch(&line);
+    if r.is_ok() && !label.is_empty() {
+        return s
+            .dispatch(&format!("set {name} label {label}"))
+            .0
+            .to_value();
     }
     r.to_value()
 }
