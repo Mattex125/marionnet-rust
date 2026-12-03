@@ -91,7 +91,10 @@ impl Network {
             (TYPE, Item::Icon(parent.icon(TYPE))),
             ("Activation scenario", Item::Str("[no scenario]".into())),
             (STAMP, Item::Str(date_now())),
-            ("Prefixed filesystem", Item::Str(parent.str("Prefixed filesystem"))),
+            (
+                "Prefixed filesystem",
+                Item::Str(parent.str("Prefixed filesystem")),
+            ),
             (FILE, Item::Str(cow.clone())),
         ];
         let rng = &mut self.rng;

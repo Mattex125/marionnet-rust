@@ -187,7 +187,8 @@ pub fn of_text<T>(
 const WIDTH: usize = 78;
 
 fn scalar(v: &Value) -> String {
-    serde_json::to_string(v).expect("a JSON value always serializes")
+    // a `Value` always serializes (no map with non-string keys can be built)
+    serde_json::to_string(v).unwrap_or_default()
 }
 
 /// The one-line form of a value, if it is small enough to be written on one line.

@@ -57,6 +57,11 @@ impl Notifications {
     }
 }
 
+/// A save that could not complete: the oracle's words (`Printexc.to_string` of the exception).
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct SaveError(pub String);
+
 pub struct State {
     pub net: Network,
     pub filename: Option<PathBuf>,
@@ -156,11 +161,12 @@ impl State {
         self.create_working_directory();
         self.root_basename = Some(mar::root_basename_of(filename));
         self.point_network_at_root();
-        if let Some(root) = self.root_pathname() {
-            let paths = mar::ProjectPaths::new(
-                self.working_dir.as_ref().unwrap(),
-                self.root_basename.as_ref().unwrap(),
-            );
+        if let (Some(root), Some(wd), Some(base)) = (
+            self.root_pathname(),
+            self.working_dir.as_ref(),
+            self.root_basename.as_ref(),
+        ) {
+            let paths = mar::ProjectPaths::new(wd, base);
             let _ = paths.create_skeleton();
             let _ = std::fs::create_dir_all(root.join("tmp"));
         }
@@ -326,7 +332,7 @@ impl State {
     }
 
     /// `save` (and, with a new file name, `save-as`: the root directory is renamed after it).
-    pub fn save_project(&mut self, new_filename: Option<&Path>) -> Result<(), String> {
+    pub fn save_project(&mut self, new_filename: Option<&Path>) -> Result<(), SaveError> {
         if !self.active() {
             return Ok(());
         }
@@ -338,11 +344,11 @@ impl State {
             if let (Some(a), Some(b)) = (old_root, new_root) {
                 if a != b {
                     std::fs::rename(&a, &b).map_err(|e| {
-                        format!(
+                        SaveError(format!(
                             "Unix.Unix_error(Unix.{}, \"rename\", {})",
                             errno_name(&e),
                             ocaml::q(&a.display().to_string())
-                        )
+                        ))
                     })?;
                 }
             }
@@ -390,7 +396,7 @@ impl State {
             std::fs::write(paths.version_file(), "v3")?;
             Ok(())
         })();
-        r.map_err(|e| e.to_string())?;
+        r.map_err(|e| SaveError(e.to_string()))?;
         for f in paths.legacy_data_files() {
             if f.exists() {
                 let _ = std::fs::remove_file(&f);

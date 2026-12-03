@@ -804,6 +804,52 @@ fn l3_16(ctx: &mut Ctx) -> R {
         quit.raw
     );
     ctx.golden("verdicts", &json!({"exam": true, "console_recorded": true, "exec_journal": true, "boot_journal": true, "quit_refused": true}))?;
+    // The exam archive: a graceful stop imports what the session left behind into the
+    // documents of the project (`import_exam_documents`). The comment carries a date and the
+    // file a random number: both are checked by shape, the rest is compared as is.
+    s.ok("stop m1")?;
+    let w = s.ctl("wait m1 --state=off --timeout=120")?;
+    ensure!(w.ok(), "m1 did not stop: {}", w.raw);
+    let docs = s.ok("documents")?;
+    let mut rows: Vec<Value> = vec![];
+    let file_shape = regex::Regex::new(r"^document-[0-9]+(\.[a-z0-9.]+)?$").unwrap();
+    let date_shape =
+        regex::Regex::new(r"^created on [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$")
+            .unwrap();
+    for r in docs.json["rows"].as_array().cloned().unwrap_or_default() {
+        let f = &r["fields"];
+        let file = f["FileName"].as_str().unwrap_or("");
+        let comment = f["Comment"].as_str().unwrap_or("");
+        ensure!(
+            file_shape.is_match(file),
+            "unexpected document file name {file:?}"
+        );
+        ensure!(
+            date_shape.is_match(comment),
+            "unexpected document comment {comment:?}"
+        );
+        rows.push(json!({
+            "Title": f["Title"], "Author": f["Author"], "Type": f["Type"],
+            "Format": f["Format"], "Icon": f["Icon"],
+            "extension": file.split_once('.').map(|(_, e)| e).unwrap_or(""),
+        }));
+    }
+    ensure!(
+        rows.iter().any(|r| r["Type"] == "Console"),
+        "no console archived at the graceful stop: {}",
+        docs.raw
+    );
+    ctx.golden("exam-documents", &json!(rows))?;
+    let q = s.ctl("quit")?;
+    ensure!(
+        !q.ok(),
+        "quit must still be refused with unsaved changes: {}",
+        q.raw
+    );
+    let c = s.ctl("close --save")?;
+    ensure!(c.ok(), "close --save refused: {}", c.raw);
+    let q = s.ctl("quit")?;
+    ensure!(q.ok(), "quit refused after close --save: {}", q.raw);
     Ok(())
 }
 

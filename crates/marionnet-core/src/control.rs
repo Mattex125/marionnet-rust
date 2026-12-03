@@ -380,11 +380,11 @@ const MAX_RC_BYTES: u64 = 1024 * 1024;
 impl Server {
     /// The server, with its runtime: the spawner, the task runner (one task at a time, as
     /// the oracle's) and the death monitor.
-    pub fn new(mut state: State) -> Server {
+    pub fn new(mut state: State) -> std::io::Result<Server> {
         let (death_tx, death_rx) = std::sync::mpsc::channel::<u32>();
         let (task_tx, task_rx) = std::sync::mpsc::channel::<Task>();
         state.sim = Some(SimState {
-            spawner: Arc::new(crate::sim::Spawner::new(death_tx)),
+            spawner: Arc::new(crate::sim::Spawner::new(death_tx)?),
             blinker: crate::sim::Blinker::start(&mut state.net.rng),
             nodes: Default::default(),
             cables: Default::default(),
@@ -398,8 +398,7 @@ impl Server {
                 while let Ok(t) = task_rx.recv() {
                     t(&st);
                 }
-            })
-            .expect("the task runner starts");
+            })?;
         let st = state.clone();
         std::thread::Builder::new()
             .name("death-monitor".into())
@@ -408,13 +407,12 @@ impl Server {
                     let mut g = st.lock().unwrap_or_else(|p| p.into_inner());
                     life::on_death(&mut g, pid);
                 }
-            })
-            .expect("the death monitor starts");
-        Server {
+            })?;
+        Ok(Server {
             state,
             exec_counter: std::sync::atomic::AtomicU64::new(0),
             guest_locks: Mutex::new(Default::default()),
-        }
+        })
     }
 
     fn st(&self) -> std::sync::MutexGuard<'_, State> {
@@ -765,7 +763,8 @@ impl Server {
         if let Some(i) = st.net.node_index(name) {
             let n = &st.net.nodes[i];
             let has_left_traces = n.ever_started || st.net.history_states_named(name) > 1;
-            if !crate::config::options().delete_allowed() && has_left_traces && n.state.can_modify() {
+            if !crate::config::options().delete_allowed() && has_left_traces && n.state.can_modify()
+            {
                 return err(
                     "forbidden_in_exam_mode",
                     format!("{} has already run: removing it in exam mode would throw away its disk states, its hostfs and its journals. Restart Marionnet with --exam-allow-delete to allow it.", q(name)),
@@ -1590,11 +1589,15 @@ impl Server {
             .history
             .set_field(&id, "Timestamp", Item::Str(crate::history::date_now()));
         let who = name.clone();
-        life::enqueue(&st, life::task(move |st| life::startup_node(st, &who)));
+        life::enqueue(&st, life::start_task(&who));
         let rid = id.clone();
         life::enqueue(
             &st,
-            life::task(move |st| st.net.history.set_field(&rid, "Timestamp", Item::Str(saved))),
+            life::task(move |st| {
+                st.net
+                    .history
+                    .set_field(&rid, "Timestamp", Item::Str(saved))
+            }),
         );
         st.changed();
         ok(fields![
@@ -1875,7 +1878,7 @@ impl Server {
         }
         if let Err(e) = st.save_project(filename.as_deref().map(Path::new)) {
             let x = extra(&st);
-            return err_with("internal", e, x);
+            return err_with("internal", e.to_string(), x);
         }
         if st.saved() {
             let mut f = fields![
@@ -1991,15 +1994,8 @@ impl Server {
             }
             let who = name.to_string();
             let task: Task = match action {
-                "start" => life::task(move |st| {
-                    let ok = st
-                        .net
-                        .node_index(&who)
-                        .map(|i| st.net.nodes[i].state.can_startup());
-                    if ok == Some(true) {
-                        life::startup_node(st, &who)
-                    }
-                }),
+                // `start_unlocked` checks again that the node can start
+                "start" => life::start_task(&who),
                 "stop" => life::stop_task(&who, true),
                 "poweroff" => life::stop_task(&who, false),
                 "suspend" => life::task(move |st| life::suspend_node(st, &who)),
@@ -2068,7 +2064,7 @@ impl Server {
         for (name, _) in &selected {
             let who = name.clone();
             let task: Task = if action == "start-all" {
-                life::task(move |st| life::startup_node(st, &who))
+                life::start_task(&who)
             } else {
                 life::stop_task(&who, action == "shutdown-all")
             };
@@ -2494,7 +2490,8 @@ impl Server {
             if let Some(line) = first_line_of(&answer) {
                 let f = |k: &str| done_field(&line, k);
                 if f("id").as_deref() == Some(id.as_str()) {
-                    if let (Some(st), Some(ep), Some(se)) = (f("status"), f("epoch"), f("seconds")) {
+                    if let (Some(st), Some(ep), Some(se)) = (f("status"), f("epoch"), f("seconds"))
+                    {
                         if let (Some(status), Some(epoch), Some(seconds)) = (
                             ocaml::int_of_string_opt(&st),
                             ocaml::float_of_string_opt(&ep),
@@ -2891,12 +2888,20 @@ fn elig_node(net: &Network, n: &crate::model::Node) -> Elig {
         state: s.script_name(),
         can: vec![
             ("set", s.can_modify()),
-            ("del", s.can_modify() && (crate::config::options().delete_allowed() || !(n.ever_started || net.history_states_named(&n.name) > 1))),
+            (
+                "del",
+                s.can_modify()
+                    && (crate::config::options().delete_allowed()
+                        || !(n.ever_started || net.history_states_named(&n.name) > 1)),
+            ),
             ("start", s.can_startup()),
             ("stop", s.can_gracefully_shutdown()),
             ("suspend", s.can_suspend()),
             ("resume", s.can_resume()),
-            ("poweroff", crate::config::options().poweroff_allowed() && s.can_gracefully_shutdown()),
+            (
+                "poweroff",
+                crate::config::options().poweroff_allowed() && s.can_gracefully_shutdown(),
+            ),
             ("restart", s.can_gracefully_shutdown()),
         ],
     }

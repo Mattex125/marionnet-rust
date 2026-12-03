@@ -53,7 +53,10 @@ pub fn run(cmd: &str) -> (String, bool) {
         .stderr(Stdio::null())
         .output()
     {
-        Ok(o) => (String::from_utf8_lossy(&o.stdout).into_owned(), o.status.success()),
+        Ok(o) => (
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            o.status.success(),
+        ),
         Err(_) => (String::new(), false),
     }
 }
@@ -71,18 +74,18 @@ fn tap_script() -> String {
 }
 
 /// `tap_command`: `sudo -n <gate> <args>`, through the shell, output captured.
-pub fn tap_command(args: &str) -> Result<String, String> {
+pub fn tap_command(args: &str) -> Result<String, TapError> {
     let cmd = format!("sudo -n {} {args}", quote(&tap_script()));
     let (out, ok) = run(&format!("LC_ALL=C LANGUAGE= {cmd} 2>&1"));
     if ok {
         Ok(out)
     } else {
         let d = out.trim();
-        Err(if d.is_empty() {
+        Err(TapError(if d.is_empty() {
             format!("`{cmd}' failed")
         } else {
             format!("`{cmd}' failed: {d}")
-        })
+        }))
     }
 }
 
@@ -96,11 +99,11 @@ pub fn fresh_tap_name() -> String {
 }
 
 /// `make_eth42_tap`: the ghost tap that routes the guest's eth42 address.
-pub fn make_eth42_tap(ip42: &str) -> Result<String, String> {
+pub fn make_eth42_tap(ip42: &str) -> Result<String, TapError> {
     if !ip42.starts_with("172.23.") {
-        return Err(format!(
+        return Err(TapError(format!(
             "refusing to route {ip42}: outside the 172.23.0.0/16 ghost network"
-        ));
+        )));
     }
     let tap = fresh_tap_name();
     match tap_command(&format!("create-ghost {tap} {ip42}")) {
@@ -108,7 +111,9 @@ pub fn make_eth42_tap(ip42: &str) -> Result<String, String> {
         Err(e) => {
             let _ = tap_command(&format!("delete {tap}"));
             // who routes the address already? (`colliding_session_of_address`)
-            let _ = run(&format!("LC_ALL=C LANGUAGE= ip -o route show {ip42}/32 2>&1"));
+            let _ = run(&format!(
+                "LC_ALL=C LANGUAGE= ip -o route show {ip42}/32 2>&1"
+            ));
             Err(e)
         }
     }
@@ -275,7 +280,11 @@ pub fn guest_display_dot_screen() -> String {
 }
 
 fn netmask_of_cidr(c: i64) -> String {
-    let m: u32 = if c <= 0 { 0 } else { u32::MAX << (32 - c.min(32)) };
+    let m: u32 = if c <= 0 {
+        0
+    } else {
+        u32::MAX << (32 - c.min(32))
+    };
     format!(
         "{}.{}.{}.{}",
         m >> 24,
@@ -372,17 +381,18 @@ impl Uml {
             .map(|(i, (f, h))| format!("eth{i}=daemon,{},unix,{}/ctl", f.mac, h.display()))
             .collect();
         args.extend([
-            format!("ubda={},{}", g.cow_file.display(), g.filesystem_file.display()),
+            format!(
+                "ubda={},{}",
+                g.cow_file.display(),
+                g.filesystem_file.display()
+            ),
             format!("ubdb={}", swap.display()),
             format!("umid={}", g.umid),
             format!("mem={}M", g.memory),
             "root=98:0".into(),
             format!("hostfs={}", g.hostfs.display()),
             format!("hostname={}", g.umid),
-            format!(
-                "guestkind={}",
-                if g.router { "router" } else { "machine" }
-            ),
+            format!("guestkind={}", if g.router { "router" } else { "machine" }),
             format!("xterm={terminal_spec}"),
             format!("eth42=tuntap,{tap},{mac42},172.23.0.254"),
             format!("debug_mode={}", if o.debug { "true" } else { "" }),
@@ -432,10 +442,9 @@ impl Uml {
         if series == "6.12" && g.init_system == "systemd" && !has_console(&console_args) {
             console_args.push("console=tty0".into());
         }
-        let console_journal = o.console_log.then(|| {
-            g.working_dir
-                .join(format!("{}-console.log", g.umid))
-        });
+        let console_journal = o
+            .console_log
+            .then(|| g.working_dir.join(format!("{}-console.log", g.umid)));
         if let Some(j) = &console_journal {
             let _ = std::fs::OpenOptions::new()
                 .write(true)
@@ -483,7 +492,11 @@ impl Uml {
                 quote(&dst.display().to_string())
             ));
         }
-        let redirection = if self.debug { "" } else { " 1>/dev/null 2>/dev/null" };
+        let redirection = if self.debug {
+            ""
+        } else {
+            " 1>/dev/null 2>/dev/null"
+        };
         system(&format!("xhost +{}{redirection}", self.ip42));
         let swap = self.swap.display().to_string();
         system(&format!(
@@ -520,7 +533,10 @@ impl Uml {
     }
 
     fn cleanup(&self) {
-        system(&format!("rm -f {}", quote(&self.swap.display().to_string())));
+        system(&format!(
+            "rm -f {}",
+            quote(&self.swap.display().to_string())
+        ));
         destroy_tap(&self.tap);
     }
 
@@ -622,7 +638,10 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
     ] {
         let _ = std::fs::write(h.join(b), c);
     }
-    let _ = std::fs::write(h.join("report_deadline"), format!("{GUEST_REPORT_DEADLINE}\n"));
+    let _ = std::fs::write(
+        h.join("report_deadline"),
+        format!("{GUEST_REPORT_DEADLINE}\n"),
+    );
     let mut bp = vec![("x11_display_number".to_string(), guest_display_dot_screen())];
     bp.push(("ethernet_interfaces_no".into(), g.ifaces.len().to_string()));
     for (i, f) in g.ifaces.iter().enumerate() {
@@ -714,12 +733,23 @@ const MAX_DATA: usize = 512;
 const HEADER: usize = 12;
 static BIND_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Why an mconsole request failed (`Mconsole.error`).
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum McError {
+    #[error("no mconsole socket")]
     NoSocket,
+    #[error("no answer")]
     NoAnswer,
+    #[error("refused: {0}")]
     Refused(String),
+    #[error("system error: {0}")]
     System(String),
 }
+
+/// A failure of the tap gate (`marionnet-tap.sh`): its words, verbatim.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct TapError(pub String);
 
 fn mconsole_socket(umid: &str) -> Option<PathBuf> {
     let mut c = vec![];

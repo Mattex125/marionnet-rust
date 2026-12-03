@@ -71,7 +71,11 @@ fn ifaces_of(st: &State, name: &str, port_no: i64) -> Vec<Iface> {
                 r.children
                     .iter()
                     .find(|c| c.name() == Some(&format!("eth{i}")))
-                    .or_else(|| r.children.iter().find(|c| c.name() == Some(&format!("port{i}"))))
+                    .or_else(|| {
+                        r.children
+                            .iter()
+                            .find(|c| c.name() == Some(&format!("port{i}")))
+                    })
             });
             let f = |h: &str| row.map(|r| r.str(h)).unwrap_or_default();
             Iface {
@@ -89,11 +93,15 @@ fn ifaces_of(st: &State, name: &str, port_no: i64) -> Vec<Iface> {
 /// The part of `create_right_now` proper to a guest: after the hublets are up, a new history
 /// state, the `uml_process` constructor, and (routers) the Quagga terminals.
 pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
-    let Some(i) = st.net.node_index(name) else { return };
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
     let n = st.net.nodes[i].clone();
     let router = n.kind == Kind::Router;
     let inst = st.net.installations(n.kind).clone();
-    let Some(cow) = st.net.history_add_state(name) else { return };
+    let Some(cow) = st.net.history_add_state(name) else {
+        return;
+    };
     let variant = n.variant.as_ref().and_then(|v| {
         inst.path_of(&n.epithet)
             .map(|p| std::path::PathBuf::from(format!("{}_variants", p.display())).join(v))
@@ -113,7 +121,9 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
         rcfile_content: if router {
             router_rcfile(&n)
         } else {
-            n.rc.as_ref().filter(|rc| rc.active).map(|rc| rc.content.clone())
+            n.rc.as_ref()
+                .filter(|rc| rc.active)
+                .map(|rc| rc.content.clone())
         },
         filesystem_file: inst.filesystem_realpath(&n.epithet).unwrap_or_default(),
         cow_file: st.net.states_dir().join(&cow),
@@ -123,7 +133,11 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
         hublet_sockets: dev.hublet_sockets.iter().skip(half).cloned().collect(),
         memory: if router { 128 } else { n.memory },
         console_no: if router { 1 } else { n.console_no },
-        console: if router { "none".into() } else { "xterm".into() },
+        console: if router {
+            "none".into()
+        } else {
+            "xterm".into()
+        },
         show_unix_terminal: router && n.show_unix_terminal,
     };
     let uml = Uml::prepare(&g, source, &mut st.net.rng);
@@ -154,16 +168,73 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
     let _ = QUAGGA;
 }
 
-/// `spawn_processes` of a guest: the kernel and the interface wirefilters (in parallel in
-/// the oracle), then the accessories.
-pub fn spawn(st: &mut State, name: &str) {
-    let Some(i) = st.net.node_index(name) else { return };
+/// The first half of an unlocked start: the interface wirefilters are spawned, and the
+/// guest is taken out of the device, to be spawned without the session lock.
+pub fn begin_spawn(st: &mut State, name: &str) -> Option<(Uml, std::sync::Arc<sim::Spawner>)> {
+    let i = st.net.node_index(name)?;
     let half = st.net.nodes[i].port_no as usize;
-    let Some(sp) = st.sim.as_ref().map(|s| s.spawner.clone()) else { return };
+    let sp = st.sim.as_ref().map(|s| s.spawner.clone())?;
     let defects: Vec<(Defects, Defects)> = (0..half)
         .map(|k| crate::life::port_defects(&st.net.defects, name, k))
         .collect();
-    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else { return };
+    let d = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name))?;
+    let wirefilter = format!("{}wirefilter", sim::vde_prefix());
+    let sockets = d.hublet_sockets.clone();
+    for (k, (inward, outward)) in defects.iter().enumerate() {
+        let args = sim::wirefilter_args(None, outward, inward, &sockets[half + k], &sockets[k]);
+        if let Ok(p) = sp.spawn(&wirefilter, &args) {
+            d.internals.push(p);
+        }
+    }
+    let uml = d.uml.take()?;
+    Some((uml, sp))
+}
+
+/// The second half: the guest goes back into its device and the accessories are spawned.
+/// `false` when the device went away meanwhile (the component was deleted or changed): the
+/// guest just spawned is then powered off here.
+pub fn finish_spawn(st: &mut State, name: &str, mut uml: Uml) -> bool {
+    let sp = st.sim.as_ref().map(|s| s.spawner.clone());
+    let still_off = st
+        .net
+        .node_index(name)
+        .map(|i| st.net.nodes[i].state == DevState::Off)
+        .unwrap_or(false);
+    let d = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name));
+    match (d, sp, still_off) {
+        (Some(d), Some(sp), true) => {
+            d.uml = Some(uml);
+            for (prog, args) in d.pending_accessories.clone() {
+                if let Ok(p) = sp.spawn(&prog, &args) {
+                    p.stop_monitoring();
+                    d.accessories.push(p);
+                }
+            }
+            true
+        }
+        _ => {
+            uml.terminate();
+            false
+        }
+    }
+}
+
+/// `spawn_processes` of a guest: the kernel and the interface wirefilters (in parallel in
+/// the oracle), then the accessories.
+pub fn spawn(st: &mut State, name: &str) {
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    let half = st.net.nodes[i].port_no as usize;
+    let Some(sp) = st.sim.as_ref().map(|s| s.spawner.clone()) else {
+        return;
+    };
+    let defects: Vec<(Defects, Defects)> = (0..half)
+        .map(|k| crate::life::port_defects(&st.net.defects, name, k))
+        .collect();
+    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
+        return;
+    };
     let wirefilter = format!("{}wirefilter", sim::vde_prefix());
     let sockets = d.hublet_sockets.clone();
     let mut internals = vec![];
@@ -229,6 +300,9 @@ pub fn shutdown_locked(st: &mut State, name: &str, graceful: bool) {
     if let Some(i) = st.net.node_index(name) {
         st.net.nodes[i].state = DevState::Off;
     }
+    if graceful {
+        crate::documents::import_exam_documents(st, name);
+    }
     crate::life::destroy_node(st, name);
 }
 
@@ -238,7 +312,9 @@ pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool) {
     let t0 = Instant::now();
     let taken = {
         let mut st = crate::life::lock(sh);
-        let Some(i) = st.net.node_index(name) else { return };
+        let Some(i) = st.net.node_index(name) else {
+            return;
+        };
         match st.net.nodes[i].state {
             DevState::Sleeping => {
                 crate::life::resume_node(&mut st, name);
@@ -262,6 +338,10 @@ pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool) {
         if st.net.nodes[i].state.can_gracefully_shutdown() {
             st.net.nodes[i].state = DevState::Off;
         }
+    }
+    // `machine.ml`/`router.ml`: in exam mode a graceful stop archives the session first
+    if graceful {
+        crate::documents::import_exam_documents(&mut st, name);
     }
     crate::life::destroy_node(&mut st, name);
 }

@@ -11,6 +11,7 @@ serde_json = { workspace = true }
 base64 = { workspace = true }
 regex = { workspace = true }
 libc = "0.2"
+thiserror = { workspace = true }
 
 [[bin]]
 name = "marionnet-rs"
@@ -23,3 +24,4 @@ path = "src/bin/marionnet_uml_port_helper.rs"
 
 [dev-dependencies]
 tempfile = { workspace = true }
+proptest = { workspace = true }

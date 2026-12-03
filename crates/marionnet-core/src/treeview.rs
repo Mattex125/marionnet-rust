@@ -322,6 +322,10 @@ impl Treeview {
             (TvKind::History, "Activation scenario") => s("[No scenario]"),
             (TvKind::History, "Timestamp") => s(&date_now()),
             (TvKind::History, "Comment") => s("[no comment]"),
+            // `treeview_documents.ml`: the column defaults of a document row
+            (TvKind::Documents, "Icon") => Item::Icon("text".into()),
+            (TvKind::Documents, "Title" | "Author" | "Type" | "Comment") => s("Please edit this"),
+            (TvKind::Documents, "Format") => s("auto"),
             _ => match self
                 .columns
                 .iter()

@@ -62,7 +62,10 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("MARIONNET_KEYBOARD_LAYOUT", "us"),
     ("MARIONNET_DEBUG", "false"),
     ("MARIONNET_VDE_PREFIX", ""),
-    ("MARIONNET_ROUTER_PORT0_DEFAULT_IPV4_CONFIG", "192.168.1.254/24"),
+    (
+        "MARIONNET_ROUTER_PORT0_DEFAULT_IPV4_CONFIG",
+        "192.168.1.254/24",
+    ),
     ("MARIONNET_KEEP_ALL_SNAPSHOTS_WHEN_SAVING", "false"),
 ];
 
@@ -88,7 +91,10 @@ pub fn variable(key: &str) -> Option<String> {
         return Some(v);
     }
     if let Ok(home) = std::env::var("HOME") {
-        if let Some(v) = non_empty(from_file(&Path::new(&home).join(".marionnet/marionnet.conf"), key)) {
+        if let Some(v) = non_empty(from_file(
+            &Path::new(&home).join(".marionnet/marionnet.conf"),
+            key,
+        )) {
             return Some(v);
         }
     }

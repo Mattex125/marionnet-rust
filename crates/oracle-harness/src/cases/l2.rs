@@ -502,7 +502,9 @@ fn l2_09(ctx: &mut Ctx) -> R {
     start(&s, "r2")?;
     let rcfile = find_file(&s.dir, "marionnet-relay.rcfile", "/r2/")
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .ok_or(Fault::Fail("no marionnet-relay.rcfile in the hostfs of r2".into()))?;
+        .ok_or(Fault::Fail(
+            "no marionnet-relay.rcfile in the hostfs of r2".into(),
+        ))?;
     ctx.golden("router-rcfile", &json!(rcfile.lines().collect::<Vec<_>>()))?;
     Ok(())
 }

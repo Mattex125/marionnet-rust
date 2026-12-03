@@ -350,10 +350,18 @@ impl Session {
     }
 
     pub fn ctl(&self, line: &str) -> Result<Reply, String> {
-        self.client.request(line)
+        self.client.request(line).map_err(|e| self.whose(e))
     }
     pub fn ok(&self, line: &str) -> Result<Reply, String> {
-        self.client.ok(line)
+        self.client.ok(line).map_err(|e| self.whose(e))
+    }
+    /// A transport failure names the backend of the session: a case may drive both.
+    fn whose(&self, e: String) -> String {
+        if e.starts_with("no reply") || e.contains("connection") {
+            format!("[{} session] {e}", self.backend.name())
+        } else {
+            e
+        }
     }
     /// Play the lines of a `.mrn` script; stops at the first refusal.
     pub fn play(&self, script: &str) -> Result<Vec<Reply>, String> {

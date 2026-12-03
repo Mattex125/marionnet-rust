@@ -44,6 +44,45 @@ pub fn task(f: impl FnOnce(&mut State) + Send + 'static) -> Task {
     })
 }
 
+/// The task of `start` (and of `start-all`, `history-start`, the start half of `restart`).
+pub fn start_task(name: &str) -> Task {
+    let name = name.to_string();
+    Box::new(move |sh: &Shared| start_unlocked(sh, &name))
+}
+
+/// `startup_right_now`, without holding the session lock while a guest is spawned (its COW
+/// copy, its 1 GiB sparse swap, its kernel and its mconsole take most of a second): the
+/// oracle's control channel never waits for a component's own mutex either (quirk Q-34).
+/// Other components keep the locked path: their spawns are short.
+pub fn start_unlocked(sh: &Shared, name: &str) {
+    let begun = {
+        let mut st = lock(sh);
+        let Some(i) = st.net.node_index(name) else {
+            return;
+        };
+        if !st.net.nodes[i].state.can_startup() || !supported(st.net.nodes[i].kind) {
+            return;
+        }
+        if !st.net.nodes[i].kind.is_vm() {
+            startup_node(&mut st, name);
+            return;
+        }
+        if st.net.nodes[i].state == DevState::NoDevice {
+            create_node(&mut st, name);
+        }
+        crate::vm::begin_spawn(&mut st, name)
+    };
+    let Some((mut uml, sp)) = begun else { return };
+    let _ = uml.spawn(&sp);
+    let mut st = lock(sh);
+    if crate::vm::finish_spawn(&mut st, name, uml) {
+        if let Some(i) = st.net.node_index(name) {
+            st.net.nodes[i].state = DevState::On;
+            st.net.nodes[i].ever_started = true;
+        }
+    }
+}
+
 /// The task of `stop` / `poweroff` (and of `shutdown-all`, `poweroff-all`).
 pub fn stop_task(name: &str, graceful: bool) -> Task {
     let name = name.to_string();
@@ -721,12 +760,7 @@ pub fn gracefully_restart(st: &State, name: &str) {
         st,
         Box::new(move |sh: &Shared| {
             std::thread::sleep(std::time::Duration::from_secs(7));
-            let mut st = lock(sh);
-            if let Some(i) = st.net.node_index(&b) {
-                if st.net.nodes[i].state.can_startup() {
-                    startup_node(&mut st, &b);
-                }
-            }
+            start_unlocked(sh, &b);
         }),
     );
 }
