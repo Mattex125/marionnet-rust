@@ -116,6 +116,96 @@ pub fn copy_to(st: &mut State, filename: &Path) -> Result<(), SaveError> {
     st.copy_project_to(filename)
 }
 
+// ---- consoles -------------------------------------------------------------------------------
+
+/// Open again the terminal of a running component (the GUI's double-click): the first
+/// console of a machine (its guest is asked through mconsole to attach `con0` to a new
+/// xterm, the specification of its start; refused while the console is still open), the
+/// zebra terminal of a router, the VDE terminal of a switch (the accessories their start
+/// spawns, `life.rs` and `vm.rs`). Nothing runs under the session lock but the lookups.
+pub fn open_console(server: &crate::control::Server, name: &str) -> Result<String, String> {
+    use crate::model::{DevState, Kind};
+    enum Plan {
+        Mconsole(String),
+        Spawn(std::sync::Arc<crate::sim::Spawner>, Vec<String>),
+    }
+    let plan = {
+        let st = server.lock();
+        let i = st
+            .net
+            .node_index(name)
+            .ok_or_else(|| format!("no component named {name}"))?;
+        let n = &st.net.nodes[i];
+        if n.state != DevState::On {
+            return Err(format!("{name} is not running"));
+        }
+        let sim = st.sim.as_ref().ok_or("no simulation")?;
+        let dev = sim
+            .nodes
+            .get(name)
+            .ok_or_else(|| format!("{name} has no device"))?;
+        match n.kind {
+            Kind::Machine => Plan::Mconsole(
+                dev.uml
+                    .as_ref()
+                    .map(|u| u.umid.clone())
+                    .ok_or_else(|| format!("{name} has no guest"))?,
+            ),
+            Kind::Router => {
+                let ip42 = dev
+                    .uml
+                    .as_ref()
+                    .map(|u| u.ip42.clone())
+                    .ok_or_else(|| format!("{name} has no guest"))?;
+                Plan::Spawn(
+                    sim.spawner.clone(),
+                    vec![
+                        "-T".into(),
+                        format!("{name} Quagga terminal (CISCO-IOS-like ZEBRA)"),
+                        "-e".into(),
+                        format!("marionnet_telnet.sh {ip42} 2601 45"),
+                    ],
+                )
+            }
+            Kind::Switch => {
+                let m = dev
+                    .mgmt_socket
+                    .as_ref()
+                    .ok_or_else(|| format!("{name} has no management socket"))?;
+                Plan::Spawn(
+                    sim.spawner.clone(),
+                    vec![
+                        "-T".into(),
+                        format!("{name} terminal"),
+                        "-e".into(),
+                        crate::sim::unixterm_command(m),
+                    ],
+                )
+            }
+            k => return Err(format!("a {} has no terminal", k.name().replace('_', " "))),
+        }
+    };
+    match plan {
+        Plan::Mconsole(umid) => crate::uml::mconsole(&umid, "config con0=xterm", 5.0)
+            .map(|_| format!("the console of {name} is open"))
+            .map_err(|e| {
+                format!("the console of {name} could not be opened ({e}): is it still open?")
+            }),
+        Plan::Spawn(sp, args) => {
+            let p = sp
+                .spawn("xterm", &args)
+                .map_err(|e| format!("xterm: {e}"))?;
+            p.stop_monitoring();
+            let mut st = server.lock();
+            match st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
+                Some(dev) => dev.accessories.push(p),
+                None => drop(p),
+            }
+            Ok(format!("a terminal of {name} is open"))
+        }
+    }
+}
+
 // ---- options (the oracle's Options menu) ------------------------------------------------------
 
 pub fn set_debug(on: bool) {

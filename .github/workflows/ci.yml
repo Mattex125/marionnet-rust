@@ -83,6 +83,7 @@ jobs:
           GDK_BACKEND: x11
           GSK_RENDERER: cairo
           NO_AT_BRIDGE: "1"
+          GTK_A11Y: none
         run: |
           export MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet"
           xvfb-run -a cargo test --release -p marionnet-gui --test smoke

@@ -35,6 +35,7 @@ type Point = (f64, f64);
 type ConnectFn = Box<dyn Fn(String, String, Point)>;
 type DropFn = Box<dyn Fn(String, Point)>;
 type ContextFn = Box<dyn Fn(Target, Point)>;
+type ActivateFn = Box<dyn Fn(String)>;
 
 enum Drag {
     None,
@@ -76,6 +77,8 @@ struct Callbacks {
     dropped: Option<DropFn>,
     /// A secondary click, at a screen point.
     context: Option<ContextFn>,
+    /// A double click on a component.
+    activate: Option<ActivateFn>,
 }
 
 pub struct Canvas {
@@ -146,6 +149,26 @@ impl Canvas {
 
     pub fn on_drop(&self, f: impl Fn(String, (f64, f64)) + 'static) {
         self.callbacks.borrow_mut().dropped = Some(Box::new(f));
+    }
+
+    pub fn on_activate(&self, f: impl Fn(String) + 'static) {
+        self.callbacks.borrow_mut().activate = Some(Box::new(f));
+    }
+
+    /// Traffic on a cable: its LEDs flash for a moment.
+    pub fn flash(self: &Rc<Self>, cable: &str) {
+        if !self.model.borrow_mut().flashing.insert(cable.to_string()) {
+            return; // already flashing
+        }
+        self.area.queue_draw();
+        let weak = Rc::downgrade(self);
+        let cable = cable.to_string();
+        glib::timeout_add_local_once(Duration::from_millis(180), move || {
+            if let Some(c) = weak.upgrade() {
+                c.model.borrow_mut().flashing.remove(&cable);
+                c.area.queue_draw();
+            }
+        });
     }
 
     pub fn on_context(&self, f: impl Fn(Target, (f64, f64)) + 'static) {
@@ -481,6 +504,27 @@ impl Canvas {
             true
         });
         self.area.add_controller(drop);
+
+        // double click on a component
+        let twice = gtk::GestureClick::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .build();
+        let weak = Rc::downgrade(self);
+        twice.connect_pressed(move |_, n, x, y| {
+            let Some(c) = weak.upgrade() else { return };
+            if n != 2 || c.wire_mode.get() {
+                return;
+            }
+            let w = c.model.borrow().to_world((x, y));
+            let hit = c.model.borrow().node_at(w).map(String::from);
+            if let Some(name) = hit {
+                let callbacks = c.callbacks.clone();
+                if let Some(f) = &callbacks.borrow().activate {
+                    f(name);
+                };
+            }
+        });
+        self.area.add_controller(twice);
 
         // secondary click: a context menu
         let menu = gtk::GestureClick::builder()

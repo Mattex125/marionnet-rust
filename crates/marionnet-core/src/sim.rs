@@ -907,6 +907,9 @@ impl Blinker {
 /// `((id: X; port: P)(id: Y; port: Q))`, the message of `wirefilter --blinkid` (the format
 /// `ledgrid_manager.ml` reads).
 pub fn parse_blink(msg: &str) -> Option<[(i64, i64); 2]> {
+    // `Scanf.sscanf message "((id: %i; port: %i)(id: %i; port: %i))"` reads a prefix: what
+    // wirefilter appends after the id (it does) is ignored
+    let msg = &msg[..msg.find("))").map(|i| i + 2)?];
     let nums: Vec<i64> = msg
         .split(|c: char| !(c.is_ascii_digit() || c == '-'))
         .filter(|t| !t.is_empty() && *t != "-")
@@ -934,6 +937,10 @@ mod tests {
         assert_eq!(
             parse_blink("((id: 7; port: 2)(id: -1; port: -1))"),
             Some([(7, 2), (-1, -1)])
+        );
+        assert_eq!(
+            parse_blink("((id: -1; port: -1)(id: 2; port: 0)) 17\n\0"),
+            Some([(-1, -1), (2, 0)])
         );
         assert_eq!(parse_blink("please-die"), None);
         assert_eq!(parse_blink("((id: 7; port: 2))"), None);

@@ -28,6 +28,7 @@ pub struct VNode {
     pub name: String,
     pub kind: Kind,
     pub state: DevState,
+    pub ever_started: bool,
     pub label: String,
     pub ports: Vec<String>,
     pub pos: (f64, f64),
@@ -53,7 +54,49 @@ pub struct Model {
     pub pan: (f64, f64),
     pub labels: Labels,
     pub addresses: BTreeMap<(String, String), String>,
+    pub defective: BTreeSet<(String, String)>,
+    /// Cables that carried traffic a moment ago (their LEDs flash).
+    pub flashing: BTreeSet<String>,
     pub active: bool,
+}
+
+/// The LED at one end of a cable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Led {
+    /// The component never ran, or the cable is incorrect (it never runs).
+    Dark,
+    /// The link works.
+    Green,
+    /// The link works, with defects on the cable or on this port.
+    Amber,
+    /// Down: the component is stopped (after having run) or suspended, or the cable is
+    /// unplugged or not up.
+    Red,
+}
+
+/// The LED of the end of cable `c` at `node`/`port`.
+pub fn led(
+    node_state: DevState,
+    ever_started: bool,
+    c: &SceneCable,
+    defective_port: bool,
+    defective_cable: bool,
+) -> Led {
+    if !c.correct {
+        return Led::Dark;
+    }
+    match node_state {
+        DevState::NoDevice | DevState::Off if !ever_started => Led::Dark,
+        DevState::NoDevice | DevState::Off | DevState::Sleeping => Led::Red,
+        DevState::On if c.state == DevState::On && c.connected => {
+            if defective_port || defective_cable {
+                Led::Amber
+            } else {
+                Led::Green
+            }
+        }
+        DevState::On => Led::Red,
+    }
 }
 
 impl Default for Model {
@@ -67,6 +110,8 @@ impl Default for Model {
             pan: (0.0, 0.0),
             labels: Labels::default(),
             addresses: BTreeMap::new(),
+            defective: BTreeSet::new(),
+            flashing: BTreeSet::new(),
             active: false,
         }
     }
@@ -116,6 +161,7 @@ impl Model {
                     name: n.name.clone(),
                     kind: n.kind,
                     state: n.state,
+                    ever_started: n.ever_started,
                     label: n.label.clone(),
                     ports: n.ports.clone(),
                     pos: pos.unwrap_or((0.0, 0.0)),
@@ -125,6 +171,7 @@ impl Model {
             .collect();
         self.cables = scene.cables.clone();
         self.addresses = scene.addresses.clone();
+        self.defective = scene.defective.clone();
         self.active = scene.active;
         if let Some(l) = &scene.layout {
             if fresh {
@@ -306,6 +353,25 @@ impl Model {
         Some((a.pos, b.pos))
     }
 
+    /// The LEDs of a cable: at its left end, at its right end.
+    pub fn leds(&self, c: &SceneCable) -> (Led, Led) {
+        let cable_bad = self.defective.contains(&(c.name.clone(), String::new()));
+        let end = |(n, p): &(String, String)| {
+            let (state, ran) = self
+                .node(n)
+                .map(|x| (x.state, x.ever_started))
+                .unwrap_or((DevState::NoDevice, false));
+            led(
+                state,
+                ran,
+                c,
+                self.defective.contains(&(n.clone(), p.clone())),
+                cable_bad,
+            )
+        };
+        (end(&c.left), end(&c.right))
+    }
+
     /// The cable nearest to a world point, within `pixels` on the screen.
     pub fn cable_at(&self, p: (f64, f64), pixels: f64) -> Option<&str> {
         let tol = pixels / self.zoom;
@@ -466,6 +532,7 @@ mod tests {
                     name: n.to_string(),
                     kind: Kind::Switch,
                     state: DevState::Off,
+                    ever_started: false,
                     label: String::new(),
                     ports: (1..=4).map(|i| format!("port{i}")).collect(),
                 })
@@ -567,6 +634,38 @@ mod tests {
         assert_eq!(m.cable_at((100.0, 30.0), 5.0), Some("c1"));
         let r = m.in_rect((-10.0, -10.0), (50.0, 50.0));
         assert_eq!(r.into_iter().collect::<Vec<_>>(), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn leds_follow_states_plugging_and_defects() {
+        let mut c = cable("c", "a", "b");
+        assert_eq!(led(DevState::NoDevice, false, &c, false, false), Led::Dark);
+        assert_eq!(led(DevState::Off, false, &c, false, false), Led::Dark);
+        // stopped after a run: a guest has no device again, a switch keeps it
+        assert_eq!(led(DevState::NoDevice, true, &c, false, false), Led::Red);
+        assert_eq!(led(DevState::Off, true, &c, false, false), Led::Red);
+        assert_eq!(led(DevState::On, true, &c, false, false), Led::Red); // the cable is not up
+        c.state = DevState::On;
+        assert_eq!(led(DevState::On, true, &c, false, false), Led::Green);
+        assert_eq!(led(DevState::On, true, &c, true, false), Led::Amber);
+        assert_eq!(led(DevState::On, true, &c, false, true), Led::Amber);
+        assert_eq!(led(DevState::Sleeping, true, &c, false, false), Led::Red);
+        c.connected = false;
+        assert_eq!(led(DevState::On, true, &c, false, false), Led::Red);
+        c.connected = true;
+        c.correct = false;
+        assert_eq!(led(DevState::On, true, &c, false, false), Led::Dark);
+        // through the model: each end its own port
+        let mut s = scene(&["a", "b"]);
+        let mut k = cable("k", "a", "b");
+        k.state = DevState::On;
+        s.cables.push(k.clone());
+        s.nodes[0].state = DevState::On;
+        s.defective.insert(("b".into(), "port1".into()));
+        s.nodes[1].state = DevState::On;
+        let mut m = Model::default();
+        m.apply(&s, true);
+        assert_eq!(m.leds(&k), (Led::Green, Led::Amber));
     }
 
     #[test]
