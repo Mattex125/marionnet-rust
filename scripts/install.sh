@@ -1,0 +1,38 @@
+#!/bin/bash
+# install.sh [PREFIX] — install the built Rust Marionnet (cargo build --release first).
+# Copyright (C) 2026  marionnet-rs contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# PREFIX defaults to /usr/local; DESTDIR is honoured (packaging). What goes where:
+#   bin/marionnet                    the GUI (also --headless, also the console port helper)
+#   bin/marionnet-rs                 the headless server, without GTK
+#   bin/marionnet_uml_port_helper    the console helper of the UML guests (beside the others)
+#   bin/marionnet_telnet.sh          the Quagga terminals of the routers
+#   share/applications, share/icons, share/mime   the desktop integration
+# The rest of a working installation is the original Marionnet's host side: VDE, the UML
+# kernels and filesystems, the privileged gates and their sudoers rules (oracle/setup-native.sh
+# sets all of it up on Ubuntu 24.04).
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+prefix=${1:-/usr/local}
+root="${DESTDIR:-}$prefix"
+bin="$here/target/release"
+for b in marionnet marionnet-rs marionnet_uml_port_helper; do
+  [[ -x $bin/$b ]] || { echo "install.sh: $bin/$b is missing: cargo build --release" >&2; exit 1; }
+done
+install -d "$root/bin" "$root/share/applications" "$root/share/icons/hicolor/scalable/apps" \
+  "$root/share/mime/packages"
+install -m 0755 "$bin/marionnet" "$bin/marionnet-rs" "$bin/marionnet_uml_port_helper" \
+  "$here/scripts/marionnet_telnet.sh" "$root/bin/"
+install -m 0644 "$here/data/org.marionnet.Marionnet.desktop" "$root/share/applications/"
+install -m 0644 "$here/data/icons/hicolor/scalable/apps/org.marionnet.Marionnet.svg" \
+  "$root/share/icons/hicolor/scalable/apps/"
+install -m 0644 "$here/data/org.marionnet.Marionnet.xml" "$root/share/mime/packages/"
+if [[ -z ${DESTDIR:-} ]]; then
+  command -v update-mime-database >/dev/null && update-mime-database "$prefix/share/mime" || true
+  command -v gtk4-update-icon-cache >/dev/null && \
+    gtk4-update-icon-cache -q -t "$prefix/share/icons/hicolor" || true
+  command -v update-desktop-database >/dev/null && \
+    update-desktop-database -q "$prefix/share/applications" || true
+fi
+echo "installed in $root"

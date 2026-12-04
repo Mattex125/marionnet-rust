@@ -61,7 +61,7 @@ jobs:
           name: l1-report
           path: results/
 
-  # The GUI under Xvfb: its tests (window, actions, events, canvas, editing, inspector, tables, presets), then L1 through the control
+  # The GUI under Xvfb: its tests (window, actions, events, canvas, editing, inspector, tables, presets, keyboard access), then L1 through the control
   # socket the GUI session serves, with the same goldens.
   gui:
     needs: lint-and-test
@@ -92,6 +92,7 @@ jobs:
           xvfb-run -a cargo test --release -p marionnet-gui --test inspector
           xvfb-run -a cargo test --release -p marionnet-gui --test tables
           xvfb-run -a cargo test --release -p marionnet-gui --test presets
+          xvfb-run -a cargo test --release -p marionnet-gui --test a11y
       - name: L1 on the GUI backend, twice
         run: |
           sudo env "PATH=$PATH" \

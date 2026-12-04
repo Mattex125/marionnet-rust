@@ -74,6 +74,74 @@ pub struct Ui {
     project_actions: RefCell<Vec<gio::SimpleAction>>,
 }
 
+/// Every button that shows only an icon gets its tooltip as accessible name (a screen reader
+/// would otherwise say nothing about it). Run on a part of the window once it is built.
+pub fn name_icon_buttons(root: &gtk::Widget) {
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        let icon_only = if let Some(b) = w.downcast_ref::<gtk::Button>() {
+            b.label().is_none() && b.child().is_none_or(|c| c.is::<gtk::Image>())
+        } else if let Some(b) = w.downcast_ref::<gtk::MenuButton>() {
+            b.label().is_none() && b.child().is_none()
+        } else {
+            false
+        };
+        if icon_only {
+            if let Some(t) = w.tooltip_text() {
+                w.update_property(&[gtk::accessible::Property::Label(&t)]);
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            c = x.next_sibling();
+            stack.push(x);
+        }
+    }
+}
+
+/// The icon-only buttons of a part of the window that have no tooltip, hence no name (tests).
+pub fn unnamed_icon_buttons(root: &gtk::Widget) -> Vec<String> {
+    let mut out = vec![];
+    let mut stack = vec![root.clone()];
+    while let Some(w) = stack.pop() {
+        let icon = if let Some(b) = w.downcast_ref::<gtk::Button>() {
+            (b.label().is_none() && b.child().is_none_or(|c| c.is::<gtk::Image>()))
+                .then(|| b.icon_name().map(|s| s.to_string()).unwrap_or_default())
+        } else if let Some(b) = w.downcast_ref::<gtk::MenuButton>() {
+            (b.label().is_none() && b.child().is_none())
+                .then(|| b.icon_name().map(|s| s.to_string()).unwrap_or_default())
+        } else {
+            None
+        };
+        // the window's own controls and a toast's dismiss button are named by GTK and
+        // libadwaita themselves
+        let own = w.ancestor(gtk::WindowControls::static_type()).is_some()
+            || std::iter::successors(w.parent(), |p| p.parent())
+                .any(|p| p.type_().name() == "AdwToastWidget");
+        if let Some(icon) = icon {
+            if w.tooltip_text().is_none_or(|t| t.is_empty()) && !own && w.is_visible() {
+                let mut chain = vec![];
+                let mut p = w.parent();
+                while let Some(x) = p {
+                    chain.push(x.type_().name().to_string());
+                    p = x.parent();
+                }
+                out.push(format!(
+                    "{} ({icon}) in {}",
+                    w.type_().name(),
+                    chain.join(" < ")
+                ));
+            }
+        }
+        let mut c = w.first_child();
+        while let Some(x) = c {
+            c = x.next_sibling();
+            stack.push(x);
+        }
+    }
+    out
+}
+
 /// The floating toolbar of the canvas: zoom, arrangement, labels, export.
 fn canvas_toolbar() -> gtk::Box {
     let bar = gtk::Box::builder()
@@ -243,6 +311,7 @@ impl Ui {
         );
         let main_menu = gio::Menu::new();
         main_menu.append(Some("Preferences"), Some("app.preferences"));
+        main_menu.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
         main_menu.append(Some("About Marionnet"), Some("app.about"));
         main_menu.append(Some("Quit"), Some("app.quit"));
         header.pack_end(
@@ -414,6 +483,7 @@ impl Ui {
             });
         }
         ui.update_project(ProjectView::default());
+        name_icon_buttons(ui.window.upcast_ref());
         ui
     }
 
@@ -646,6 +716,16 @@ impl Ui {
     }
 
     fn install_canvas(self: &Rc<Self>) {
+        let view = gio::SimpleAction::new("view", Some(glib::VariantTy::STRING));
+        let ui = Rc::downgrade(self);
+        view.connect_activate(move |_, p| {
+            if let (Some(ui), Some(v)) = (ui.upgrade(), p.and_then(|v| v.get::<String>())) {
+                if ui.project().active {
+                    ui.show_view(&v);
+                }
+            }
+        });
+        self.window.add_action(&view);
         let simple =
             |name: &str, param: Option<&glib::VariantTy>, f: fn(Rc<Ui>, Option<String>)| {
                 let a = gio::SimpleAction::new(name, param);

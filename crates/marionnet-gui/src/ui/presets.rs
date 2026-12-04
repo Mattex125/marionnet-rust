@@ -129,6 +129,7 @@ impl Ui {
             row.append(&del);
             b.append(&row);
         }
+        super::name_icon_buttons(b.upcast_ref());
     }
 
     /// The templates the dock shows (tests).

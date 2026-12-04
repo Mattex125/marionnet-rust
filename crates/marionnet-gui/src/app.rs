@@ -22,6 +22,118 @@ const USAGE: &str =
                  [--control-socket <path>] [PROJECT.mar]
        marionnet --headless --control-socket <path> [OPTIONS]";
 
+/// The keyboard shortcuts of the application: action, keys, what it does, its group (also
+/// the content of the Shortcuts window). Keys a text field needs (letters, Delete) are never
+/// global: the canvas handles Delete, F2, the arrows and Escape itself, when it has the focus.
+pub const SHORTCUTS: &[(&str, &[&str], &str, &str)] = &[
+    ("win.new", &["<Ctrl>n"], "New project", "Project"),
+    ("win.open", &["<Ctrl>o"], "Open a project", "Project"),
+    ("win.save", &["<Ctrl>s"], "Save", "Project"),
+    ("win.save-as", &["<Ctrl><Shift>s"], "Save as", "Project"),
+    (
+        "win.close-project",
+        &["<Ctrl>w"],
+        "Close the project",
+        "Project",
+    ),
+    ("app.quit", &["<Ctrl>q"], "Quit", "Project"),
+    ("win.view::topology", &["<Alt>1"], "Topology", "Views"),
+    ("win.view::interfaces", &["<Alt>2"], "Interfaces", "Views"),
+    ("win.view::defects", &["<Alt>3"], "Defects", "Views"),
+    ("win.view::snapshots", &["<Alt>4"], "Snapshots", "Views"),
+    ("win.view::documents", &["<Alt>5"], "Documents", "Views"),
+    ("win.start-all", &["F5"], "Start all", "Simulation"),
+    ("win.stop-all", &["<Shift>F5"], "Stop all", "Simulation"),
+    ("win.cable-tool", &["<Ctrl>k"], "Cable tool", "Canvas"),
+    ("win.zoom-fit", &["<Ctrl>0"], "Show everything", "Canvas"),
+    (
+        "win.zoom-in",
+        &["<Ctrl>plus", "<Ctrl>equal"],
+        "Zoom in",
+        "Canvas",
+    ),
+    ("win.zoom-out", &["<Ctrl>minus"], "Zoom out", "Canvas"),
+    ("win.zoom-reset", &["<Ctrl>1"], "Zoom to 100 %", "Canvas"),
+    (
+        "win.arrange",
+        &["<Ctrl><Shift>a"],
+        "Arrange with Graphviz",
+        "Canvas",
+    ),
+    (
+        "app.preferences",
+        &["<Ctrl>comma"],
+        "Preferences",
+        "Application",
+    ),
+    (
+        "app.shortcuts",
+        &["<Ctrl>question"],
+        "Keyboard shortcuts",
+        "Application",
+    ),
+];
+
+/// The keys the canvas handles itself, when it has the focus: keys, what they do, the action
+/// they send if any (the Shortcuts window lists them).
+pub const CANVAS_KEYS: &[(&str, &str, &str)] = &[
+    ("Delete", "Delete the selection", "win.delete"),
+    ("F2", "Rename the selected component or cable", "win.rename"),
+    (
+        "Return",
+        "Open the terminal of the selected running component",
+        "win.console",
+    ),
+    ("Menu <Shift>F10", "The menu of the selection", ""),
+    ("<Ctrl>a", "Select everything", ""),
+    (
+        "Escape",
+        "Select nothing, leave the cable tool",
+        "win.cable-tool",
+    ),
+    (
+        "Left Right Up Down",
+        "Move the selection (with Shift: further)",
+        "",
+    ),
+];
+
+/// The Shortcuts window.
+pub fn shortcuts_window() -> gtk::ShortcutsWindow {
+    let section = gtk::ShortcutsSection::builder()
+        .section_name("main")
+        .build();
+    let mut groups: Vec<(&str, gtk::ShortcutsGroup)> = vec![];
+    let mut group = |title: &'static str| {
+        if let Some((_, g)) = groups.iter().find(|(t, _)| *t == title) {
+            return g.clone();
+        }
+        let g = gtk::ShortcutsGroup::builder().title(title).build();
+        groups.push((title, g.clone()));
+        g
+    };
+    for (_, keys, what, g) in SHORTCUTS {
+        let sc = gtk::ShortcutsShortcut::builder()
+            .accelerator(keys.join(" "))
+            .title(*what)
+            .build();
+        group(g).add_shortcut(&sc);
+    }
+    for (keys, what, _) in CANVAS_KEYS {
+        let sc = gtk::ShortcutsShortcut::builder()
+            .accelerator(*keys)
+            .title(*what)
+            .build();
+        group("Canvas").add_shortcut(&sc);
+    }
+    for (_, g) in &groups {
+        section.add_group(g);
+    }
+    let w = gtk::ShortcutsWindow::builder().modal(true).build();
+    w.add_section(&section);
+    w
+}
+
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Cli {
@@ -129,15 +241,7 @@ pub fn application(
         .build();
     let ui: Rc<RefCell<Option<Rc<Ui>>>> = Rc::default();
     install_app_actions(&app, &ui);
-    for (action, keys) in [
-        ("win.new", &["<Ctrl>n"][..]),
-        ("win.open", &["<Ctrl>o"]),
-        ("win.save", &["<Ctrl>s"]),
-        ("win.save-as", &["<Ctrl><Shift>s"]),
-        ("win.close-project", &["<Ctrl>w"]),
-        ("app.quit", &["<Ctrl>q"]),
-        ("app.preferences", &["<Ctrl>comma"]),
-    ] {
+    for (action, keys, _, _) in SHORTCUTS {
         app.set_accels_for_action(action, keys);
     }
     let project = RefCell::new(project);
@@ -146,6 +250,10 @@ pub fn application(
             u.window.present();
             return;
         }
+        if let Some((_, scheme)) = STYLES.iter().find(|(n, _)| *n == saved_style()) {
+            adw::StyleManager::default().set_color_scheme(*scheme);
+        }
+        gtk::Window::set_default_icon_name(app_icon());
         let u = Ui::build(app, link.clone());
         u.window.present();
         *ui.borrow_mut() = Some(u.clone());
@@ -179,6 +287,17 @@ fn install_app_actions(app: &adw::Application, ui: &Rc<RefCell<Option<Rc<Ui>>>>)
     });
     app.add_action(&about);
 
+    let shortcuts = gio::SimpleAction::new("shortcuts", None);
+    let u = ui.clone();
+    shortcuts.connect_activate(move |_, _| {
+        if let Some(ui) = u.borrow().as_ref() {
+            let w = shortcuts_window();
+            w.set_transient_for(Some(&ui.window));
+            w.present();
+        }
+    });
+    app.add_action(&shortcuts);
+
     let prefs = gio::SimpleAction::new("preferences", None);
     let u = ui.clone();
     prefs.connect_activate(move |_, _| {
@@ -189,10 +308,22 @@ fn install_app_actions(app: &adw::Application, ui: &Rc<RefCell<Option<Rc<Ui>>>>)
     app.add_action(&prefs);
 }
 
+/// The application's icon when it is installed (scripts/install.sh), a theme icon otherwise.
+fn app_icon() -> &'static str {
+    let installed = gtk::gdk::Display::default()
+        .map(|d| gtk::IconTheme::for_display(&d).has_icon(APP_ID))
+        .unwrap_or(false);
+    if installed {
+        APP_ID
+    } else {
+        "network-workgroup"
+    }
+}
+
 pub fn about_dialog() -> adw::AboutDialog {
     adw::AboutDialog::builder()
         .application_name("Marionnet")
-        .application_icon("network-workgroup")
+        .application_icon(app_icon())
         .version(env!("CARGO_PKG_VERSION"))
         .comments("A virtual network laboratory: build networks of Linux machines, routers, switches and hubs, then run them.")
         .website("https://github.com/Mattex125/marionnet-rust")
@@ -202,10 +333,74 @@ pub fn about_dialog() -> adw::AboutDialog {
         .build()
 }
 
+/// Where the GUI keeps its own preferences (the style): `$MARIONNET_GUI_CONFIG`, else
+/// `$XDG_CONFIG_HOME/marionnet-rs/gui.json`, else `~/.config/marionnet-rs/gui.json`.
+fn gui_config() -> PathBuf {
+    if let Ok(p) = std::env::var("MARIONNET_GUI_CONFIG") {
+        return PathBuf::from(p);
+    }
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config")
+        });
+    base.join("marionnet-rs/gui.json")
+}
+
+const STYLES: [(&str, adw::ColorScheme); 3] = [
+    ("system", adw::ColorScheme::Default),
+    ("light", adw::ColorScheme::ForceLight),
+    ("dark", adw::ColorScheme::ForceDark),
+];
+
+/// The style chosen last time (`system`, `light`, `dark`).
+pub fn saved_style() -> String {
+    std::fs::read_to_string(gui_config())
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["style"].as_str().map(String::from))
+        .filter(|s| STYLES.iter().any(|(n, _)| n == s))
+        .unwrap_or_else(|| "system".into())
+}
+
+/// Use a style, and remember it.
+pub fn set_style(style: &str) {
+    if let Some((_, scheme)) = STYLES.iter().find(|(n, _)| *n == style) {
+        adw::StyleManager::default().set_color_scheme(*scheme);
+        let p = gui_config();
+        if let Some(d) = p.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(&p, serde_json::json!({"style": style}).to_string() + "\n");
+    }
+}
+
 /// The oracle's Options menu.
 pub fn preferences_dialog(ui: &Rc<Ui>) -> adw::PreferencesDialog {
     let opts = config::options();
     let page = adw::PreferencesPage::new();
+    let look = adw::PreferencesGroup::builder().title("Appearance").build();
+    let style = adw::ComboRow::builder()
+        .title("Style")
+        .model(&gtk::StringList::new(&[
+            "Follow the system",
+            "Light",
+            "Dark",
+        ]))
+        .selected(
+            STYLES
+                .iter()
+                .position(|(n, _)| *n == saved_style())
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    style.connect_selected_notify(|r| {
+        if let Some((n, _)) = STYLES.get(r.selected() as usize) {
+            set_style(n);
+        }
+    });
+    look.add(&style);
+    page.add(&look);
     let general = adw::PreferencesGroup::builder().title("General").build();
     let debug = adw::SwitchRow::builder()
         .title("Debug mode")

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Marionnet
+GenericName=Virtual Network Laboratory
+Comment=Build networks of Linux machines, routers, switches and hubs, then run them
+Exec=marionnet %f
+Icon=org.marionnet.Marionnet
+Terminal=false
+Categories=Education;Network;Emulator;
+Keywords=network;laboratory;virtual;UML;router;switch;teaching;
+MimeType=application/x-marionnet-project;
+StartupNotify=true
