@@ -1077,15 +1077,23 @@ impl Ui {
         self.report(&r);
     }
 
+    /// Close the current project before leaving it. The window's view of the project may be
+    /// a moment behind the core (a script may just have closed it): a `close` refused because
+    /// no project is open any more is what was wanted. `false`: the close was refused.
+    async fn close_current(&self, policy: &str) -> bool {
+        if !self.project().active {
+            return true;
+        }
+        let r = self.link.request(format!("close{policy}")).await;
+        r["ok"] == true || r["error"] == "no_active_project" || self.report(&r)
+    }
+
     pub async fn open_project(&self, path: &Path) {
         let Some(policy) = self.leave_policy().await else {
             return;
         };
-        if self.project().active {
-            let r = self.link.request(format!("close{policy}")).await;
-            if !self.report(&r) {
-                return;
-            }
+        if !self.close_current(policy).await {
+            return;
         }
         let r = self.link.request(format!("open {}", path.display())).await;
         self.report(&r);
@@ -1124,18 +1132,17 @@ impl Ui {
 
     /// Leave: the project is closed (saved or not, as the user says; its components are
     /// powered off), what the close did not give back is released, and the application ends.
-    pub async fn quit(&self) {
+    /// `false`: the user cancelled, or the close was refused (the application goes on).
+    pub async fn quit(&self) -> bool {
         let Some(policy) = self.leave_policy().await else {
-            return;
+            return false;
         };
-        if self.project().active {
-            let r = self.link.request(format!("close{policy}")).await;
-            if !self.report(&r) {
-                return;
-            }
+        if !self.close_current(policy).await {
+            return false;
         }
         let _ = self.link.with_state(|st| st.close()).await;
         marionnet_core::host::at_exit();
         self.app.quit();
+        true
     }
 }
