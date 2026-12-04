@@ -57,6 +57,15 @@ bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt
 | 4.7 | startup scripts and presets: a GtkSourceView editor (shell highlighting for the guests' scripts) with a snippet library kept as data files (`resources/snippets/`: forwarding, routes, addresses, masquerade, services, host names, the readiness marker of `wait --ready`, a switch VLAN, zebra/RIP/OSPF lines under the oracle's own Quagga templates), and VM templates: a component's settings, scripts and interfaces saved outside any project (`$XDG_DATA_HOME/marionnet/templates`), offered in the dock, applied to a new component with the same verbs. Fix (core): `wait --ready` never answered ready; it now follows the oracle (the guest's marker, newer than its current boot, on a running component) | L2-24 (new, golden from the oracle: `wait --ready`); presets test: snippets reach the scripts and the oracle reads them identically, a template made in one project gives the same component in another; live test: the IPv4 forwarding preset routes between two subnets |
 | 4.9 | polish and release: every action reachable from the keyboard (shortcuts in one table, also shown in a Shortcuts window; the canvas's menu with the Menu key; Enter opens a terminal), every icon-only button named for screen readers, a light/dark/system style preference, the desktop entry, icon and `.mar` MIME type, `scripts/install.sh`, our own `marionnet_telnet.sh`, and the user guide (`USER-GUIDE.md`) | keyboard-access test (57 actions); the whole suite on the three backends |
 
+**Phase 4 is complete (steps 4.0–4.7 and 4.9; 4.8, remote attach, is optional and not
+done): the graphical `marionnet`** draws, edits and runs networks with the core in the same
+process, and passes the same differential suite as the headless server through its own control
+socket. Its tests found and fixed three divergences of the core that no golden covered (the
+reading of the cables' traffic messages, `history-del --except`, `wait --ready`); the two that
+concern the control channel are now pinned by L2-23 and L2-24, recorded from the oracle. At the
+close of Phase 4 the whole suite — L1 22, L2 24, L3 18 — passes on the three backends, the
+oracle, `marionnet-rs` and the GUI: 63/63 each, plus L3-18 skipped on this AMX host.
+
 **Phase 3 is complete: the headless core passes the whole differential suite** — L1 21/21,
 L2 21/21, L3 17/17 (+ L3-18 skipped on this AMX host), two consecutive rounds each, against
 the same goldens as the oracle. Every kind of component runs for real (switches, hubs, clouds,
