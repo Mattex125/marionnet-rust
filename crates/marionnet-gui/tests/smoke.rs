@@ -175,9 +175,19 @@ fn main() {
         glib::spawn_future_local(async move {
             let r = scenario(ui.clone(), d).await;
             *out.borrow_mut() = Some(r);
-            // quitting with unsaved changes, discarded
+            // the project is closed behind the window's back (a script), and the application
+            // quits before the window has seen it: the close it sends is refused ("no project"),
+            // and it must quit all the same
             ui.set_answer(Some("discard"));
-            if let Some(app) = ui.window.application() {
+            ui.link.server().lock().close();
+            if ui.project().active && !ui.quit().await {
+                *out.borrow_mut() = Some(Err(
+                    "quitting gave up after a close refused for want of a project".into(),
+                ));
+                if let Some(app) = ui.window.application() {
+                    app.quit();
+                }
+            } else if let Some(app) = ui.window.application() {
                 app.activate_action("quit", None);
             }
         });
