@@ -971,7 +971,7 @@ impl Ui {
     }
 
     /// A running component takes an interface's change at its next start: now, or later?
-    async fn restart_choice(&self, name: &str) -> &'static str {
+    pub(super) async fn restart_choice(&self, name: &str) -> &'static str {
         let d = adw::AlertDialog::new(
             Some(&format!("Restart {name}?")),
             Some("The change takes effect when the component restarts."),
