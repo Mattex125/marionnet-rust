@@ -30,6 +30,7 @@ pangocairo = "0.22"
 # the startup-script editor (Ubuntu 24.04: GtkSourceView 5.12)
 sourceview5 = { version = "0.11", features = ["v5_12"] }
 async-channel = { workspace = true }
+tempfile = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]

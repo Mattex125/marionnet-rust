@@ -33,6 +33,9 @@ pub struct Table {
     rows: Rc<RefCell<Vec<Row>>>,
     on_edit: Rc<RefCell<Option<EditFn>>>,
     on_menu: Rc<RefCell<Option<MenuFn>>>,
+    /// A cell is being edited: a refresh is skipped (it would rebind the cell and lose the
+    /// text); the edit, once sent, reads the table again.
+    editing: Rc<std::cell::Cell<bool>>,
 }
 
 fn row_of(item: Option<glib::Object>, rows: &RefCell<Vec<Row>>) -> Option<Row> {
@@ -55,18 +58,56 @@ impl Table {
             .build();
         let rows: Rc<RefCell<Vec<Row>>> = Rc::default();
         let on_edit: Rc<RefCell<Option<EditFn>>> = Rc::default();
+        let on_menu: Rc<RefCell<Option<MenuFn>>> = Rc::default();
+        let editing: Rc<std::cell::Cell<bool>> = Rc::default();
         for (col, title) in columns.iter().enumerate() {
             let factory = gtk::SignalListItemFactory::new();
-            let (r2, e2) = (rows.clone(), on_edit.clone());
+            let (r2, e2, m2, sel2, ed2, view2) = (
+                rows.clone(),
+                on_edit.clone(),
+                on_menu.clone(),
+                selection.clone(),
+                editing.clone(),
+                view.downgrade(),
+            );
             factory.connect_setup(move |_, item| {
                 let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
                     return;
                 };
-                let label = gtk::EditableLabel::new("");
+                let label = gtk::EditableLabel::builder().hexpand(true).build();
                 label.set_editable(false);
+                // a secondary click: the menu of THIS row (selected first)
+                let click = gtk::GestureClick::builder().button(3).build();
+                let (weak, rows, menu, sel, view) = (
+                    item.downgrade(),
+                    r2.clone(),
+                    m2.clone(),
+                    sel2.clone(),
+                    view2.clone(),
+                );
+                click.connect_pressed(move |g, _, x, y| {
+                    let Some(item) = weak.upgrade() else { return };
+                    let Some(row) = row_of(item.item(), &rows) else {
+                        return;
+                    };
+                    sel.set_selected(item.position());
+                    let (Some(w), Some(view)) = (g.widget(), view.upgrade()) else {
+                        return;
+                    };
+                    let p = w
+                        .compute_point(&view, &gtk::graphene::Point::new(x as f32, y as f32))
+                        .map(|p| (f64::from(p.x()), f64::from(p.y())))
+                        .unwrap_or((x, y));
+                    let menu = menu.clone();
+                    if let Some(f) = &*menu.borrow() {
+                        f(&row, p.0, p.1);
+                    };
+                });
+                label.add_controller(click);
                 let weak = item.downgrade();
-                let (rows, edit) = (r2.clone(), e2.clone());
+                let (rows, edit, editing) = (r2.clone(), e2.clone(), ed2.clone());
                 label.connect_editing_notify(move |l| {
+                    editing.set(l.is_editing());
                     if l.is_editing() {
                         return;
                     }
@@ -112,28 +153,16 @@ impl Table {
             .vexpand(true)
             .hexpand(true)
             .build();
-        let t = Rc::new(Table {
+        Rc::new(Table {
             root,
             view,
             store,
             selection,
             rows,
             on_edit,
-            on_menu: Rc::default(),
-        });
-        // a secondary click: the menu of the row under the pointer
-        let click = gtk::GestureClick::builder().button(3).build();
-        let weak = Rc::downgrade(&t);
-        click.connect_pressed(move |_, _, x, y| {
-            let Some(t) = weak.upgrade() else { return };
-            let Some(row) = t.selected() else { return };
-            let menu = t.on_menu.clone();
-            if let Some(f) = &*menu.borrow() {
-                f(&row, x, y);
-            };
-        });
-        t.view.add_controller(click);
-        t
+            on_menu,
+            editing,
+        })
     }
 
     pub fn on_edit(&self, f: impl Fn(&Row, usize, String) + 'static) {
@@ -146,6 +175,12 @@ impl Table {
 
     /// Show `rows`, keeping the selection on the same row (same key) when it is still there.
     pub fn set_rows(&self, rows: Vec<Row>) {
+        if *self.rows.borrow() == rows {
+            return; // nothing changed: the cells stay as they are
+        }
+        if self.editing.get() {
+            return;
+        }
         let selected_key = self.selected().map(|r| r.key);
         *self.rows.borrow_mut() = rows;
         let n = self.rows.borrow().len();

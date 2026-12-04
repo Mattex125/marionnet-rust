@@ -564,8 +564,8 @@ impl Ui {
                 }
             }
             Event::NodeState { name, .. } if self.inspector.target().as_deref() == Some(&name) => {
-                // its actions and its state line follow
-                self.reinspect();
+                // its actions and its state line follow (not its editors)
+                self.refresh_inspector_state();
                 self.schedule_refresh();
             }
             _ => self.schedule_refresh(),

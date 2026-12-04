@@ -57,6 +57,9 @@ pub struct Model {
     pub defective: BTreeSet<(String, String)>,
     /// Cables that carried traffic a moment ago (their LEDs flash).
     pub flashing: BTreeSet<String>,
+    /// Names expected in the next scenes (new name → old one; a new component: its own
+    /// name): they stay selected meanwhile, and a renamed component keeps its place.
+    pub renamed: BTreeMap<String, String>,
     pub active: bool,
 }
 
@@ -112,6 +115,7 @@ impl Default for Model {
             addresses: BTreeMap::new(),
             defective: BTreeSet::new(),
             flashing: BTreeSet::new(),
+            renamed: BTreeMap::new(),
             active: false,
         }
     }
@@ -156,7 +160,8 @@ impl Model {
             .map(|n| {
                 let pos = saved
                     .and_then(|s| s.get(&n.name).copied())
-                    .or_else(|| old.get(&n.name).copied());
+                    .or_else(|| old.get(&n.name).copied())
+                    .or_else(|| self.renamed.get(&n.name).and_then(|o| old.get(o).copied()));
                 VNode {
                     name: n.name.clone(),
                     kind: n.kind,
@@ -181,9 +186,17 @@ impl Model {
             self.labels = Labels::default();
         }
         let names: BTreeSet<&str> = self.nodes.iter().map(|n| n.name.as_str()).collect();
-        self.selection.retain(|s| names.contains(s.as_str()));
+        let cables: BTreeSet<&str> = self.cables.iter().map(|c| c.name.as_str()).collect();
+        // a renaming the scene shows is done
+        self.renamed
+            .retain(|new, _| !names.contains(new.as_str()) && !cables.contains(new.as_str()));
+        // the new name of a renaming under way stays selected: a scene read before the
+        // renaming does not know it yet
+        let renamed = &self.renamed;
+        self.selection
+            .retain(|s| names.contains(s.as_str()) || renamed.contains_key(s));
         if let Some(c) = &self.selected_cable {
-            if !self.cables.iter().any(|x| &x.name == c) {
+            if !cables.contains(c.as_str()) && !self.renamed.contains_key(c) {
                 self.selected_cable = None;
             }
         }
@@ -666,6 +679,25 @@ mod tests {
         let mut m = Model::default();
         m.apply(&s, true);
         assert_eq!(m.leds(&k), (Led::Green, Led::Amber));
+    }
+
+    #[test]
+    fn a_renamed_component_keeps_its_place() {
+        let mut m = Model::default();
+        m.apply(&scene(&["a", "b"]), true);
+        m.place(
+            &HashMap::from([("a".into(), (0.0, 0.0)), ("b".into(), (40.0, 0.0))]),
+            false,
+        );
+        let at = m.node("a").unwrap().pos;
+        m.renamed.insert("z".into(), "a".into());
+        // a scene read before the renaming: the new name stays selected
+        m.selection = BTreeSet::from(["z".to_string()]);
+        m.apply(&scene(&["a", "b"]), false);
+        assert!(m.selection.contains("z"));
+        m.apply(&scene(&["z", "b"]), false);
+        assert_eq!(m.node("z").map(|n| (n.pos, n.placed)), Some((at, true)));
+        assert!(m.renamed.is_empty() && m.selection.contains("z"));
     }
 
     #[test]

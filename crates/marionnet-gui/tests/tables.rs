@@ -83,10 +83,24 @@ async fn states(ui: &Ui) -> Result<BTreeSet<(String, String)>, String> {
     Ok(s)
 }
 
+/// Open with the verb, and wait until the window shows it (its project actions are enabled
+/// then: before, an activation is ignored, as a click on a greyed-out entry).
 async fn open(ui: &Ui, p: &Path) -> R {
     ok(ui, "close --no-save").await.ok();
     ok(ui, &format!("open {}", p.display())).await?;
-    Ok(())
+    shown(ui, p).await
+}
+
+async fn shown(ui: &Ui, p: &Path) -> R {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(15) {
+        let v = ui.project();
+        if v.active && v.file.as_deref() == Some(p) {
+            return Ok(());
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    Err(format!("the window never showed {}", p.display()))
 }
 
 async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
@@ -283,21 +297,22 @@ async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
         .find(|(n, _)| n == "m1")
         .ok_or("no state")?
         .1;
-    let verb = ui.link.request(format!("history-export {any} v1")).await;
+    // a name the core refuses (a variant name begins with a letter): nothing is written into
+    // the installed images, and the menu must answer what the verb answers
+    let verb = ui.link.request(format!("history-export {any} 1bad")).await;
+    if verb["ok"] == true {
+        return Err(format!("export: the verb accepted 1bad: {verb}"));
+    }
     let before = ui.toasts_shown().len();
-    act(&ui, "win.history-action", &format!("export:v1 {any}"));
+    act(&ui, "win.history-action", &format!("export:1bad {any}"));
     until_async("the export's answer", || {
         let ui = ui.clone();
         async move { ui.toasts_shown().len() > before }
     })
     .await?;
     let shown = ui.toasts_shown().last().cloned().unwrap_or_default();
-    let expected = if verb["ok"] == true {
-        "The variant has been exported".to_string()
-    } else {
-        verb["detail"].as_str().unwrap_or_default().to_string()
-    };
-    if verb["ok"] != true && shown != expected {
+    let expected = verb["detail"].as_str().unwrap_or_default().to_string();
+    if shown != expected {
         return Err(format!(
             "export: the menu said {shown:?}, the verb {expected:?}"
         ));
@@ -309,6 +324,7 @@ async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
 async fn documents(ui: Rc<Ui>, dir: PathBuf) -> R {
     let p = dir.join("docs.mar");
     ok(&ui, &format!("new {}", p.display())).await?;
+    shown(&ui, &p).await?;
     let note = dir.join("lab-notes.txt");
     std::fs::write(&note, "Ping m2 from m1.\n").map_err(|e| e.to_string())?;
     act(&ui, "win.document-import-at", &note.display().to_string());

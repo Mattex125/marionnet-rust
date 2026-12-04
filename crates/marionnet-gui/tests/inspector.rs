@@ -182,6 +182,17 @@ async fn one_kind(ui: &Rc<Ui>, kind: &str) -> R {
     if a != b {
         return Err(format!("{kind}: the inspector wrote {a}, the verbs {b}"));
     }
+    // an emptied label (not a request line: the empty value goes through)
+    inspect(ui, "A", false).await?;
+    ui.inspector_edit("label", "").await;
+    let label = ok(ui, "get A label").await?["fields"]["label"].clone();
+    if label != "" || ui.inspector_error("label").is_some() {
+        return Err(format!(
+            "{kind}: the label was not emptied: {label} {:?}",
+            ui.inspector_error("label")
+        ));
+    }
+    inspect(ui, "A", false).await?;
     // the name, last
     ui.inspector_edit("name", "A2").await;
     until("renamed A2", || ui.inspector_ready("A2")).await?;

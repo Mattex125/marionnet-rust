@@ -51,8 +51,14 @@ pub struct Tables {
     pub defects: Rc<Table>,
     pub history: Rc<Table>,
     pub documents: Rc<Table>,
-    filter: gtk::DropDown,
+    /// The filter of each page it applies to (interfaces, defects, snapshots): one choice,
+    /// shown on the three.
+    filters: Vec<gtk::DropDown>,
     filter_names: std::cell::RefCell<Vec<String>>,
+    /// The component shown, by name (`None`: all of them).
+    filter_name: std::cell::RefCell<Option<String>>,
+    /// The filters are being updated by the program, not by a person.
+    syncing: std::cell::Cell<bool>,
 }
 
 fn page(table: &Table, top: Option<&gtk::Widget>) -> gtk::Box {
@@ -88,13 +94,22 @@ impl Tables {
         let defects = Table::new(&cols);
         let history = Table::new(&HISTORY);
         let documents = Table::new(&DOCUMENTS);
-        let filter = gtk::DropDown::from_strings(&["All components"]);
-        filter.set_tooltip_text(Some("Show the rows of one component"));
-
-        let ifc_bar = toolbar();
-        ifc_bar.append(&gtk::Label::new(Some("Show")));
-        ifc_bar.append(&filter);
-        let hist_bar = toolbar();
+        let filters: Vec<gtk::DropDown> = (0..3)
+            .map(|_| {
+                let f = gtk::DropDown::from_strings(&["All components"]);
+                f.set_tooltip_text(Some("Show the rows of one component"));
+                f
+            })
+            .collect();
+        let bar_with_filter = |f: &gtk::DropDown| {
+            let b = toolbar();
+            b.append(&gtk::Label::new(Some("Show")));
+            b.append(f);
+            b
+        };
+        let ifc_bar = bar_with_filter(&filters[0]);
+        let def_bar = bar_with_filter(&filters[1]);
+        let hist_bar = bar_with_filter(&filters[2]);
         let actions = gtk::MenuButton::builder()
             .label("Snapshot Actions")
             .tooltip_text("What to do with the selected snapshot")
@@ -124,7 +139,7 @@ impl Tables {
                 "defects",
                 "Defects",
                 "network-error-symbolic",
-                page(&defects, None).upcast(),
+                page(&defects, Some(def_bar.upcast_ref())).upcast(),
             ),
             (
                 "snapshots",
@@ -144,8 +159,10 @@ impl Tables {
             defects,
             history,
             documents,
-            filter,
+            filters,
             filter_names: Default::default(),
+            filter_name: Default::default(),
+            syncing: Default::default(),
         };
         actions.set_menu_model(Some(&history_menu()));
         (t, pages)
@@ -155,14 +172,28 @@ impl Tables {
 impl Tables {
     /// Show the rows of one component (`""`: every component); read again to see it.
     pub fn select_filter(&self, name: &str) {
-        let i = self
-            .filter_names
-            .borrow()
-            .iter()
-            .position(|n| n == name)
-            .map(|i| i as u32 + 1)
-            .unwrap_or(0);
-        self.filter.set_selected(i);
+        *self.filter_name.borrow_mut() = (!name.is_empty()).then(|| name.to_string());
+        self.show_filter();
+    }
+
+    /// Put the chosen component in the three filters (by name; gone: every component).
+    fn show_filter(&self) {
+        let names = self.filter_names.borrow();
+        let wanted = self.filter_name.borrow().clone();
+        let i = match wanted.and_then(|w| names.iter().position(|n| *n == w)) {
+            Some(i) => i as u32 + 1,
+            None => {
+                *self.filter_name.borrow_mut() = None;
+                0
+            }
+        };
+        self.syncing.set(true);
+        for f in &self.filters {
+            if f.selected() != i {
+                f.set_selected(i);
+            }
+        }
+        self.syncing.set(false);
     }
 }
 
@@ -406,7 +437,7 @@ impl Ui {
             glib::spawn_future_local(async move {
                 let r = ui
                     .link
-                    .request(format!("history-set {cow} comment {text}"))
+                    .request(format!("history-set {cow} comment -- {text}"))
                     .await;
                 ui.report(&r);
                 ui.refresh_tables();
@@ -425,12 +456,22 @@ impl Ui {
             });
             pop.popup();
         });
-        let ui = Rc::downgrade(self);
-        t.filter.connect_selected_notify(move |_| {
-            if let Some(ui) = ui.upgrade() {
+        for f in &t.filters {
+            let ui = Rc::downgrade(self);
+            f.connect_selected_notify(move |f| {
+                let Some(ui) = ui.upgrade() else { return };
+                if ui.tables.syncing.get() {
+                    return;
+                }
+                let name = match f.selected() {
+                    0 | gtk::INVALID_LIST_POSITION => None,
+                    i => ui.tables.filter_names.borrow().get(i as usize - 1).cloned(),
+                };
+                *ui.tables.filter_name.borrow_mut() = name;
+                ui.tables.show_filter();
                 ui.refresh_tables();
-            }
-        });
+            });
+        }
 
         // actions
         let string = Some(glib::VariantTy::STRING);
@@ -647,17 +688,15 @@ impl Ui {
             let mut shown = vec!["All components".to_string()];
             shown.extend(names.iter().cloned());
             let strs: Vec<&str> = shown.iter().map(String::as_str).collect();
-            let keep = t.filter.selected();
-            t.filter.set_model(Some(&gtk::StringList::new(&strs)));
-            if (keep as usize) <= names.len() {
-                t.filter.set_selected(keep);
+            t.syncing.set(true);
+            for f in &t.filters {
+                f.set_model(Some(&gtk::StringList::new(&strs)));
             }
+            t.syncing.set(false);
             *t.filter_names.borrow_mut() = names.clone();
+            t.show_filter();
         }
-        let only: Option<String> = match t.filter.selected() {
-            0 | gtk::INVALID_LIST_POSITION => None,
-            i => names.get(i as usize - 1).cloned(),
-        };
+        let only: Option<String> = t.filter_name.borrow().clone();
         let keep = |rows: Vec<Row>| -> Vec<Row> {
             match &only {
                 None => rows,

@@ -184,6 +184,7 @@ impl Ui {
             .await
             .unwrap_or_else(|| (json!({"ok": false}), String::new()));
         if self.report(&r.0) {
+            self.canvas.expect_rename(&r.1, &r.1, true);
             self.canvas.select(&[r.1.as_str()]);
         }
     }

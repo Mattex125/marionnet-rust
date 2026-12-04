@@ -1241,9 +1241,6 @@ fn l2_22(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
-// L2-23 — deleting snapshots: `history-del` of one state, and `--except` (every state of the
-// component but this one and its root, `treeview_history.ml`, delete_states_except_this);
-// the children of a deleted state are lifted up (`Forest.filter`). Added for Phase 4 (the
 // L2-24 — `wait --ready`: the guest says it is ready by writing <hostfs>/marionnet-guest-ready
 // (a scenario writes it from its startup script; here the test writes it, the fake kernel
 // boots nothing). Counted only on a running component, and only if newer than the current
@@ -1299,6 +1296,9 @@ fn l2_24(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L2-23 — deleting snapshots: `history-del` of one state, and `--except` (every state of the
+// component but this one and its root, `treeview_history.ml`, delete_states_except_this);
+// the children of a deleted state are lifted up (`Forest.filter`). Added for Phase 4 (the
 // GUI's snapshot menu is these verbs).
 fn history_chain(s: &Session) -> Result<Vec<(usize, String)>, Fault> {
     fn walk(rows: &Value, depth: usize, out: &mut Vec<(usize, String)>) {
