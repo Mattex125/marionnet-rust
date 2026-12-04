@@ -11,6 +11,7 @@
 
 mod edit;
 mod inspector;
+mod presets;
 pub use inspector::validate;
 mod sim;
 mod tables;
@@ -53,6 +54,8 @@ pub struct Ui {
     /// The tables of the other views.
     pub tables: tables::Tables,
     views: adw::ViewStack,
+    /// The templates of the dock.
+    templates_box: gtk::Box,
     /// The canvas, and the inspector beside it.
     split: adw::OverlaySplitView,
     project_label: gtk::Label,
@@ -282,7 +285,8 @@ impl Ui {
         overlay.set_child(Some(&canvas.area));
         overlay.add_overlay(&canvas_toolbar());
         let page = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        page.append(&edit::dock());
+        let (dock, templates_box) = edit::dock();
+        page.append(&dock);
         page.append(&gtk::Separator::new(gtk::Orientation::Vertical));
         page.append(&overlay);
         let inspector = inspector::Inspector::new();
@@ -374,6 +378,7 @@ impl Ui {
             split,
             tables,
             views: stack.clone(),
+            templates_box,
             project_label,
             project: RefCell::default(),
             scene: RefCell::default(),
@@ -390,6 +395,7 @@ impl Ui {
         ui.install_simulation();
         ui.install_inspector();
         ui.install_tables();
+        ui.install_templates();
         let weak = Rc::downgrade(&ui);
         ui.views.connect_visible_child_name_notify(move |_| {
             if let Some(ui) = weak.upgrade() {

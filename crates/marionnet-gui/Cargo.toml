@@ -27,6 +27,8 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 cairo-rs = { version = "0.22", features = ["png", "svg"] }
 # text on the canvas (font fallback, any script)
 pangocairo = "0.22"
+# the startup-script editor (Ubuntu 24.04: GtkSourceView 5.12)
+sourceview5 = { version = "0.11", features = ["v5_12"] }
 async-channel = { workspace = true }
 serde_json = { workspace = true }
 
@@ -58,4 +60,8 @@ harness = false
 
 [[test]]
 name = "tables"
+harness = false
+
+[[test]]
+name = "presets"
 harness = false

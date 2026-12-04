@@ -9,5 +9,7 @@ pub mod app;
 pub mod canvas;
 pub mod link;
 pub mod scene;
+pub mod snippets;
 pub mod table;
+pub mod templates;
 pub mod ui;

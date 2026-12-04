@@ -26,7 +26,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4 and libadwaita (the GUI crate is part of the workspace)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -61,7 +61,7 @@ jobs:
           name: l1-report
           path: results/
 
-  # The GUI under Xvfb: its tests (window, actions, events, canvas, editing, inspector, tables), then L1 through the control
+  # The GUI under Xvfb: its tests (window, actions, events, canvas, editing, inspector, tables, presets), then L1 through the control
   # socket the GUI session serves, with the same goldens.
   gui:
     needs: lint-and-test
@@ -73,7 +73,7 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4, libadwaita, Xvfb, Graphviz
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev xvfb fonts-cantarell graphviz
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb fonts-cantarell graphviz
       - name: Build
         run: cargo build --release
       - name: Image skeleton (names and configuration files of the published images)
@@ -91,6 +91,7 @@ jobs:
           xvfb-run -a cargo test --release -p marionnet-gui --test editing
           xvfb-run -a cargo test --release -p marionnet-gui --test inspector
           xvfb-run -a cargo test --release -p marionnet-gui --test tables
+          xvfb-run -a cargo test --release -p marionnet-gui --test presets
       - name: L1 on the GUI backend, twice
         run: |
           sudo env "PATH=$PATH" \

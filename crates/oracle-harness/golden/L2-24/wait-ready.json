@@ -1,0 +1,51 @@
+{
+  "never_started": {
+    "ok": false,
+    "error": "timeout",
+    "ready": null,
+    "line": null,
+    "detail": "\"m1\" has not been started since this project was opened (it is \"off\", and its hostfs directory holds no boot_parameters), hence nothing could have written marionnet-guest-ready (<t>s waited)"
+  },
+  "no_marker": {
+    "ok": false,
+    "error": "timeout",
+    "ready": null,
+    "line": null,
+    "detail": "\"m1\" wrote no marionnet-guest-ready in its hostfs directory after <t>s: the guest may still be booting, or its startup configuration may be disabled, or may simply not write the marker (see rc-get, and § 4.7)"
+  },
+  "ready": {
+    "ok": true,
+    "error": null,
+    "ready": true,
+    "line": "step 3 done",
+    "detail": null
+  },
+  "stopped": {
+    "ok": false,
+    "error": "timeout",
+    "ready": null,
+    "line": null,
+    "detail": "\"m1\" is \"off\", not \"on\": --ready reports on the guest of a RUNNING component, and what a stopped one left in its hostfs directory says nothing about a boot under way. Start it (and remember that start answers before the startup is done) (<t>s waited)"
+  },
+  "stale_marker": {
+    "ok": false,
+    "error": "timeout",
+    "ready": null,
+    "line": null,
+    "detail": "\"m1\" has a marionnet-guest-ready, but it was written <t>s *before* its current boot: it was left by a previous run and is ignored (<t>s waited)"
+  },
+  "switch": {
+    "ok": false,
+    "error": "bad_argument",
+    "ready": null,
+    "line": null,
+    "detail": "\"s1\" runs no guest system of its own, hence has no hostfs directory: --ready applies to a machine or a router; use --state to wait for the state Marionnet knows"
+  },
+  "unknown": {
+    "ok": false,
+    "error": "unknown_node",
+    "ready": null,
+    "line": null,
+    "detail": "no component named \"ghost\""
+  }
+}

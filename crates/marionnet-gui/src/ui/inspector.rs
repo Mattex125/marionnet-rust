@@ -926,14 +926,39 @@ impl Ui {
     }
 
     fn edit_script(self: &Rc<Self>, key: String, title: String, cell: Rc<RefCell<(bool, String)>>) {
-        let view = gtk::TextView::builder()
+        use sourceview5::prelude::*;
+        let kind = self
+            .inspector
+            .loaded
+            .borrow()
+            .as_ref()
+            .map(|l| l.kind.clone())
+            .unwrap_or_default();
+        let buffer = sourceview5::Buffer::new(None);
+        // a shell script for a guest, VDE commands or a Quagga file otherwise
+        if key.starts_with("rc_config") && kind != "switch" {
+            if let Some(lang) = sourceview5::LanguageManager::default().language("sh") {
+                buffer.set_language(Some(&lang));
+            }
+        }
+        let scheme = if adw::StyleManager::default().is_dark() {
+            "Adwaita-dark"
+        } else {
+            "Adwaita"
+        };
+        if let Some(sc) = sourceview5::StyleSchemeManager::default().scheme(scheme) {
+            buffer.set_style_scheme(Some(&sc));
+        }
+        buffer.set_text(&cell.borrow().1);
+        let view = sourceview5::View::builder()
+            .buffer(&buffer)
             .monospace(true)
-            .wrap_mode(gtk::WrapMode::None)
+            .show_line_numbers(true)
+            .highlight_current_line(true)
+            .auto_indent(true)
             .top_margin(6)
             .bottom_margin(6)
-            .left_margin(6)
             .build();
-        view.buffer().set_text(&cell.borrow().1);
         let enabled = gtk::Switch::builder()
             .active(cell.borrow().0)
             .valign(gtk::Align::Center)
@@ -941,6 +966,36 @@ impl Ui {
         let head = gtk::Box::builder().spacing(8).build();
         head.append(&gtk::Label::new(Some("Run it")));
         head.append(&enabled);
+        // the snippets that fit this field
+        let snippets = crate::snippets::for_field(&kind, &key);
+        if !snippets.is_empty() {
+            let list = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(2)
+                .build();
+            let pop = gtk::Popover::builder().child(&list).build();
+            for sn in snippets {
+                let b = gtk::Button::builder()
+                    .label(&sn.title)
+                    .css_classes(["flat"])
+                    .build();
+                let (buf, pop2) = (buffer.clone(), pop.clone());
+                b.connect_clicked(move |_| {
+                    let now = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+                    buf.set_text(&crate::snippets::insert(&now, &sn));
+                    pop2.popdown();
+                });
+                list.append(&b);
+            }
+            let spacer = gtk::Box::builder().hexpand(true).build();
+            head.append(&spacer);
+            head.append(
+                &gtk::MenuButton::builder()
+                    .label("Insert Snippet")
+                    .popover(&pop)
+                    .build(),
+            );
+        }
         let body = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
@@ -949,8 +1004,8 @@ impl Ui {
         body.append(
             &gtk::ScrolledWindow::builder()
                 .child(&view)
-                .min_content_height(260)
-                .min_content_width(460)
+                .min_content_height(300)
+                .min_content_width(520)
                 .build(),
         );
         let d = adw::AlertDialog::new(Some(&title), None);
@@ -963,11 +1018,22 @@ impl Ui {
             if d.choose_future(Some(&ui.window)).await != "save" {
                 return;
             }
-            let b = view.buffer();
-            let text = b.text(&b.start_iter(), &b.end_iter(), false).to_string();
+            let text = buffer
+                .text(&buffer.start_iter(), &buffer.end_iter(), false)
+                .to_string();
             *cell.borrow_mut() = (enabled.is_active(), text.clone());
             ui.apply_edit(key, text).await;
         });
+    }
+
+    /// Insert a snippet into a script, as the editor's menu does, and save it (tests).
+    pub async fn inspector_insert_snippet(self: &Rc<Self>, key: &str, id: &str) {
+        let Some(sn) = crate::snippets::by_id(id) else {
+            return;
+        };
+        let now = self.inspector_value(key).unwrap_or_default();
+        self.inspector_edit(key, &crate::snippets::insert(&now, &sn))
+            .await;
     }
 
     /// A running component takes an interface's change at its next start: now, or later?

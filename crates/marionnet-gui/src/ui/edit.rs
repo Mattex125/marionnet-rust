@@ -31,7 +31,7 @@ pub fn suggest(net: &Network, prefix: &str) -> String {
 }
 
 /// `add`, then the new component's position, in one job: the reply, and the name.
-fn add_job(s: &Server, kind: &str, at: (f64, f64)) -> (Value, String) {
+pub(super) fn add_job(s: &Server, kind: &str, at: (f64, f64)) -> (Value, String) {
     let Some(d) = registry::by_key(kind) else {
         return (
             serde_json::json!({"ok": false, "detail": format!("no kind of component named {kind}")}),
@@ -167,7 +167,7 @@ fn kind_icon(kind: marionnet_core::model::Kind) -> gtk::DrawingArea {
 
 /// The dock: the kinds of the registry, by category. A click adds one in the middle of the
 /// view, a drag puts it where it is dropped.
-pub fn dock() -> gtk::ScrolledWindow {
+pub fn dock() -> (gtk::ScrolledWindow, gtk::Box) {
     let col = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(2)
@@ -233,11 +233,18 @@ pub fn dock() -> gtk::ScrolledWindow {
     row.append(&gtk::Label::new(Some("Cable")));
     cable.set_child(Some(&row));
     col.append(&cable);
-    gtk::ScrolledWindow::builder()
+    let templates = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .visible(false)
+        .build();
+    col.append(&templates);
+    let scrolled = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(&col)
         .width_request(180)
-        .build()
+        .build();
+    (scrolled, templates)
 }
 
 impl Ui {
@@ -334,7 +341,7 @@ impl Ui {
     }
 
     /// Near `p`, a place no component takes.
-    fn free_spot_near(&self, p: (f64, f64)) -> (f64, f64) {
+    pub(super) fn free_spot_near(&self, p: (f64, f64)) -> (f64, f64) {
         let m = self.canvas.model();
         let taken = |q: (f64, f64)| {
             m.nodes.iter().any(|n| {
