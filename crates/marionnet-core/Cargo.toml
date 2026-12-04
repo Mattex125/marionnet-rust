@@ -27,5 +27,7 @@ path = "src/bin/marionnet_uml_port_helper.rs"
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tar = { workspace = true }
+flate2 = { workspace = true }
 proptest = { workspace = true }
 libc = "0.2"
