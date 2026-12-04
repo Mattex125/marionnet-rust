@@ -28,6 +28,13 @@ pub struct View {
     pub cy: f64,
 }
 
+impl View {
+    /// A zoom above zero and a finite centre: anything else would make nothing visible.
+    pub fn is_valid(&self) -> bool {
+        self.zoom.is_finite() && self.zoom > 0.0 && self.cx.is_finite() && self.cy.is_finite()
+    }
+}
+
 /// What is written next to the cables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Labels {
@@ -70,7 +77,7 @@ impl Layout {
                 view.get("cx").and_then(num),
                 view.get("cy").and_then(num),
             ) {
-                l.view = Some(View { zoom, cx, cy });
+                l.view = Some(View { zoom, cx, cy }).filter(View::is_valid);
             }
         }
         if let Some(lb) = v.get("labels") {
@@ -100,7 +107,12 @@ impl Layout {
         serde_json::to_string_pretty(&v).unwrap_or_default() + "\n"
     }
 
+    /// A finite position; anything else is ignored (it could not be drawn, and JSON has no
+    /// way to write it).
     pub fn set_position(&mut self, name: &str, x: f64, y: f64) {
+        if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
         self.nodes.insert(name.to_string(), (x, y));
         self.modified = true;
     }

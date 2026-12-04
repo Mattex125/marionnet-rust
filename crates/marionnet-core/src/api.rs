@@ -23,9 +23,10 @@ fn layout_mut(st: &mut State) -> &mut Layout {
     st.net.layout.get_or_insert_with(Layout::default)
 }
 
-/// Move a component (the project then has unsaved changes).
+/// Move a component (the project then has unsaved changes). A position that is not a finite
+/// pair of numbers is ignored.
 pub fn set_position(st: &mut State, name: &str, x: f64, y: f64) {
-    if st.net.node_index(name).is_none() {
+    if st.net.node_index(name).is_none() || !(x.is_finite() && y.is_finite()) {
         return;
     }
     layout_mut(st).set_position(name, x, y);
@@ -52,6 +53,9 @@ pub fn set_positions(st: &mut State, positions: &[(String, f64, f64)]) {
 /// The view is remembered with the positions, without making the project unsaved (as a
 /// scroll does not, in an editor).
 pub fn set_view(st: &mut State, view: View) {
+    if !view.is_valid() {
+        return;
+    }
     let l = layout_mut(st);
     if l.view != Some(view) {
         l.view = Some(view);

@@ -671,10 +671,12 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "base64",
+ "flate2",
  "libc",
  "proptest",
  "regex",
  "serde_json",
+ "tar",
  "tempfile",
  "thiserror",
 ]
