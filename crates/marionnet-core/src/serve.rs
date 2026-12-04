@@ -168,23 +168,46 @@ pub fn bind(path: &Path) -> Result<UnixListener, String> {
     Ok(listener)
 }
 
-/// Accept connections for ever (each in its own thread).
+/// A session slot, if one is free or frees itself within `grace`: a client that sends its
+/// requests one connection after the other has closed the previous ones, but their threads
+/// may not have seen it yet on a loaded host; those slots are about to be given back.
+fn enter(sessions: &AtomicUsize, grace: std::time::Duration) -> bool {
+    let t0 = std::time::Instant::now();
+    loop {
+        let n = sessions.load(Ordering::SeqCst);
+        if n < MAX_SESSIONS {
+            if sessions
+                .compare_exchange(n, n + 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return true;
+            }
+            continue;
+        }
+        if t0.elapsed() >= grace {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Accept connections for ever (each in its own thread). At most 8 sessions at a time, as
+/// the oracle; a ninth gets its refusal (after a short grace for a slot being given back).
 pub fn serve(server: Arc<Server>, listener: UnixListener) {
     let sessions = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
         let Ok(mut stream) = conn else { continue };
-        if sessions.fetch_add(1, Ordering::SeqCst) >= MAX_SESSIONS {
-            sessions.fetch_sub(1, Ordering::SeqCst);
-            let _ = stream.write_all(
-                format!(
-                    "{{\"ok\":false,\"error\":\"internal\",\"detail\":\"too many concurrent control sessions (max {MAX_SESSIONS})\"}}\n"
-                )
-                .as_bytes(),
-            );
-            continue;
-        }
         let (server, sessions) = (server.clone(), sessions.clone());
         std::thread::spawn(move || {
+            if !enter(&sessions, std::time::Duration::from_secs(2)) {
+                let _ = stream.write_all(
+                    format!(
+                        "{{\"ok\":false,\"error\":\"internal\",\"detail\":\"too many concurrent control sessions (max {MAX_SESSIONS})\"}}\n"
+                    )
+                    .as_bytes(),
+                );
+                return;
+            }
             session(server, stream);
             sessions.fetch_sub(1, Ordering::SeqCst);
         });
@@ -223,4 +246,26 @@ pub fn quit(server: &Server) -> ! {
     }
     crate::host::at_exit();
     std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_slot_given_back_soon_is_waited_for_a_ninth_session_is_refused() {
+        let n = Arc::new(AtomicUsize::new(MAX_SESSIONS));
+        let n2 = n.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            n2.fetch_sub(1, Ordering::SeqCst);
+        });
+        assert!(enter(&n, Duration::from_secs(2)));
+        t.join().unwrap();
+        assert_eq!(n.load(Ordering::SeqCst), MAX_SESSIONS);
+        let t0 = Instant::now();
+        assert!(!enter(&n, Duration::from_millis(200)));
+        assert!(t0.elapsed() >= Duration::from_millis(200));
+    }
 }
