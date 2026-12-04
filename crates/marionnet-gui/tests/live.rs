@@ -182,6 +182,32 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
     })
     .await?;
     eprintln!("live: stopped, LEDs red");
+
+    // the snapshots' menu: start m1 in its most recent state
+    let cow = ui
+        .link
+        .read_state(|st| st.net.history_most_recent("m1").map(|r| r.str("File name")))
+        .await
+        .flatten()
+        .ok_or("m1 has no state")?;
+    act(&ui, "win.history-action", Some(&format!("start {cow}")));
+    until("m1 started in its state", 240, || {
+        ui.canvas
+            .model()
+            .node("m1")
+            .is_some_and(|n| n.state == DevState::On)
+    })
+    .await
+    .map_err(|e| format!("{e} (toasts {:?})", ui.toasts_shown().last()))?;
+    ok(&ui, "poweroff m1").await?;
+    until("m1 off", 120, || {
+        ui.canvas
+            .model()
+            .node("m1")
+            .is_some_and(|n| n.state != DevState::On)
+    })
+    .await?;
+    eprintln!("live: started in a state from the snapshots' menu");
     Ok(())
 }
 

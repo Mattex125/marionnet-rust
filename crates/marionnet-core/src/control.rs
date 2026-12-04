@@ -3304,13 +3304,21 @@ fn remove_history_state(net: &mut Network, id: &str, name: &str, except: bool) {
     let dir = net.states_dir();
     let id = id.to_string();
     let name = name.to_string();
+    // `delete_states_except_this`: every state of the component but this one and its root
+    // (`ListExtra.substract row_ids [root_id; row_id]`, treeview_history.ml), L2-23
+    let root = net
+        .history
+        .all_rows()
+        .iter()
+        .find(|r| r.name() == Some(name.as_str()))
+        .map(|r| r.id.clone());
     let victims: Vec<String> = net
         .history
         .all_rows()
         .iter()
         .filter(|r| {
             if except {
-                r.name() == Some(name.as_str()) && r.id != id
+                r.name() == Some(name.as_str()) && r.id != id && Some(&r.id) != root.as_ref()
             } else {
                 r.id == id
             }

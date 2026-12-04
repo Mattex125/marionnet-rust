@@ -13,6 +13,7 @@ mod edit;
 mod inspector;
 pub use inspector::validate;
 mod sim;
+mod tables;
 
 use crate::canvas::Canvas;
 use crate::link::CoreLink;
@@ -49,6 +50,9 @@ pub struct Ui {
     topology: gtk::Stack,
     pub canvas: Rc<Canvas>,
     inspector: inspector::Inspector,
+    /// The tables of the other views.
+    pub tables: tables::Tables,
+    views: adw::ViewStack,
     /// The canvas, and the inspector beside it.
     split: adw::OverlaySplitView,
     project_label: gtk::Label,
@@ -298,33 +302,9 @@ impl Ui {
             "Topology",
             "network-workgroup-symbolic",
         );
-        for (name, title, icon, what) in [
-            (
-                "interfaces",
-                "Interfaces",
-                "network-wired-symbolic",
-                "The addresses of the machines' and routers' interfaces.",
-            ),
-            (
-                "defects",
-                "Defects",
-                "network-error-symbolic",
-                "Loss, delay, duplication and flipped bits of ports and cables.",
-            ),
-            (
-                "snapshots",
-                "Snapshots",
-                "document-open-recent-symbolic",
-                "The saved disk states of the machines and routers.",
-            ),
-            (
-                "documents",
-                "Documents",
-                "text-x-generic-symbolic",
-                "The documents of the project.",
-            ),
-        ] {
-            stack.add_titled_with_icon(&status_page(icon, title, what), Some(name), title, icon);
+        let (tables, table_pages) = tables::Tables::new();
+        for (name, title, icon, page) in &table_pages {
+            stack.add_titled_with_icon(page, Some(name), title, icon);
         }
         header.set_title_widget(Some(
             &adw::ViewSwitcher::builder()
@@ -392,6 +372,8 @@ impl Ui {
             canvas,
             inspector,
             split,
+            tables,
+            views: stack.clone(),
             project_label,
             project: RefCell::default(),
             scene: RefCell::default(),
@@ -407,6 +389,15 @@ impl Ui {
         ui.install_editing();
         ui.install_simulation();
         ui.install_inspector();
+        ui.install_tables();
+        let weak = Rc::downgrade(&ui);
+        ui.views.connect_visible_child_name_notify(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                if ui.table_shown() {
+                    ui.refresh_tables();
+                }
+            }
+        });
         ui.listen();
         {
             let ui2 = ui.clone();
@@ -541,6 +532,18 @@ impl Ui {
     }
 
     /// Refetch what is shown, at most once per main-loop turn (events come in bursts).
+    /// Show a view: `topology`, `interfaces`, `defects`, `snapshots`, `documents`.
+    pub fn show_view(&self, name: &str) {
+        self.views.set_visible_child_name(name);
+    }
+
+    /// A table is what the window shows.
+    fn table_shown(&self) -> bool {
+        self.views
+            .visible_child_name()
+            .is_some_and(|n| n != "topology")
+    }
+
     /// Read the scene again: at most one read at a time, and never a change lost (one that
     /// lands while a read is on its way is followed by another read).
     fn schedule_refresh(self: &Rc<Self>) {
@@ -555,6 +558,9 @@ impl Ui {
                 let scene = ui.link.read_state(Scene::of).await;
                 if let Some(scene) = scene {
                     ui.show_scene(scene).await;
+                }
+                if ui.table_shown() {
+                    ui.load_tables().await;
                 }
                 if !ui.refresh_again.get() {
                     break;

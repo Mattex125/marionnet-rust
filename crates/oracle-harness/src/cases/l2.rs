@@ -1241,6 +1241,84 @@ fn l2_22(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L2-23 — deleting snapshots: `history-del` of one state, and `--except` (every state of the
+// component but this one and its root, `treeview_history.ml`, delete_states_except_this);
+// the children of a deleted state are lifted up (`Forest.filter`). Added for Phase 4 (the
+// GUI's snapshot menu is these verbs).
+fn history_chain(s: &Session) -> Result<Vec<(usize, String)>, Fault> {
+    fn walk(rows: &Value, depth: usize, out: &mut Vec<(usize, String)>) {
+        for r in rows.as_array().into_iter().flatten() {
+            out.push((
+                depth,
+                r["fields"]["File name"].as_str().unwrap_or("").to_string(),
+            ));
+            walk(&r["children"], depth + 1, out);
+        }
+    }
+    let mut v = vec![];
+    walk(&s.ok("history m1")?.json["rows"], 0, &mut v);
+    Ok(v)
+}
+
+fn l2_23(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "snap.mar")?;
+    play(&s, "add machine m1")?;
+    for _ in 0..3 {
+        start(&s, "m1")?;
+        stop(&s, "m1")?;
+    }
+    let chain = history_chain(&s)?;
+    ensure!(
+        chain.len() >= 4,
+        "three runs leave at least four states: {chain:?}"
+    );
+    let mut n = normalizer(&s);
+    let before = n.json(&s.ok("history m1")?.json);
+    // one state in the middle of the chain
+    let middle = chain[2].1.clone();
+    let del = s.ctl(&format!("history-del {middle}"))?;
+    let after_del = n.json(&s.ok("history m1")?.json);
+    // two more runs, then all but one (in the middle again) and the root
+    for _ in 0..2 {
+        start(&s, "m1")?;
+        stop(&s, "m1")?;
+    }
+    let chain = history_chain(&s)?;
+    let middle = chain[2].1.clone();
+    let except = s.ctl(&format!("history-del {middle} --except"))?;
+    let after_except = n.json(&s.ok("history m1")?.json);
+    // a single state left: refused
+    let last = history_chain(&s)?;
+    let lone = match last.as_slice() {
+        [_, (_, c)] => Some(n.json(&s.ctl(&format!("history-del {c}"))?.json)),
+        _ => None,
+    };
+    // `removed` is sorted by file name on both sides, and the names are drawn at random: a set
+    let as_set = |mut v: Value| {
+        if let Some(a) = v.get_mut("removed").and_then(Value::as_array_mut) {
+            a.sort_by_key(|x| x.to_string());
+        }
+        v
+    };
+    ctx.golden(
+        "history-del",
+        &json!({
+            "before": before,
+            "del": as_set(n.json(&del.json)), "after_del": after_del,
+            "except": as_set(n.json(&except.json)), "after_except": after_except,
+            "lone": lone.map(as_set),
+        }),
+    )?;
+    ensure!(
+        del.ok() && except.ok(),
+        "history-del refused: {} / {}",
+        del.raw,
+        except.raw
+    );
+    Ok(())
+}
+
 pub static CASES: &[Case] = &[
     Case {
         id: "L2-01",
@@ -1417,6 +1495,14 @@ pub static CASES: &[Case] = &[
         needs: &[Need::Images],
         timeout: Duration::from_secs(240),
         run: l2_22,
+    },
+    Case {
+        id: "L2-23",
+        level: Level::L2,
+        title: "snapshots: history-del of one state, and --except (its root stays)",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(300),
+        run: l2_23,
     },
 ];
 

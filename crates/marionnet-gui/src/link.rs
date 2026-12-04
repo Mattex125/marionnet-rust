@@ -95,6 +95,15 @@ impl CoreLink {
             .unwrap_or_else(|| serde_json::json!({"ok": false, "error": "internal", "detail": "the core is gone"}))
     }
 
+    /// A read-only verb (`ifconfig`, `history`…) for a view that follows the events: not
+    /// counted with the requests, which a view refreshing on an event is not.
+    pub async fn read_verb(&self, line: impl Into<String>) -> Value {
+        let line = line.into();
+        self.run(false, move |s| s.dispatch(&line).0.to_value())
+            .await
+            .unwrap_or_else(|| serde_json::json!({"ok": false, "detail": "the core is gone"}))
+    }
+
     /// A typed operation on the locked state (`marionnet_core::api`), in the ordered queue.
     pub async fn with_state<T: Send + 'static>(
         &self,

@@ -9,4 +9,5 @@ pub mod app;
 pub mod canvas;
 pub mod link;
 pub mod scene;
+pub mod table;
 pub mod ui;

@@ -1,0 +1,199 @@
+{
+  "before": {
+    "ok": true,
+    "treeview": "history",
+    "columns": [
+      "Name",
+      "Type",
+      "Activation scenario",
+      "Timestamp",
+      "Comment",
+      "File name",
+      "Prefixed filesystem"
+    ],
+    "slugs": [
+      "comment"
+    ],
+    "count": 1,
+    "rows": [
+      {
+        "fields": {
+          "Name": "m1",
+          "Type": "machine",
+          "Activation scenario": "[no scenario]",
+          "Timestamp": "-",
+          "Comment": "machine-debian-trixie-16341",
+          "File name": "<COW#1>",
+          "Prefixed filesystem": "machine-debian-trixie-16341"
+        },
+        "children": [
+          {
+            "fields": {
+              "Name": "m1",
+              "Type": "machine",
+              "Activation scenario": "[no scenario]",
+              "Timestamp": "<TS#1>",
+              "Comment": "[no comment]",
+              "File name": "<COW#2>",
+              "Prefixed filesystem": "machine-debian-trixie-16341"
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "m1",
+                  "Type": "machine",
+                  "Activation scenario": "[no scenario]",
+                  "Timestamp": "<TS#2>",
+                  "Comment": "[no comment]",
+                  "File name": "<COW#3>",
+                  "Prefixed filesystem": "machine-debian-trixie-16341"
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "m1",
+                      "Type": "machine",
+                      "Activation scenario": "[no scenario]",
+                      "Timestamp": "<TS#3>",
+                      "Comment": "[no comment]",
+                      "File name": "<COW#4>",
+                      "Prefixed filesystem": "machine-debian-trixie-16341"
+                    },
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "del": {
+    "ok": true,
+    "node": "m1",
+    "removed": [
+      "<COW#3>"
+    ],
+    "count": 1
+  },
+  "after_del": {
+    "ok": true,
+    "treeview": "history",
+    "columns": [
+      "Name",
+      "Type",
+      "Activation scenario",
+      "Timestamp",
+      "Comment",
+      "File name",
+      "Prefixed filesystem"
+    ],
+    "slugs": [
+      "comment"
+    ],
+    "count": 1,
+    "rows": [
+      {
+        "fields": {
+          "Name": "m1",
+          "Type": "machine",
+          "Activation scenario": "[no scenario]",
+          "Timestamp": "-",
+          "Comment": "machine-debian-trixie-16341",
+          "File name": "<COW#1>",
+          "Prefixed filesystem": "machine-debian-trixie-16341"
+        },
+        "children": [
+          {
+            "fields": {
+              "Name": "m1",
+              "Type": "machine",
+              "Activation scenario": "[no scenario]",
+              "Timestamp": "<TS#1>",
+              "Comment": "[no comment]",
+              "File name": "<COW#2>",
+              "Prefixed filesystem": "machine-debian-trixie-16341"
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "m1",
+                  "Type": "machine",
+                  "Activation scenario": "[no scenario]",
+                  "Timestamp": "<TS#3>",
+                  "Comment": "[no comment]",
+                  "File name": "<COW#4>",
+                  "Prefixed filesystem": "machine-debian-trixie-16341"
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "except": {
+    "ok": true,
+    "node": "m1",
+    "removed": [
+      "<COW#2>",
+      "<COW#5>",
+      "<COW#6>"
+    ],
+    "count": 3
+  },
+  "after_except": {
+    "ok": true,
+    "treeview": "history",
+    "columns": [
+      "Name",
+      "Type",
+      "Activation scenario",
+      "Timestamp",
+      "Comment",
+      "File name",
+      "Prefixed filesystem"
+    ],
+    "slugs": [
+      "comment"
+    ],
+    "count": 1,
+    "rows": [
+      {
+        "fields": {
+          "Name": "m1",
+          "Type": "machine",
+          "Activation scenario": "[no scenario]",
+          "Timestamp": "-",
+          "Comment": "machine-debian-trixie-16341",
+          "File name": "<COW#1>",
+          "Prefixed filesystem": "machine-debian-trixie-16341"
+        },
+        "children": [
+          {
+            "fields": {
+              "Name": "m1",
+              "Type": "machine",
+              "Activation scenario": "[no scenario]",
+              "Timestamp": "<TS#3>",
+              "Comment": "[no comment]",
+              "File name": "<COW#4>",
+              "Prefixed filesystem": "machine-debian-trixie-16341"
+            },
+            "children": []
+          }
+        ]
+      }
+    ]
+  },
+  "lone": {
+    "ok": true,
+    "node": "m1",
+    "removed": [
+      "<COW#4>"
+    ],
+    "count": 1
+  }
+}
