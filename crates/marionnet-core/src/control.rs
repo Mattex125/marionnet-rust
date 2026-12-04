@@ -703,6 +703,12 @@ impl Server {
         }
     }
 
+    /// `set` without the request line: any value, the empty one and spaces included (a
+    /// front-end's field), with the same validation and the same answers.
+    pub fn set_field(&self, name: &str, field: &str, value: &str) -> Reply {
+        self.cmd_set(name, field, value)
+    }
+
     fn cmd_set(&self, name: &str, field: &str, value: &str) -> Reply {
         let mut st = self.st();
         if !st.active() {

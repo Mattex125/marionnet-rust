@@ -693,6 +693,7 @@ dependencies = [
  "pangocairo",
  "serde_json",
  "sourceview5",
+ "tempfile",
 ]
 
 [[package]]

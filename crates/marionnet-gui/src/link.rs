@@ -33,7 +33,10 @@ fn worker(name: &str, server: Arc<Server>, rx: async_channel::Receiver<Job>) {
         .name(name.into())
         .spawn(move || {
             while let Ok(job) = rx.recv_blocking() {
-                job(&server);
+                // a job that panics loses its answer (its caller gets `None`, or "the core is
+                // gone"), not the queue: the next jobs still run (the state guard has marked
+                // what was published as stale, events.rs)
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&server)));
             }
         });
 }
@@ -138,15 +141,57 @@ impl CoreLink {
         .await
     }
 
-    /// The core's events (the complete state first, then the changes).
+    /// The core's events (the complete state first, then the changes). Subscribing takes the
+    /// core's lock: it is done by the ordered worker, never by the caller (the GTK thread);
+    /// a thread of its own relays the events.
     pub fn events(&self) -> async_channel::Receiver<Event> {
-        self.server.subscribe()
+        let (tx, rx) = async_channel::unbounded();
+        let job: Job = Box::new(move |s| {
+            let sub = s.subscribe();
+            let _ = std::thread::Builder::new()
+                .name("core-events".into())
+                .spawn(move || {
+                    while let Ok(e) = sub.recv_blocking() {
+                        if tx.send_blocking(e).is_err() {
+                            break; // the window is gone
+                        }
+                    }
+                });
+        });
+        let _ = self.ordered.send_blocking(job);
+        rx
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panicking_job_does_not_stop_the_queue() {
+        let server = Arc::new(
+            Server::new(State::new(Arc::new(
+                marionnet_core::inventory::Inventory::default(),
+            )))
+            .unwrap(),
+        );
+        let link = CoreLink::new(server);
+        let block = |f: std::pin::Pin<Box<dyn std::future::Future<Output = Option<u32>>>>| {
+            gtk::glib::MainContext::default().block_on(f)
+        };
+        let l2 = link.clone();
+        assert_eq!(
+            block(Box::pin(async move {
+                l2.with_server(|_| -> u32 { panic!("boom") }).await
+            })),
+            None
+        );
+        let l3 = link.clone();
+        assert_eq!(
+            block(Box::pin(async move { l3.with_server(|_| 7).await })),
+            Some(7)
+        );
+    }
 
     #[test]
     fn waiting_verbs_have_their_own_queue() {

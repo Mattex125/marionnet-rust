@@ -357,6 +357,16 @@ async fn every_pair(ui: Rc<Ui>, dir: PathBuf) -> R {
     add(&ui, "switch", "S", (0.0, 0.0)).await?;
     add(&ui, "hub", "H", (300.0, 0.0)).await?;
     connect(&ui, "S", "H", "K").await?;
+    // a name the core refuses: the cable is still there, as it was
+    act(&ui, "win.rename-at", "K bad-name");
+    glib::timeout_future(Duration::from_millis(500)).await;
+    let k = ui.canvas.model().cables.into_iter().find(|c| c.name == "K");
+    if k.is_none() {
+        return Err(format!(
+            "a refused cable rename lost the cable (toast {:?})",
+            ui.toasts_shown().last()
+        ));
+    }
     ui.canvas.select_cable(Some("K"));
     ui.set_answer(Some("ok"));
     WidgetExt::activate_action(&ui.window, "win.delete", None).map_err(|e| e.to_string())?;

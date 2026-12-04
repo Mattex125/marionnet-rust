@@ -61,8 +61,9 @@ fn connect_job(s: &Server, a: &str, pa: Option<String>, b: &str, pb: Option<Stri
                 .into_iter()
                 .next()
         };
-        let (Some(pa), Some(pb)) = (pa.or_else(|| free(a)), pb.or_else(|| free(b))) else {
-            let full = if free(a).is_none() { a } else { b };
+        let (pa, pb) = (pa.or_else(|| free(a)), pb.or_else(|| free(b)));
+        let (Some(pa), Some(pb)) = (pa.clone(), pb.clone()) else {
+            let full = if pa.is_none() { a } else { b };
             return serde_json::json!({"ok": false, "detail": format!("{full} has no free port")});
         };
         let crossover = marionnet_core::wiring::recommended_crossover(net, a, b);
@@ -79,74 +80,85 @@ fn connect_job(s: &Server, a: &str, pa: Option<String>, b: &str, pb: Option<Stri
 /// destroyed and made again with the new name, the same ends, kind and label
 /// (`cable.ml`, `Update.reaction`); the channel refuses to rename a cable in place.
 pub(super) fn rename_job(s: &Server, old: &str, new: &str) -> Value {
-    let cable = s.lock().net.cables.iter().find(|c| c.name == old).map(|c| {
-        (
-            c.left.clone(),
-            c.right.clone(),
-            c.crossover,
-            c.label.clone(),
-        )
-    });
-    let Some(((a, pa), (b, pb), crossover, label)) = cable else {
-        return s.dispatch(&format!("rename {old} {new}")).0.to_value();
-    };
-    if s.lock().net.node_index(new).is_some() || s.lock().net.cables.iter().any(|c| c.name == new) {
-        return serde_json::json!({"ok": false, "detail": format!("the name {new} is already used in the network")});
+    match cable_of(s, old) {
+        Some(c) => {
+            let kind = c.crossover;
+            remake_cable(s, old, new, c, kind)
+        }
+        None => s.set_field(old, "name", new).to_value(),
     }
-    let (r, _) = s.dispatch(&format!("del {old}"));
-    if !r.is_ok() {
-        return r.to_value();
-    }
-    let line = format!(
-        "connect {new} {a}:{pa} {b}:{pb}{}",
-        if crossover { " --crossover" } else { "" }
-    );
-    let (r, _) = s.dispatch(&line);
-    if r.is_ok() && !label.is_empty() {
-        return s.dispatch(&format!("set {new} label {label}")).0.to_value();
-    }
-    r.to_value()
 }
 
 /// Make a cable again with the other kind (straight or crossover): the same name, ends and
 /// label (the oracle's cable dialog does the same, `cable.ml`, `Update.reaction`).
 pub(super) fn recable_job(s: &Server, name: &str, crossover: bool) -> Value {
-    let cable = s
-        .lock()
+    match cable_of(s, name) {
+        Some(c) if c.crossover == crossover => serde_json::json!({"ok": true}),
+        Some(c) => remake_cable(s, name, name, c, crossover),
+        None => serde_json::json!({"ok": false, "detail": format!("no cable named {name}")}),
+    }
+}
+
+/// What makes a cable again.
+struct CableSpec {
+    left: (String, String),
+    right: (String, String),
+    crossover: bool,
+    label: String,
+}
+
+fn cable_of(s: &Server, name: &str) -> Option<CableSpec> {
+    s.lock()
         .net
         .cables
         .iter()
         .find(|c| c.name == name)
-        .map(|c| {
-            (
-                c.left.clone(),
-                c.right.clone(),
-                c.crossover,
-                c.label.clone(),
-            )
-        });
-    let Some(((a, pa), (b, pb), was, label)) = cable else {
-        return serde_json::json!({"ok": false, "detail": format!("no cable named {name}")});
-    };
-    if was == crossover {
-        return serde_json::json!({"ok": true});
+        .map(|c| CableSpec {
+            left: c.left.clone(),
+            right: c.right.clone(),
+            crossover: c.crossover,
+            label: c.label.clone(),
+        })
+}
+
+/// Destroy cable `old` and make it again as `new`, of kind `crossover`, with the same ends
+/// and label. What `connect` would refuse is checked before the cable is destroyed, and if
+/// the new cable is refused all the same, the old one is made again: a refused edit never
+/// loses a cable.
+fn remake_cable(s: &Server, old: &str, new: &str, c: CableSpec, crossover: bool) -> Value {
+    if new != old {
+        if !marionnet_core::ocaml::identifierp(new, false) {
+            return serde_json::json!({"ok": false, "detail": format!("\"{new}\" is not a well-formed name: admissible characters are letters, digits and underscores")});
+        }
+        if s.lock().net.name_exists(new) {
+            return serde_json::json!({"ok": false, "detail": format!("the name \"{new}\" is already used in this network")});
+        }
     }
-    let (r, _) = s.dispatch(&format!("del {name}"));
+    let (r, _) = s.dispatch(&format!("del {old}"));
     if !r.is_ok() {
         return r.to_value();
     }
-    let line = format!(
-        "connect {name} {a}:{pa} {b}:{pb}{}",
-        if crossover { " --crossover" } else { "" }
-    );
-    let (r, _) = s.dispatch(&line);
-    if r.is_ok() && !label.is_empty() {
-        return s
-            .dispatch(&format!("set {name} label {label}"))
-            .0
-            .to_value();
+    let make = |name: &str, cross: bool| -> Value {
+        let line = format!(
+            "connect {name} {}:{} {}:{}{}",
+            c.left.0,
+            c.left.1,
+            c.right.0,
+            c.right.1,
+            if cross { " --crossover" } else { "" }
+        );
+        let r = s.dispatch(&line).0.to_value();
+        if r["ok"] == true && !c.label.is_empty() {
+            return s.set_field(name, "label", &c.label).to_value();
+        }
+        r
+    };
+    let r = make(new, crossover);
+    if r["ok"] != true {
+        // put the cable back as it was
+        let _ = make(old, c.crossover);
     }
-    r.to_value()
+    r
 }
 
 /// The glyph of a kind, for the dock.
@@ -370,6 +382,8 @@ impl Ui {
         let kind = kind.to_string();
         if let Some((r, name)) = self.link.with_server(move |s| add_job(s, &kind, at)).await {
             if self.report(&r) {
+                // selected before a scene shows it
+                self.canvas.expect_rename(&name, &name, true);
                 self.canvas.select(&[name.as_str()]);
             }
         }
@@ -449,11 +463,14 @@ impl Ui {
     }
 
     pub async fn rename(&self, old: &str, new: &str) {
+        self.canvas.expect_rename(old, new, true);
         let (o, n) = (old.to_string(), new.to_string());
         let Some(r) = self.link.with_server(move |s| rename_job(s, &o, &n)).await else {
             return;
         };
-        if self.report(&r) {
+        if !self.report(&r) {
+            self.canvas.expect_rename(old, new, false);
+        } else {
             if self.canvas.model().selected_cable.as_deref() == Some(old) {
                 self.canvas.select_cable(Some(new));
             } else {
@@ -523,7 +540,15 @@ impl Ui {
         let what = if names.len() == 1 {
             names[0].clone()
         } else {
-            format!("these {} components", names.len())
+            let cables = names
+                .iter()
+                .filter(|n| m.cables.iter().any(|c| &c.name == *n))
+                .count();
+            match (names.len() - cables, cables) {
+                (n, 0) => format!("these {n} components"),
+                (0, k) => format!("these {k} cables"),
+                (n, k) => format!("these {n} components and {k} cables"),
+            }
         };
         if self
             .confirm(

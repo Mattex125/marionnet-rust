@@ -152,6 +152,16 @@ const SWITCHES: &[&str] = &[
     "--headless",
 ];
 
+/// A path of the command line, made absolute (the core's `open` takes only absolute paths).
+fn absolute(p: &str) -> PathBuf {
+    let p = PathBuf::from(p);
+    if p.is_absolute() {
+        p
+    } else {
+        std::env::current_dir().map(|d| d.join(&p)).unwrap_or(p)
+    }
+}
+
 impl Cli {
     /// Parse the arguments (without the program name); `Err` is the message to print.
     pub fn parse(args: &[String]) -> Result<Cli, String> {
@@ -168,7 +178,7 @@ impl Cli {
             } else if a.starts_with("--control-socket=") || SWITCHES.contains(&a.as_str()) {
             } else if a.starts_with('-') {
                 return Err(format!("unknown option {a}"));
-            } else if cli.project.replace(PathBuf::from(a)).is_some() {
+            } else if cli.project.replace(absolute(a)).is_some() {
                 return Err("at most one project can be opened".into());
             }
         }
@@ -488,7 +498,12 @@ mod tests {
     #[test]
     fn the_command_line() {
         let c = Cli::parse(&v(&["--exam", "lab.mar"])).unwrap();
-        assert_eq!(c.project, Some(PathBuf::from("lab.mar")));
+        assert_eq!(
+            c.project,
+            Some(std::env::current_dir().unwrap().join("lab.mar"))
+        );
+        let c = Cli::parse(&v(&["/srv/labs/a.mar"])).unwrap();
+        assert_eq!(c.project, Some(PathBuf::from("/srv/labs/a.mar")));
         assert!(!c.headless);
         let c = Cli::parse(&v(&["--headless", "--control-socket", "/tmp/x/s"])).unwrap();
         assert!(c.headless);

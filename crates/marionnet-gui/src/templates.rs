@@ -103,10 +103,9 @@ pub fn dir() -> PathBuf {
     data.join("marionnet/templates")
 }
 
-/// A file name for a template's name (letters, digits, `-`, `_`; anything else `_`).
-fn file_of(name: &str) -> PathBuf {
-    let safe: String = name
-        .chars()
+/// The file name a template's name suggests (letters, digits, `-`, `_`; anything else `_`).
+fn stem_of(name: &str) -> String {
+    name.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
                 c
@@ -114,32 +113,62 @@ fn file_of(name: &str) -> PathBuf {
                 '_'
             }
         })
+        .collect()
+}
+
+/// The templates, with their files.
+fn entries() -> Vec<(PathBuf, Template)> {
+    let mut v: Vec<(PathBuf, Template)> = std::fs::read_dir(dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| {
+            let t = Template::parse(&std::fs::read_to_string(&p).ok()?)?;
+            Some((p, t))
+        })
         .collect();
-    dir().join(format!("{safe}.json"))
+    v.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+    v
 }
 
 /// The templates, by name.
 pub fn list() -> Vec<Template> {
-    let mut v: Vec<Template> = std::fs::read_dir(dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| Template::parse(&std::fs::read_to_string(e.path()).ok()?))
-        .collect();
-    v.sort_by(|a, b| a.name.cmp(&b.name));
-    v
+    entries().into_iter().map(|(_, t)| t).collect()
 }
 
+/// Save a template: in the file of the template of the same name, or a new one (two names
+/// that suggest the same file name do not overwrite each other).
 pub fn save(t: &Template) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir()).map_err(|e| format!("{}: {e}", dir().display()))?;
-    let p = file_of(&t.name);
+    let existing = entries()
+        .into_iter()
+        .find(|(_, x)| x.name == t.name)
+        .map(|(p, _)| p);
+    let p = existing.unwrap_or_else(|| {
+        let stem = stem_of(&t.name);
+        (1..)
+            .map(|k| {
+                dir().join(if k == 1 {
+                    format!("{stem}.json")
+                } else {
+                    format!("{stem}-{k}.json")
+                })
+            })
+            .find(|p| !p.exists())
+            .unwrap_or_else(|| dir().join(format!("{stem}.json")))
+    });
     std::fs::write(&p, t.to_json()).map_err(|e| format!("{}: {e}", p.display()))?;
     Ok(p)
 }
 
 pub fn delete(name: &str) -> Result<(), String> {
-    let p = file_of(name);
+    let p = entries()
+        .into_iter()
+        .find(|(_, t)| t.name == name)
+        .map(|(p, _)| p)
+        .ok_or_else(|| format!("no template named {name}"))?;
     std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
@@ -221,13 +250,10 @@ pub fn apply(s: &Server, t: &Template, node: &str) -> Value {
             continue;
         };
         let now = s.dispatch(&format!("get {node} {}", f.key)).0.to_value();
-        if now["fields"][&f.key].as_str() == Some(v.as_str()) || v.is_empty() {
+        if now["fields"][&f.key].as_str() == Some(v.as_str()) {
             continue;
         }
-        let r = s
-            .dispatch(&format!("set {node} {} {v}", f.key))
-            .0
-            .to_value();
+        let r = s.set_field(node, &f.key, v).to_value();
         if r["ok"] != true {
             return r;
         }
@@ -244,23 +270,46 @@ pub fn apply(s: &Server, t: &Template, node: &str) -> Value {
         }
     }
     for (key, (on, content)) in &t.scripts {
-        let file = marionnet_core::model::temporary_directory()
-            .join(format!(".marionnet-template-{}-{key}", std::process::id()));
-        if std::fs::write(&file, content).is_err() {
-            return json!({"ok": false, "detail": "cannot write a temporary file"});
-        }
-        let line = format!(
-            "rc-set {node} --field={key} --from={} {}",
-            file.display(),
-            if *on { "--enable" } else { "--disable" }
-        );
-        let r = s.dispatch(&line).0.to_value();
-        let _ = std::fs::remove_file(&file);
+        let r = rc_set_job(s, node, key, content, *on);
         if r["ok"] != true {
             return r;
         }
     }
     json!({"ok": true})
+}
+
+/// `rc-set <node> --field=<key> --from=<file>`: the content goes through a file of its own
+/// (created exclusively, mode 0600, removed when done), in a directory without spaces (the
+/// request line splits on them).
+pub fn rc_set_job(s: &Server, node: &str, key: &str, content: &str, enabled: bool) -> Value {
+    use std::io::Write;
+    let dir = marionnet_core::model::temporary_directory();
+    let dir = if dir.to_string_lossy().contains(char::is_whitespace) {
+        std::env::temp_dir()
+    } else {
+        dir
+    };
+    let mut file = match tempfile::Builder::new()
+        .prefix(".marionnet-script-")
+        .tempfile_in(&dir)
+    {
+        Ok(f) => f,
+        Err(e) => {
+            return json!({"ok": false, "detail": format!("cannot write a temporary file in {}: {e}", dir.display())})
+        }
+    };
+    if let Err(e) = file
+        .write_all(content.as_bytes())
+        .and_then(|_| file.flush())
+    {
+        return json!({"ok": false, "detail": format!("cannot write a temporary file: {e}")});
+    }
+    let line = format!(
+        "rc-set {node} --field={key} --from={} {}",
+        file.path().display(),
+        if enabled { "--enable" } else { "--disable" }
+    );
+    s.dispatch(&line).0.to_value()
 }
 
 #[cfg(test)]
@@ -287,7 +336,18 @@ mod tests {
         save(&t).unwrap();
         assert_eq!(list(), vec![t.clone()]);
         assert!(d.join("web_server.json").exists());
+        // another name, the same file name: two files
+        let mut u = t.clone();
+        u.name = "web_server".into();
+        save(&u).unwrap();
+        assert_eq!(list().len(), 2);
+        assert!(d.join("web_server-2.json").exists());
+        // saved again: the same file
+        save(&t).unwrap();
+        assert_eq!(list().len(), 2);
         delete("web server").unwrap();
+        assert_eq!(list(), vec![u]);
+        delete("web_server").unwrap();
         assert!(list().is_empty());
         assert_eq!(Template::parse("{\"format\":\"x\"}"), None);
         let _ = std::fs::remove_dir_all(&d);

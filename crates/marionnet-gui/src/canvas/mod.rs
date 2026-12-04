@@ -43,6 +43,8 @@ enum Drag {
         anchor_start: (f64, f64),
         starts: BTreeMap<String, (f64, f64)>,
         moved: bool,
+        /// The offset so far (a refresh during the drag puts it back).
+        delta: (f64, f64),
     },
     Rubber {
         start: (f64, f64),
@@ -192,6 +194,17 @@ impl Canvas {
         self.model.borrow().to_world((w / 2.0, h / 2.0))
     }
 
+    /// A component or a cable is being renamed: until a scene shows the new name it stays
+    /// selected, and a component keeps its place (`false`: the renaming was refused).
+    pub fn expect_rename(&self, old: &str, new: &str, on: bool) {
+        let mut m = self.model.borrow_mut();
+        if on {
+            m.renamed.insert(new.to_string(), old.to_string());
+        } else {
+            m.renamed.remove(new);
+        }
+    }
+
     pub fn select_cable(&self, name: Option<&str>) {
         {
             let mut m = self.model.borrow_mut();
@@ -209,6 +222,12 @@ impl Canvas {
     pub fn set_scene(&self, scene: &Scene, fresh: bool) -> Vec<String> {
         let before = self.model.borrow().selection.clone();
         self.model.borrow_mut().apply(scene, fresh);
+        // a drag under way: what is being moved stays where the pointer has it
+        if let Drag::Move { starts, delta, .. } = &*self.drag.borrow() {
+            if !fresh {
+                self.model.borrow_mut().move_from(starts, *delta);
+            }
+        }
         if fresh {
             let view = scene.layout.as_ref().and_then(|l| l.view);
             *self.pending_view.borrow_mut() = Some(view);
@@ -617,6 +636,7 @@ impl Canvas {
                         anchor_start,
                         starts: m.starts(&m.selection),
                         moved: false,
+                        delta: (0.0, 0.0),
                     }
                 }
             }
@@ -648,12 +668,14 @@ impl Canvas {
                 anchor_start,
                 starts,
                 moved,
+                delta: current,
             } => {
                 let wanted = (anchor_start.0 + dx / zoom, anchor_start.1 + dy / zoom);
                 let keys: BTreeSet<String> = starts.keys().cloned().collect();
                 let (p, guides) = self.model.borrow().snap(&keys, wanted, snap);
                 let delta = (p.0 - anchor_start.0, p.1 - anchor_start.1);
                 self.model.borrow_mut().move_from(starts, delta);
+                *current = delta;
                 *moved = *moved || delta != (0.0, 0.0);
                 self.overlay.borrow_mut().guides = guides;
             }

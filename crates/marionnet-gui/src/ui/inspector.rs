@@ -258,6 +258,9 @@ pub struct Inspector {
     errors: RefCell<BTreeMap<String, String>>,
     loading: Cell<bool>,
     generation: Cell<u64>,
+    /// "Run it" as the script dialog says, for the edit it sends (the inspector may have been
+    /// rebuilt while the dialog was open).
+    script_enabled: Cell<Option<bool>>,
 }
 
 impl Inspector {
@@ -333,6 +336,7 @@ impl Inspector {
             errors: RefCell::default(),
             loading: Cell::new(false),
             generation: Cell::new(0),
+            script_enabled: Cell::new(None),
         };
         i.stack.add_titled_with_icon(
             &i.properties,
@@ -424,6 +428,43 @@ impl Ui {
                 }
                 None => ui.split.set_show_sidebar(false),
             }
+        });
+    }
+
+    /// The inspected component changed state: its state line and its actions follow, the
+    /// editors stay as they are (text being typed, a refusal shown).
+    pub fn refresh_inspector_state(self: &Rc<Self>) {
+        let Some(name) = self.inspector.target() else {
+            return;
+        };
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            let can = ui.link.read_verb(format!("can {name}")).await;
+            if ui.inspector.target().as_deref() != Some(name.as_str()) || can["ok"] != true {
+                return;
+            }
+            let l = {
+                let mut loaded = ui.inspector.loaded.borrow_mut();
+                let Some(l) = loaded.as_mut().filter(|l| l.name == name) else {
+                    return;
+                };
+                l.state = can["state"].as_str().unwrap_or_default().to_string();
+                l.can = can["can"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect();
+                l.clone()
+            };
+            let kind_title = registry::by_key(&l.kind)
+                .map(|d| d.title)
+                .unwrap_or("Cable");
+            ui.inspector
+                .subtitle
+                .set_label(&format!("{kind_title} · {}", l.state));
+            ui.build_actions(&l);
+            super::name_icon_buttons(ui.inspector.actions.upcast_ref());
         });
     }
 
@@ -891,7 +932,9 @@ impl Ui {
         };
         let l2 = load.clone();
         which.connect_selected_notify(move |_| l2());
-        refresh.connect_clicked(move |_| load());
+        let l3 = load.clone();
+        refresh.connect_clicked(move |_| l3());
+        load();
     }
 
     fn build_actions(self: &Rc<Self>, l: &Loaded) {
@@ -1023,6 +1066,7 @@ impl Ui {
                 .text(&buffer.start_iter(), &buffer.end_iter(), false)
                 .to_string();
             *cell.borrow_mut() = (enabled.is_active(), text.clone());
+            ui.inspector.script_enabled.set(Some(enabled.is_active()));
             ui.apply_edit(key, text).await;
         });
     }
@@ -1101,6 +1145,7 @@ impl Ui {
                 .await
                 .unwrap_or_else(|| json!({"ok": false}))
         } else if key == "name" {
+            self.canvas.expect_rename(&name, &value, true);
             let (o, n) = (name.clone(), value.clone());
             self.link
                 .with_server(move |s| super::edit::rename_job(s, &o, &n))
@@ -1118,24 +1163,20 @@ impl Ui {
                     _ => None,
                 })
                 .unwrap_or(true);
-            let file = marionnet_core::model::temporary_directory()
-                .join(format!(".marionnet-gui-script-{}", std::process::id()));
-            if let Err(e) = std::fs::write(&file, &value) {
-                self.toast(&format!("The script could not be written: {e}"));
-                return;
-            }
-            let r = self
-                .link
-                .request(format!(
-                    "rc-set {name} --field={key} --from={} {}",
-                    file.display(),
-                    if enabled { "--enable" } else { "--disable" }
-                ))
-                .await;
-            let _ = std::fs::remove_file(&file);
-            r
+            // the dialog's choice when it sent this edit, else the field's
+            let enabled = self.inspector.script_enabled.take().unwrap_or(enabled);
+            let (n, k, v) = (name.clone(), key.clone(), value.clone());
+            self.link
+                .with_server(move |s| crate::templates::rc_set_job(s, &n, &k, &v, enabled))
+                .await
+                .unwrap_or_else(|| json!({"ok": false, "detail": "the core is gone"}))
         } else {
-            self.link.request(format!("set {name} {key} {value}")).await
+            // not through the request line: an empty value, spaces, a leading `--` stay
+            let (n, k, v) = (name.clone(), key.clone(), value.clone());
+            self.link
+                .with_server(move |s| s.set_field(&n, &k, &v).to_value())
+                .await
+                .unwrap_or_else(|| json!({"ok": false, "detail": "the core is gone"}))
         };
         let ok = reply["ok"] == true;
         let detail = reply["detail"].as_str().unwrap_or("refused").to_string();
@@ -1153,6 +1194,9 @@ impl Ui {
             }
             self.reinspect();
         } else {
+            if key == "name" {
+                self.canvas.expect_rename(&name, &value, false);
+            }
             self.show_refusal(&key, detail);
         }
     }
