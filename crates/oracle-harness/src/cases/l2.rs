@@ -1244,6 +1244,61 @@ fn l2_22(ctx: &mut Ctx) -> R {
 // L2-23 — deleting snapshots: `history-del` of one state, and `--except` (every state of the
 // component but this one and its root, `treeview_history.ml`, delete_states_except_this);
 // the children of a deleted state are lifted up (`Forest.filter`). Added for Phase 4 (the
+// L2-24 — `wait --ready`: the guest says it is ready by writing <hostfs>/marionnet-guest-ready
+// (a scenario writes it from its startup script; here the test writes it, the fake kernel
+// boots nothing). Counted only on a running component, and only if newer than the current
+// boot_parameters. Added for Phase 4 (the core never answered `ready`).
+fn ready_answer(r: &crate::ctl::Reply) -> Value {
+    let num = regex::Regex::new(r"[0-9]+\.[0-9]s").expect("regex");
+    json!({
+        "ok": r.json["ok"],
+        "error": r.json["error"],
+        "ready": r.json["ready"],
+        "line": r.json["line"],
+        "detail": r.json["detail"].as_str().map(|d| num.replace_all(d, "<t>s").to_string()),
+    })
+}
+
+fn l2_24(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "ready.mar")?;
+    play(&s, "add machine m1\nadd switch s1")?;
+    let hostfs = PathBuf::from(
+        s.ok("rc-get m1")?.json["hostfs"]
+            .as_str()
+            .ok_or(Fault::Fail("no hostfs in rc-get".into()))?,
+    );
+    let w = |t: &str| s.ctl(&format!("wait m1 --ready --timeout={t}"));
+    let never = w("1")?;
+    start(&s, "m1")?;
+    let no_marker = w("1")?;
+    let marker = hostfs.join("marionnet-guest-ready");
+    std::fs::write(&marker, "step 3 done\nand more\n")?;
+    crate::session::chown_tree(&marker, s.env());
+    let ready = w("5")?;
+    stop(&s, "m1")?;
+    let stopped = w("1")?;
+    std::thread::sleep(Duration::from_millis(1100));
+    start(&s, "m1")?;
+    let stale = w("1")?;
+    let switch = s.ctl("wait s1 --ready --timeout=1")?;
+    let ghost = s.ctl("wait ghost --ready --timeout=1")?;
+    ctx.golden(
+        "wait-ready",
+        &json!({
+            "never_started": ready_answer(&never),
+            "no_marker": ready_answer(&no_marker),
+            "ready": ready_answer(&ready),
+            "stopped": ready_answer(&stopped),
+            "stale_marker": ready_answer(&stale),
+            "switch": ready_answer(&switch),
+            "unknown": ready_answer(&ghost),
+        }),
+    )?;
+    ensure!(ready.ok(), "the marker was not seen: {}", ready.raw);
+    Ok(())
+}
+
 // GUI's snapshot menu is these verbs).
 fn history_chain(s: &Session) -> Result<Vec<(usize, String)>, Fault> {
     fn walk(rows: &Value, depth: usize, out: &mut Vec<(usize, String)>) {
@@ -1503,6 +1558,14 @@ pub static CASES: &[Case] = &[
         needs: &[Need::Images],
         timeout: Duration::from_secs(300),
         run: l2_23,
+    },
+    Case {
+        id: "L2-24",
+        level: Level::L2,
+        title: "wait --ready: the guest's marker, newer than its boot, on a running component",
+        needs: &[Need::Images],
+        timeout: Duration::from_secs(240),
+        run: l2_24,
     },
 ];
 

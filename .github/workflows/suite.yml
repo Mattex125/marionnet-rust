@@ -46,7 +46,7 @@ jobs:
           NO_AT_BRIDGE: "1"
         run: |
           sudo env "PATH=$PATH" MRN_LIVE_TESTS=1 GDK_BACKEND=x11 GSK_RENDERER=cairo NO_AT_BRIDGE=1 \
-            xvfb-run -a cargo test --release -p marionnet-gui --test live --test editing --test tables
+            xvfb-run -a cargo test --release -p marionnet-gui --test live --test editing --test tables --test presets
       - uses: actions/upload-artifact@v4
         if: always()
         with:

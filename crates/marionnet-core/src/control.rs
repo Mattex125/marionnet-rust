@@ -2187,44 +2187,101 @@ impl Server {
         }
     }
 
+    /// `cmd_wait_ready` of the oracle: the guest says it is ready by writing
+    /// `<hostfs>/marionnet-guest-ready` (the scenario writes it, from its startup script); it
+    /// counts only on a RUNNING component, and only if newer than the `boot_parameters` of the
+    /// boot under way (L2-24).
     fn cmd_wait_ready(&self, name: &str, wait_timeout: f64) -> Reply {
+        const MARKER: &str = "marionnet-guest-ready";
+        const BOOT: &str = "boot_parameters";
+        enum Probe {
+            Gone,
+            NoHostfs,
+            NotRunning(String, bool),
+            Waiting(Option<f64>, Option<f64>),
+            Ready(PathBuf, f64, Option<String>),
+        }
+        fn mtime(p: &std::path::Path) -> Option<f64> {
+            let m = std::fs::metadata(p).ok().filter(|m| m.is_file())?;
+            let t = m
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            Some(t.as_secs_f64())
+        }
+        /// The first line, trimmed, if it is UTF-8 and not empty (at most 4096 bytes read).
+        fn first_line(p: &std::path::Path) -> Option<String> {
+            use std::io::Read;
+            let mut buf = vec![];
+            std::fs::File::open(p)
+                .ok()?
+                .take(4096)
+                .read_to_end(&mut buf)
+                .ok()?;
+            let line = buf.split(|b| *b == b'\n').next().unwrap_or(&[]);
+            let line = std::str::from_utf8(line).ok()?.trim();
+            (!line.is_empty()).then(|| line.to_string())
+        }
         if name.is_empty() {
             return bad("wait expects the name of a component");
         }
         let t0 = now();
         loop {
-            let probe = {
+            let found = {
                 let st = self.st();
                 match st.net.node_index(name) {
                     Some(i) => {
                         let n = &st.net.nodes[i];
-                        if n.kind.is_vm() {
-                            Some((
-                                Some(st.net.hostfs_of(name)),
-                                n.state.script_name().to_string(),
-                            ))
-                        } else {
-                            Some((None, n.state.script_name().to_string()))
-                        }
+                        let dir = n.kind.is_vm().then(|| st.net.hostfs_of(name));
+                        Some((dir, n.state.script_name().to_string()))
                     }
                     None => st.net.cable_index(name).map(|_| (None, "off".to_string())),
                 }
             };
-            let elapsed = now() - t0;
-            match probe {
-                None => return err("unknown_node", format!("no component named {}", q(name))),
-                Some((None, _)) => return bad(format!("{} runs no guest system of its own, hence has no hostfs directory: --ready applies to a machine or a router; use --state to wait for the state Marionnet knows", q(name))),
-                Some((Some(dir), state)) => {
-                    let ever_booted = dir.join("boot_parameters").is_file();
-                    if now() >= t0 + wait_timeout {
-                        let detail = if !ever_booted {
-                            format!("{} has not been started since this project was opened (it is {}, and its hostfs directory holds no boot_parameters), hence nothing could have written marionnet-guest-ready ({elapsed:.1}s waited)", q(name), q(&state))
-                        } else {
-                            format!("{} is {}, not \"on\": --ready reports on the guest of a RUNNING component, and what a stopped one left in its hostfs directory says nothing about a boot under way. Start it (and remember that start answers before the startup is done) ({elapsed:.1}s waited)", q(name), q(&state))
-                        };
-                        return err("timeout", detail);
+            let probe = match found {
+                None => Probe::Gone,
+                Some((None, _)) => Probe::NoHostfs,
+                Some((Some(dir), state)) if state != "on" => {
+                    Probe::NotRunning(state, mtime(&dir.join(BOOT)).is_some())
+                }
+                Some((Some(dir), _)) => {
+                    let marker = dir.join(MARKER);
+                    match (mtime(&marker), mtime(&dir.join(BOOT))) {
+                        (Some(m), Some(b)) if m >= b => {
+                            let line = first_line(&marker);
+                            Probe::Ready(marker, m, line)
+                        }
+                        (m, b) => Probe::Waiting(m, b),
                     }
                 }
+            };
+            let elapsed = now() - t0;
+            match probe {
+                Probe::Gone => return err("unknown_node", format!("no component named {}", q(name))),
+                Probe::NoHostfs => return bad(format!("{} runs no guest system of its own, hence has no hostfs directory: --ready applies to a machine or a router; use --state to wait for the state Marionnet knows", q(name))),
+                Probe::Ready(marker, m, line) => {
+                    return ok(fields![
+                        "component" => js(name),
+                        "ready" => J::B(true),
+                        "line" => jopt(line),
+                        "marker" => js(marker.display().to_string()),
+                        "mtime" => J::F(m),
+                        "waited" => J::F(elapsed),
+                    ])
+                }
+                p if now() >= t0 + wait_timeout => {
+                    let detail = match p {
+                        Probe::Waiting(_, None) => format!("{} has no {BOOT} in its hostfs directory, hence nothing could have written {MARKER} ({elapsed:.1}s waited)", q(name)),
+                        Probe::Waiting(None, Some(_)) => format!("{} wrote no {MARKER} in its hostfs directory after {elapsed:.1}s: the guest may still be booting, or its startup configuration may be disabled, or may simply not write the marker (see rc-get, and \u{a7} 4.7)", q(name)),
+                        Probe::Waiting(Some(m), Some(b)) => format!("{} has a {MARKER}, but it was written {:.1}s *before* its current boot: it was left by a previous run and is ignored ({elapsed:.1}s waited)", q(name), b - m),
+                        Probe::NotRunning(state, false) => format!("{} has not been started since this project was opened (it is {}, and its hostfs directory holds no {BOOT}), hence nothing could have written {MARKER} ({elapsed:.1}s waited)", q(name), q(&state)),
+                        Probe::NotRunning(state, true) => format!("{} is {}, not \"on\": --ready reports on the guest of a RUNNING component, and what a stopped one left in its hostfs directory says nothing about a boot under way. Start it (and remember that start answers before the startup is done) ({elapsed:.1}s waited)", q(name), q(&state)),
+                        _ => String::new(),
+                    };
+                    return err("timeout", detail);
+                }
+                _ => {}
             }
             std::thread::sleep(Duration::from_millis(200));
         }

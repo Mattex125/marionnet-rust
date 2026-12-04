@@ -156,6 +156,7 @@ impl Ui {
             if allowed.iter().any(|a| a == "del") {
                 edit.append(Some("Delete"), Some("win.delete"));
             }
+            edit.append(Some("Save as Template…"), Some("win.template-save"));
             menu.append_section(None, &edit);
             ui.popup_menu(&menu, at);
         });
