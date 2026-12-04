@@ -704,6 +704,36 @@ impl Canvas {
         self.area.queue_draw();
     }
 
+    /// The context menu from the keyboard: of the selected cable, or of the (first) selected
+    /// component, at its place; of the background, in the middle, when nothing is selected.
+    pub fn keyboard_menu(&self) {
+        let (target, at) = {
+            let m = self.model.borrow();
+            let (w, h) = self.size();
+            if let Some(c) = m.selected_cable.clone() {
+                let at = m
+                    .cables
+                    .iter()
+                    .find(|x| x.name == c)
+                    .and_then(|x| m.cable_ends(x))
+                    .map(|(a, b)| m.to_screen(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)))
+                    .unwrap_or((w / 2.0, h / 2.0));
+                (Target::Cable(c), at)
+            } else if let Some(n) = m.selection.iter().next().and_then(|n| m.node(n)) {
+                (Target::Node(n.name.clone()), m.to_screen(n.pos))
+            } else {
+                (
+                    Target::Background(m.to_world((w / 2.0, h / 2.0))),
+                    (w / 2.0, h / 2.0),
+                )
+            }
+        };
+        let callbacks = self.callbacks.clone();
+        if let Some(f) = &callbacks.borrow().context {
+            f(target, at);
+        };
+    }
+
     fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> bool {
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
         let step = if state.contains(gdk::ModifierType::SHIFT_MASK) {
@@ -741,11 +771,26 @@ impl Canvas {
             gdk::Key::Delete | gdk::Key::KP_Delete => {
                 let _ = WidgetExt::activate_action(&self.area, "win.delete", None);
             }
+            gdk::Key::Menu => self.keyboard_menu(),
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                let one = {
+                    let m = self.model.borrow();
+                    (m.selection.len() == 1)
+                        .then(|| m.selection.iter().next().cloned())
+                        .flatten()
+                };
+                if let Some(n) = one {
+                    let callbacks = self.callbacks.clone();
+                    if let Some(f) = &callbacks.borrow().activate {
+                        f(n);
+                    };
+                }
+            }
+            gdk::Key::F10 if state.contains(gdk::ModifierType::SHIFT_MASK) => self.keyboard_menu(),
             gdk::Key::F2 => {
                 let _ = WidgetExt::activate_action(&self.area, "win.rename", None);
             }
             gdk::Key::_0 | gdk::Key::KP_0 if ctrl => self.fit(),
-            gdk::Key::_1 | gdk::Key::KP_1 if ctrl => self.reset_zoom(),
             gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add if ctrl => self.zoom_by(1.25),
             gdk::Key::minus | gdk::Key::KP_Subtract if ctrl => self.zoom_by(0.8),
             gdk::Key::Left => nudge(-step, 0.0),

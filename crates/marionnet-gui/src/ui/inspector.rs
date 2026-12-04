@@ -645,6 +645,7 @@ impl Ui {
             .unwrap_or_else(|| "properties".into());
         i.stack.set_visible_child_name(&back);
         i.loading.set(false);
+        super::name_icon_buttons(i.root.upcast_ref());
     }
 
     fn editor_for(self: &Rc<Self>, f: &FieldSpec, value: &str, l: &Loaded) -> Editor {
