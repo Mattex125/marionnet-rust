@@ -32,9 +32,13 @@ set +e; report=$(su student -c "marionnet doctor"); code=$?; set -e
 echo "$report"
 [[ $code == 1 ]] || fail "doctor without images: exit $code"
 grep -q "FAIL  Guest images" <<<"$report" || fail "doctor did not report the missing images"
-for p in "VDE" "xterm" "Graphviz" "iproute2"; do
+for p in "VDE" "unixterm" "xterm" "Graphviz" "iproute2"; do
   grep -Eq "ok    Programs: $p" <<<"$report" || fail "doctor: $p is missing after installing the package"
 done
+# the world gateway's slirpvde: in the vde2 of Debian and Ubuntu; gone from vde2 2.3.3 (Arch)
+if [[ ! -f /etc/arch-release ]]; then
+  grep -q "ok    Programs: slirpvde" <<<"$report" || fail "doctor: slirpvde is missing"
+fi
 
 step "the kernels, through marionnet images fetch (as the student, in ~/.local)"
 # once more after a pause: a network glitch is not what this checks
