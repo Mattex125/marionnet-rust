@@ -370,7 +370,8 @@ pub fn system_check_dialog(parent: &impl IsA<gtk::Widget>) {
         .unwrap_or_else(|_| "The checks could not run.".into());
         text.buffer().set_text(&format!(
             "{report}\nThe same report in a terminal: marionnet doctor\n\
-             Guest images: marionnet images fetch (for you) or sudo marionnet images fetch --system\n"
+             Guest images: marionnet images fetch (for you) or sudo marionnet images fetch --system,\n\
+             then restart Marionnet.\n"
         ));
     });
 }

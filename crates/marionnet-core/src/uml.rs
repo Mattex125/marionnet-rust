@@ -70,7 +70,7 @@ pub(crate) fn quote(s: &str) -> String {
 static TAP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn tap_script() -> String {
-    std::env::var("MARIONNET_TAP_SCRIPT").unwrap_or_else(|_| "marionnet-tap.sh".into())
+    crate::config::gate("marionnet-tap.sh", "MARIONNET_TAP_SCRIPT")
 }
 
 /// `tap_command`: `sudo -n <gate> <args>`, through the shell, output captured.

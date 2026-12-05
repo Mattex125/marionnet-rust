@@ -160,7 +160,7 @@ pub struct NatBridge {
 }
 
 pub fn natbridge_script() -> String {
-    std::env::var("MARIONNET_NATBRIDGE_SCRIPT").unwrap_or_else(|_| "marionnet-natbridge.sh".into())
+    crate::config::gate("marionnet-natbridge.sh", "MARIONNET_NATBRIDGE_SCRIPT")
 }
 
 fn nat_of_json(v: &Value) -> Result<NatBridge, GateError> {
@@ -315,7 +315,7 @@ pub fn nat_advice_of_error(e: &GateError) -> Option<String> {
 // ---- the LAN bridge gate ----------------------------------------------------------------
 
 pub fn lanbridge_script() -> String {
-    std::env::var("MARIONNET_LANBRIDGE_SCRIPT").unwrap_or_else(|_| "marionnet-lanbridge.sh".into())
+    crate::config::gate("marionnet-lanbridge.sh", "MARIONNET_LANBRIDGE_SCRIPT")
 }
 
 static LAN_USABLE: Mutex<Option<bool>> = Mutex::new(None);
@@ -397,7 +397,7 @@ pub fn at_exit() {
 // ---- privileges (`privileges.ml`) ---------------------------------------------------------
 
 pub fn sudoers_script() -> String {
-    std::env::var("MARIONNET_SUDOERS_SCRIPT").unwrap_or_else(|_| "marionnet-sudoers.sh".into())
+    crate::config::gate("marionnet-sudoers.sh", "MARIONNET_SUDOERS_SCRIPT")
 }
 
 fn basename(p: &str) -> String {

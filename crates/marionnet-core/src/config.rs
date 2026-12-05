@@ -109,19 +109,111 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("MARIONNET_KEEP_ALL_SNAPSHOTS_WHEN_SAVING", "false"),
 ];
 
+/// The value of `key` in a `marionnet.conf`. The file is meant to be sourced by a shell (the
+/// original's packages write `MARIONNET_KERNELS_PATH=${MARIONNET_PREFIX}/kernels`): `$VAR`,
+/// `${VAR}` and a leading `~` are expanded, against the assignments above them in the same
+/// file, then the environment.
 fn from_file(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
+    assignment(&text, key)
+}
+
+fn assignment(text: &str, key: &str) -> Option<String> {
+    let mut seen: Vec<(String, String)> = Vec::new();
     let mut found = None;
     for l in text.lines() {
         let l = l.trim();
+        let l = l.strip_prefix("export ").unwrap_or(l).trim();
         if l.starts_with('#') {
             continue;
         }
-        if let Some(v) = l.strip_prefix(&format!("{key}=")) {
-            found = Some(v.trim().trim_matches(|c| c == '"' || c == '\'').to_string());
+        let Some((k, v)) = l.split_once('=') else {
+            continue;
+        };
+        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
         }
+        let v = v.trim();
+        let single = v.len() >= 2 && v.starts_with('\'') && v.ends_with('\'');
+        let v = v.trim_matches(|c| c == '"' || c == '\'');
+        let v = if single {
+            v.to_string()
+        } else {
+            expand(v, &seen)
+        };
+        if k == key {
+            found = Some(v.clone());
+        }
+        seen.retain(|(n, _)| n != k);
+        seen.push((k.to_string(), v));
     }
     found
+}
+
+/// `$VAR`, `${VAR}` and a leading `~` of a shell word (no other expansion).
+fn expand(v: &str, seen: &[(String, String)]) -> String {
+    let lookup = |name: &str| {
+        seen.iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+            .or_else(|| std::env::var(name).ok())
+            .unwrap_or_default()
+    };
+    let mut out = String::new();
+    let mut rest = v;
+    if let Some(r) = rest.strip_prefix('~') {
+        if r.is_empty() || r.starts_with('/') {
+            out.push_str(&std::env::var("HOME").unwrap_or_default());
+            rest = r;
+        }
+    }
+    let mut chars = rest.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c != '$' {
+            out.push(c);
+            continue;
+        }
+        let tail = &rest[i + 1..];
+        if let Some(t) = tail.strip_prefix('{') {
+            if let Some(end) = t.find('}') {
+                out.push_str(&lookup(&t[..end]));
+                for _ in 0..end + 2 {
+                    chars.next();
+                }
+                continue;
+            }
+        }
+        let name: String = tail
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if name.is_empty() {
+            out.push('$');
+        } else {
+            out.push_str(&lookup(&name));
+            for _ in 0..name.len() {
+                chars.next();
+            }
+        }
+    }
+    out
+}
+
+/// The configuration file that gives `key` its value, when one does (the environment does
+/// not count): `marionnet doctor` names it when it redirects the search for images.
+pub fn variable_source(key: &str) -> Option<PathBuf> {
+    if std::env::var(key).is_ok_and(|v| !v.is_empty()) {
+        return None;
+    }
+    let mut files = vec![];
+    if let Ok(home) = std::env::var("HOME") {
+        files.push(Path::new(&home).join(".marionnet/marionnet.conf"));
+    }
+    files.push(PathBuf::from("/etc/marionnet/marionnet.conf"));
+    files
+        .into_iter()
+        .find(|f| from_file(f, key).is_some_and(|v| !v.is_empty()))
 }
 
 /// `Configuration.get_string_variable`: an empty value counts as absent.
@@ -191,6 +283,22 @@ pub fn xterm_args(args: Vec<String>) -> Vec<String> {
     v
 }
 
+/// A privileged gate of the original Marionnet (`marionnet-tap.sh`...): the variable `env`
+/// when it is set; else the gate installed beside this executable (the package's, by its
+/// absolute path, so that an older Marionnet earlier in sudo's `secure_path` is not run
+/// instead); else the bare name, found by sudo.
+pub fn gate(name: &str, env: &str) -> String {
+    if let Some(v) = std::env::var(env).ok().filter(|v| !v.is_empty()) {
+        return v;
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| Some(e.parent()?.join(name)))
+        .filter(|p| p.is_file())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| name.to_string())
+}
+
 /// `Initialization.marionnet_terminal`.
 pub fn marionnet_terminal() -> String {
     variable("MARIONNET_TERMINAL").unwrap_or_else(|| "xterm,-T,-e".into())
@@ -225,4 +333,36 @@ pub fn companion_binary_path(name: &str) -> String {
         }
     }
     name.to_string()
+}
+
+#[cfg(test)]
+mod conf_tests {
+    use super::*;
+
+    #[test]
+    fn a_sourced_marionnet_conf_is_expanded() {
+        let text = "# the original's package\nMARIONNET_PREFIX=/usr/share/marionnet\n\
+                    MARIONNET_FILESYSTEMS_PATH=${MARIONNET_PREFIX}/filesystems\n\
+                    export MARIONNET_KERNELS_PATH=\"$MARIONNET_PREFIX/kernels\"\n\
+                    MARIONNET_TERMINAL='xterm,-T,-e'\nMARIONNET_X='$NOT_EXPANDED'\n";
+        assert_eq!(
+            assignment(text, "MARIONNET_FILESYSTEMS_PATH").as_deref(),
+            Some("/usr/share/marionnet/filesystems")
+        );
+        assert_eq!(
+            assignment(text, "MARIONNET_KERNELS_PATH").as_deref(),
+            Some("/usr/share/marionnet/kernels")
+        );
+        assert_eq!(
+            assignment(text, "MARIONNET_TERMINAL").as_deref(),
+            Some("xterm,-T,-e")
+        );
+        assert_eq!(
+            assignment(text, "MARIONNET_X").as_deref(),
+            Some("$NOT_EXPANDED")
+        );
+        assert_eq!(assignment(text, "MARIONNET_NONE"), None);
+        let home = std::env::var("HOME").unwrap_or_default();
+        assert_eq!(assignment("P=~/m\n", "P"), Some(format!("{home}/m")));
+    }
 }

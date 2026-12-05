@@ -62,6 +62,9 @@ tar xzf aur-marionnet-rs-bin.tar.gz && cd marionnet-rs-bin && makepkg -si
 (`makepkg` also builds `slirpvde`, the program of the *world gateway*, which Arch's VDE no
 longer has.)
 
+If an original Marionnet is installed in `/usr/local` (from its own installer), remove it
+first: its `marionnet` comes first in the `PATH`. `marionnet doctor` says so when it happens.
+
 ### Then, on every distribution: the guest images
 
 ```bash

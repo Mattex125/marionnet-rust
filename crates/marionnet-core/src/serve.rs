@@ -130,8 +130,7 @@ pub fn startup_probes() {
             .arg(&tmp),
     );
     if Path::new("/dev/net/tun").exists() {
-        let script =
-            std::env::var("MARIONNET_TAP_SCRIPT").unwrap_or_else(|_| "marionnet-tap.sh".into());
+        let script = crate::config::gate("marionnet-tap.sh", "MARIONNET_TAP_SCRIPT");
         quiet(
             Command::new("sh")
                 .arg("-c")
