@@ -18,7 +18,8 @@ case $image in
       useradd -m builder
       mkdir /build && cp /src/packaging/arch/marionnet-rs-bin/PKGBUILD /dist/*.tar.gz /build/
       chown -R builder /build
-      sed -i "s|^source=.*|source=(\"marionnet-rs-$VERSION-x86_64-linux.tar.gz\")|; s|^pkgver=.*|pkgver=$VERSION|" /build/PKGBUILD
+      # the release tarball from dist/ instead of the GitHub release (the other sources are fetched)
+      sed -i "s|\$url/releases/download/v\$pkgver/||; s|^pkgver=.*|pkgver=$VERSION|" /build/PKGBUILD
       su builder -c "cd /build && makepkg --noconfirm --nodeps" >/dev/null
       # what the package depends on comes from the repositories, lib32-glibc from [multilib]
       pacman -U --noconfirm /build/marionnet-rs-bin-*.pkg.tar.zst

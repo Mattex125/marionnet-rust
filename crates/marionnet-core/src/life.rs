@@ -444,7 +444,7 @@ fn spawn_node_processes(st: &mut State, name: &str) {
         if n.dhcp_enabled {
             args.push("--dhcp".into());
         }
-        if let Ok(p) = sp.spawn(&format!("{}slirpvde", sim::vde_prefix()), &args) {
+        if let Ok(p) = sp.spawn(&sim::slirpvde_program(), &args) {
             accessories.push(p);
         }
     }

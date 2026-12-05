@@ -365,6 +365,24 @@ pub fn wirefilter_args(
     v
 }
 
+/// The world gateway's program: `slirpvde` from VDE, or, where VDE no longer has it (vde2
+/// 2.3.3, Arch), the copy the marionnet-rs package builds in `<prefix>/lib/marionnet-rs`.
+pub fn slirpvde_program() -> String {
+    let named = format!("{}slirpvde", vde_prefix());
+    if crate::doctor::which(&named).is_some() {
+        return named;
+    }
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|e| Some(e.parent()?.parent()?.join("lib/marionnet-rs/slirpvde")));
+    beside
+        .into_iter()
+        .chain([std::path::PathBuf::from("/usr/lib/marionnet-rs/slirpvde")])
+        .find(|p| p.is_file())
+        .map(|p| p.display().to_string())
+        .unwrap_or(named)
+}
+
 /// The console of a switch's management socket: `unixterm`, or `vdeterm`, its name since
 /// vde2 2.3.3 (Arch), when only that one is installed.
 pub fn unixterm_program() -> String {
