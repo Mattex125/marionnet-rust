@@ -89,7 +89,7 @@ jobs:
           for p in marionnet-rs marionnet-rs-bin; do
             mkdir -p "aur/$p"
             sum=$([[ $p == *-bin ]] && echo "$bin_sum" || echo "$src_sum")
-            sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=.*/sha256sums=('$sum')/" \
+            sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=('SKIP'/sha256sums=('$sum'/" \
               "packaging/arch/$p/PKGBUILD" > "aur/$p/PKGBUILD"
           done
           docker run --rm -v "$PWD/aur:/aur" archlinux:latest bash -c '

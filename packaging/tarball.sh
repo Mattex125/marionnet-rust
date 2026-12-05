@@ -19,6 +19,7 @@ for b in marionnet marionnet-rs marionnet_uml_port_helper; do
   install -m 0755 "${BIN_DIR:-$here/target/release}/$b" "$d/target/release/"
 done
 cp -r "$here/scripts" "$here/data" "$here/host" "$d/"
+mkdir -p "$d/packaging" && cp -r "$here/packaging/vde2" "$d/packaging/"
 cp "$here/LICENSE" "$here/NOTICE" "$here/README.md" "$here/USER-GUIDE.md" "$d/"
 mkdir -p "$out"
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz" "$name"

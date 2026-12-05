@@ -97,7 +97,7 @@ pub fn family() -> (Family, String) {
 pub fn package(f: Family, what: &str) -> &'static str {
     match (what, f) {
         ("vde" | "unixterm", _) => "vde2",
-        // vde2 2.3.3 (Arch) no longer has it at all: no package provides it there
+        // vde2 2.3.3 (Arch) no longer has it: the marionnet-rs packages build their own copy
         ("slirpvde", Family::Arch) => "",
         ("slirpvde", _) => "vde2",
         ("xterm", _) => "xterm",
@@ -171,7 +171,7 @@ fn programs() -> Vec<(&'static str, Vec<String>, Level, &'static str)> {
         ),
         (
             "slirpvde",
-            vec![format!("{p}slirpvde")],
+            vec![crate::sim::slirpvde_program()],
             Level::Warn,
             "the world gateway (the guests' way to the Internet) cannot start",
         ),
@@ -233,7 +233,14 @@ fn check_programs(f: Family) -> Vec<Check> {
                 return Check::bad(
                     level,
                     &title,
-                    format!("{detail} (no package of this distribution provides it)"),
+                    if what == "slirpvde" {
+                        format!(
+                            "{detail} (vde2 no longer has it here: the marionnet-rs packages for \
+                             Arch build it in /usr/lib/marionnet-rs; reinstall the package)"
+                        )
+                    } else {
+                        format!("{detail} (no package of this distribution provides it)")
+                    },
                     None,
                 );
             }

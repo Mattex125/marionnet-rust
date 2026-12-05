@@ -35,10 +35,8 @@ grep -q "FAIL  Guest images" <<<"$report" || fail "doctor did not report the mis
 for p in "VDE" "unixterm" "xterm" "Graphviz" "iproute2"; do
   grep -Eq "ok    Programs: $p" <<<"$report" || fail "doctor: $p is missing after installing the package"
 done
-# the world gateway's slirpvde: in the vde2 of Debian and Ubuntu; gone from vde2 2.3.3 (Arch)
-if [[ ! -f /etc/arch-release ]]; then
-  grep -q "ok    Programs: slirpvde" <<<"$report" || fail "doctor: slirpvde is missing"
-fi
+# the world gateway's slirpvde: vde2's on Debian and Ubuntu, the package's own on Arch
+grep -q "ok    Programs: slirpvde" <<<"$report" || fail "doctor: slirpvde is missing"
 
 step "the kernels, through marionnet images fetch (as the student, in ~/.local)"
 # once more after a pause: a network glitch is not what this checks
@@ -76,6 +74,11 @@ ask "add hub h1" >/dev/null || fail "add hub"
 ask "start s1" >/dev/null || fail "start s1"
 ask "wait s1 --state=on --timeout=20" || fail "the switch did not start"
 pgrep -u student vde_switch >/dev/null || { ps aux; fail "no vde_switch process"; }
+ask "add world_gateway G1" >/dev/null || fail "add world_gateway"
+ask "start G1" >/dev/null || fail "start G1"
+ask "wait G1 --state=on --timeout=20" || fail "the world gateway did not start"
+pgrep -u student slirpvde >/dev/null || { ps aux; fail "no slirpvde process (world gateway)"; }
+ask "stop G1" >/dev/null || fail "stop G1"
 ask "stop s1" >/dev/null || fail "stop s1"
 ask "wait s1 --state=off --timeout=20" >/dev/null || fail "the switch did not stop"
 ask "save" || fail "save"
