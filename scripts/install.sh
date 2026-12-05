@@ -25,13 +25,15 @@ bin=${BIN_DIR:-$here/target/release}
 for b in marionnet marionnet-rs marionnet_uml_port_helper; do
   [[ -x $bin/$b ]] || { echo "install.sh: $bin/$b is missing: cargo build --release" >&2; exit 1; }
 done
-install -d "$root/bin" "$root/share/applications" "$root/share/icons/hicolor/scalable/apps" \
-  "$root/share/mime/packages" "$root/share/doc/marionnet-rs"
+install -d "$root/bin" "$root/share/applications" "$root/share/mime/packages" \
+  "$root/share/doc/marionnet-rs"
 install -m 0755 "$bin/marionnet" "$bin/marionnet-rs" "$bin/marionnet_uml_port_helper" \
   "$here/scripts/marionnet_telnet.sh" "$root/bin/"
 install -m 0644 "$here/data/org.marionnet.Marionnet.desktop" "$root/share/applications/"
-install -m 0644 "$here/data/icons/hicolor/scalable/apps/org.marionnet.Marionnet.svg" \
-  "$root/share/icons/hicolor/scalable/apps/"
+for icon in "$here"/data/icons/hicolor/*/apps/org.marionnet.Marionnet.png; do
+  size=$(basename "$(dirname "$(dirname "$icon")")")
+  install -Dm 0644 "$icon" "$root/share/icons/hicolor/$size/apps/org.marionnet.Marionnet.png"
+done
 install -m 0644 "$here/data/org.marionnet.Marionnet.xml" "$root/share/mime/packages/"
 install -m 0644 "$here/LICENSE" "$here/NOTICE" "$root/share/doc/marionnet-rs/"
 install -m 0644 "$here/host/README.md" "$root/share/doc/marionnet-rs/README.host.md"
