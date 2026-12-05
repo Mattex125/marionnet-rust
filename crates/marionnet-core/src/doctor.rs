@@ -96,7 +96,10 @@ pub fn family() -> (Family, String) {
 /// The package that provides `what` (a key of the table below) in a family.
 pub fn package(f: Family, what: &str) -> &'static str {
     match (what, f) {
-        ("vde", _) => "vde2",
+        ("vde" | "unixterm", _) => "vde2",
+        // vde2 2.3.3 (Arch) no longer has it at all: no package provides it there
+        ("slirpvde", Family::Arch) => "",
+        ("slirpvde", _) => "vde2",
         ("xterm", _) => "xterm",
         ("dot", _) => "graphviz",
         ("telnet", Family::Arch) => "inetutils",
@@ -159,12 +162,24 @@ fn programs() -> Vec<(&'static str, Vec<String>, Level, &'static str)> {
     vec![
         (
             "vde",
-            ["vde_switch", "wirefilter", "slirpvde", "unixterm"]
+            ["vde_switch", "wirefilter"]
                 .iter()
                 .map(|t| format!("{p}{t}"))
                 .collect(),
             Level::Fail,
-            "no switch, hub, cable or gateway can start",
+            "no switch, hub or cable can start",
+        ),
+        (
+            "slirpvde",
+            vec![format!("{p}slirpvde")],
+            Level::Warn,
+            "the world gateway (the guests' way to the Internet) cannot start",
+        ),
+        (
+            "unixterm",
+            vec![crate::sim::unixterm_program()],
+            Level::Warn,
+            "the switches' consoles do not open",
         ),
         (
             "xterm",
@@ -210,16 +225,24 @@ fn check_programs(f: Family) -> Vec<Check> {
                 .collect();
             let title = format!("Programs: {}", progs_label(what));
             if missing.is_empty() {
-                Check::ok(&title, "installed")
-            } else {
-                let pkg = package(f, what).to_string();
-                Check {
+                return Check::ok(&title, "installed");
+            }
+            let pkg = package(f, what).to_string();
+            let detail = format!("missing {}: {cost}", missing.join(", "));
+            if pkg.is_empty() {
+                return Check::bad(
                     level,
-                    title,
-                    detail: format!("missing {}: {cost}", missing.join(", ")),
-                    fix: Some(install_command(f, std::slice::from_ref(&pkg))),
-                    packages: vec![pkg],
-                }
+                    &title,
+                    format!("{detail} (no package of this distribution provides it)"),
+                    None,
+                );
+            }
+            Check {
+                level,
+                title,
+                detail,
+                fix: Some(install_command(f, std::slice::from_ref(&pkg))),
+                packages: vec![pkg],
             }
         })
         .collect()
@@ -228,6 +251,8 @@ fn check_programs(f: Family) -> Vec<Check> {
 fn progs_label(what: &str) -> &str {
     match what {
         "vde" => "VDE (switches, hubs, cables)",
+        "slirpvde" => "slirpvde (world gateway)",
+        "unixterm" => "unixterm (switch consoles)",
         "xterm" => "xterm (consoles)",
         "telnet" => "telnet (router terminals)",
         "dot" => "Graphviz (automatic layout)",

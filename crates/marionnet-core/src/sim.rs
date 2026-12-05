@@ -365,9 +365,22 @@ pub fn wirefilter_args(
     v
 }
 
+/// The console of a switch's management socket: `unixterm`, or `vdeterm`, its name since
+/// vde2 2.3.3 (Arch), when only that one is installed.
+pub fn unixterm_program() -> String {
+    let p = vde_prefix();
+    let unixterm = format!("{p}unixterm");
+    let vdeterm = format!("{p}vdeterm");
+    if crate::doctor::which(&unixterm).is_none() && crate::doctor::which(&vdeterm).is_some() {
+        vdeterm
+    } else {
+        unixterm
+    }
+}
+
 /// The program of an xterm wrapper around `unixterm` (ledit, rlfe or rlwrap when installed).
 pub fn unixterm_command(mgmt: &Path) -> String {
-    let base = format!("{}unixterm {}", vde_prefix(), mgmt.display());
+    let base = format!("{} {}", unixterm_program(), mgmt.display());
     let path = std::env::var("PATH").unwrap_or_default();
     for w in ["ledit", "rlfe", "rlwrap"] {
         if path
