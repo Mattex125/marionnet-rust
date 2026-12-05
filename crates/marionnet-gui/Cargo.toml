@@ -70,3 +70,7 @@ harness = false
 [[test]]
 name = "a11y"
 harness = false
+
+[[test]]
+name = "screenshots"
+harness = false

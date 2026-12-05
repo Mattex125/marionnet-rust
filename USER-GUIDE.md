@@ -8,17 +8,20 @@ Marionnet's `.mar` files: both open each other's projects.
 
 ## Installing
 
-Build, then install side by side (the console helper must stay beside the programs):
+The [README](README.md#install) gives the commands for each distribution: a package (`.deb`
+for Ubuntu and Debian, a PKGBUILD for Arch), then the guest images:
 
 ```bash
-cargo build --release
-sudo scripts/install.sh /usr/local
+marionnet images fetch           # for you, in ~/.local/share/marionnet
+sudo marionnet images fetch --system   # for every account (a computer lab)
+marionnet images list            # what is published, and what is installed
 ```
 
-On Ubuntu 24.04 the build needs `libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev`. Running
-networks needs the rest of a Marionnet installation: VDE (`vde2`), the UML kernels and
-filesystems, Graphviz, `xterm`, `telnet`, and, for the bridges to the host, the privileged
-gates and their sudoers rules. `oracle/setup-native.sh` sets all of it up.
+`marionnet doctor` checks the host: the images, VDE, xterm, telnet, Graphviz, the 32-bit C
+library of the routers' kernel, `/dev/net/tun`, the privileged helpers and their sudoers
+rule, the working directory; each problem comes with the command that fixes it. The same
+report is in the window (main menu, **System Check**), and a banner says when no guest image
+is installed.
 
 ## Starting
 
