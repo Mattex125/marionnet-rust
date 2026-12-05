@@ -196,8 +196,11 @@ impl Cli {
 
 /// The program (after the port-helper dispatch).
 pub fn run(args: Vec<String>) -> i32 {
+    if let Some(code) = crate::commands::dispatch(&args) {
+        return code;
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{USAGE}");
+        println!("{USAGE}\n{}", crate::commands::USAGE);
         return 0;
     }
     let cli = match Cli::parse(&args) {
@@ -316,6 +319,56 @@ fn install_app_actions(app: &adw::Application, ui: &Rc<RefCell<Option<Rc<Ui>>>>)
         }
     });
     app.add_action(&prefs);
+
+    let check = gio::SimpleAction::new("system-check", None);
+    let u = ui.clone();
+    check.connect_activate(move |_, _| {
+        if let Some(ui) = u.borrow().as_ref() {
+            system_check_dialog(&ui.window);
+        }
+    });
+    app.add_action(&check);
+}
+
+/// `marionnet doctor` in a dialog: the checks run off the main loop, then show.
+pub fn system_check_dialog(parent: &impl IsA<gtk::Widget>) {
+    let text = gtk::TextView::builder()
+        .editable(false)
+        .monospace(true)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .top_margin(12)
+        .bottom_margin(12)
+        .left_margin(12)
+        .right_margin(12)
+        .build();
+    text.buffer().set_text("Checking this computer…");
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&text)
+        .min_content_height(420)
+        .min_content_width(640)
+        .vexpand(true)
+        .build();
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(&scroll));
+    let dialog = adw::Dialog::builder()
+        .title("System Check")
+        .child(&view)
+        .content_width(720)
+        .content_height(520)
+        .build();
+    dialog.present(Some(parent));
+    glib::spawn_future_local(async move {
+        let report = gio::spawn_blocking(|| {
+            marionnet_core::doctor::report(&marionnet_core::doctor::run()).0
+        })
+        .await
+        .unwrap_or_else(|_| "The checks could not run.".into());
+        text.buffer().set_text(&format!(
+            "{report}\nThe same report in a terminal: marionnet doctor\n\
+             Guest images: marionnet images fetch (for you) or sudo marionnet images fetch --system\n"
+        ));
+    });
 }
 
 /// The application's icon when it is installed (scripts/install.sh), a theme icon otherwise.

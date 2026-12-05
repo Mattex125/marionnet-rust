@@ -1,0 +1,36 @@
+# Maintainer: marionnet-rs contributors <marionnet-rs@users.noreply.github.com>
+# Built from the sources of a release tag (Arch's own Rust is recent enough).
+pkgname=marionnet-rs
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Virtual network laboratory: UML machines, routers, switches and cables on a canvas (Rust port of Marionnet)"
+arch=('x86_64')
+url="https://github.com/Mattex125/marionnet-rust"
+license=('GPL-2.0-or-later')
+depends=('gtk4' 'libadwaita' 'gtksourceview5' 'cairo' 'pango' 'glib2'
+         'vde2' 'xterm' 'graphviz' 'inetutils' 'iproute2' 'sudo' 'bash' 'curl' 'ca-certificates' 'xz')
+makedepends=('rust')
+optdepends=('lib32-glibc: the 32-bit kernels of the router images (enable [multilib])'
+            'dnsmasq: DHCP on the NAT bridge'
+            'iptables: the NAT bridge')
+provides=('marionnet')
+conflicts=('marionnet' 'marionnet-rs-bin')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "marionnet-rust-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "marionnet-rust-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p marionnet-gui -p marionnet-core
+}
+
+package() {
+  cd "marionnet-rust-$pkgver"
+  DESTDIR="$pkgdir" ./scripts/install.sh /usr
+}

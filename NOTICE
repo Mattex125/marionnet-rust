@@ -12,8 +12,9 @@ Original Marionnet:
   Copyright (C) 2023-2026  Université Sorbonne Paris Nord
   and the contributors listed in its AUTHORS and THANKS files.
 
-The privileged helper scripts ("gates") of the original project are reused unmodified at
-run time; they are not copied into this repository.
+The privileged helper scripts ("gates") and the image installer of the original project are
+carried unmodified in host/ (see host/README.md for their provenance and digests) and
+installed with this port; they keep their authors' copyright and the same licence.
 
 Oracle used for differential testing: git.launchpad.net/marionnet @
 a13af2613ab4519ba5b288ada17d49012366f779 (2026-11-09, r1059).

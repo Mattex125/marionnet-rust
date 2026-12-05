@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/marionnet-core", "crates/marionnet-gui", "crates/oracle-harness"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
 repository = "https://github.com/Mattex125/marionnet-rust"

@@ -667,7 +667,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "marionnet-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "base64",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "marionnet-gui"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "async-channel",
  "cairo-rs",
@@ -740,7 +740,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "oracle-harness"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "base64",
  "flate2",

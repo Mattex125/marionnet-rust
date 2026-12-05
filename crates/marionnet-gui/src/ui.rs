@@ -310,6 +310,7 @@ impl Ui {
                 .build(),
         );
         let main_menu = gio::Menu::new();
+        main_menu.append(Some("System Check"), Some("app.system-check"));
         main_menu.append(Some("Preferences"), Some("app.preferences"));
         main_menu.append(Some("Keyboard Shortcuts"), Some("app.shortcuts"));
         main_menu.append(Some("About Marionnet"), Some("app.about"));
@@ -389,6 +390,19 @@ impl Ui {
         let banner = adw::Banner::new(EXAM_BANNER);
         banner.set_revealed(marionnet_core::config::options().exam);
 
+        // no guest image: nothing but switches, hubs and cables can start
+        let no_images = adw::Banner::builder()
+            .title("No guest images are installed: machines and routers cannot start")
+            .button_label("System Check")
+            .action_name("app.system-check")
+            .build();
+        no_images.set_revealed(
+            marionnet_core::inventory::Inventory::discover()
+                .machine
+                .filesystems
+                .is_empty(),
+        );
+
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&stack));
 
@@ -432,6 +446,7 @@ impl Ui {
         let view = adw::ToolbarView::new();
         view.add_top_bar(&header);
         view.add_top_bar(&banner);
+        view.add_top_bar(&no_images);
         view.set_content(Some(&toasts));
         view.add_bottom_bar(&bar);
         window.set_content(Some(&view));

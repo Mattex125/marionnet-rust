@@ -1,0 +1,571 @@
+// What this host needs to run networks, checked and explained (`marionnet doctor`).
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! Every check names what fails, what it costs (which components will not run) and, when the
+//! remedy is a command, the command for the distribution found in `/etc/os-release` (apt,
+//! pacman or dnf). Nothing here changes the host: the one command run with privileges is the
+//! oracle's own start-up probe, `sudo -n marionnet-tap.sh probe`, which never asks for a
+//! password.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone)]
+pub struct Check {
+    pub level: Level,
+    pub title: String,
+    pub detail: String,
+    /// A command that fixes it, for this distribution.
+    pub fix: Option<String>,
+    /// The packages missing (gathered into one install command at the end).
+    pub packages: Vec<String>,
+}
+
+impl Check {
+    fn ok(title: &str, detail: impl Into<String>) -> Check {
+        Check {
+            level: Level::Ok,
+            title: title.into(),
+            detail: detail.into(),
+            fix: None,
+            packages: vec![],
+        }
+    }
+    fn bad(level: Level, title: &str, detail: impl Into<String>, fix: Option<String>) -> Check {
+        Check {
+            level,
+            title: title.into(),
+            detail: detail.into(),
+            fix,
+            packages: vec![],
+        }
+    }
+}
+
+/// The family of the distribution: it decides the package names and the install command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Debian,
+    Arch,
+    Fedora,
+    Other,
+}
+
+/// The family and the pretty name, from an `os-release` text.
+pub fn family_of(os_release: &str) -> (Family, String) {
+    let field = |k: &str| {
+        os_release
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("{k}=")))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .unwrap_or_default()
+    };
+    let ids = format!("{} {}", field("ID"), field("ID_LIKE"));
+    let has = |w: &str| ids.split_whitespace().any(|x| x == w);
+    let family = if has("debian") || has("ubuntu") {
+        Family::Debian
+    } else if has("arch") {
+        Family::Arch
+    } else if has("fedora") || has("rhel") {
+        Family::Fedora
+    } else {
+        Family::Other
+    };
+    let mut name = field("PRETTY_NAME");
+    if name.is_empty() {
+        name = "unknown distribution".into();
+    }
+    (family, name)
+}
+
+pub fn family() -> (Family, String) {
+    let text = std::fs::read_to_string("/etc/os-release")
+        .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+        .unwrap_or_default();
+    family_of(&text)
+}
+
+/// The package that provides `what` (a key of the table below) in a family.
+pub fn package(f: Family, what: &str) -> &'static str {
+    match (what, f) {
+        ("vde", _) => "vde2",
+        ("xterm", _) => "xterm",
+        ("dot", _) => "graphviz",
+        ("telnet", Family::Arch) => "inetutils",
+        ("telnet", _) => "telnet",
+        ("ip", Family::Fedora) => "iproute",
+        ("ip", _) => "iproute2",
+        ("sudo", _) => "sudo",
+        ("lib32", Family::Debian) => "libc6-i386",
+        ("lib32", Family::Arch) => "lib32-glibc",
+        ("lib32", _) => "glibc.i686",
+        ("curl", _) => "curl",
+        ("xz", Family::Debian) => "xz-utils",
+        ("xz", _) => "xz",
+        _ => "",
+    }
+}
+
+/// The command that installs `pkgs` in a family.
+pub fn install_command(f: Family, pkgs: &[String]) -> String {
+    let list = pkgs.join(" ");
+    match f {
+        Family::Debian => format!("sudo apt install {list}"),
+        Family::Arch => format!("sudo pacman -S --needed {list}"),
+        Family::Fedora => format!("sudo dnf install {list}"),
+        Family::Other => format!("install with your package manager: {list}"),
+    }
+}
+
+/// `name` on the `PATH`, or in the system directories a user's `PATH` may lack.
+pub fn which(name: &str) -> Option<PathBuf> {
+    if name.contains('/') {
+        return Path::new(name).is_file().then(|| PathBuf::from(name));
+    }
+    let path = std::env::var("PATH").unwrap_or_default();
+    path.split(':')
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .chain(["/usr/local/sbin", "/usr/sbin", "/sbin"].map(PathBuf::from))
+        .map(|d| d.join(name))
+        .find(|p| is_executable(p))
+}
+
+fn is_executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+fn quiet_status(c: &mut Command) -> Option<i32> {
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()
+        .and_then(|s| s.code())
+}
+
+/// The programs Marionnet runs: (what, programs, level when missing, what it costs).
+fn programs() -> Vec<(&'static str, Vec<String>, Level, &'static str)> {
+    let p = crate::sim::vde_prefix();
+    vec![
+        (
+            "vde",
+            ["vde_switch", "wirefilter", "slirpvde", "unixterm"]
+                .iter()
+                .map(|t| format!("{p}{t}"))
+                .collect(),
+            Level::Fail,
+            "no switch, hub, cable or gateway can start",
+        ),
+        (
+            "xterm",
+            vec!["xterm".into()],
+            Level::Fail,
+            "the machines have no console",
+        ),
+        (
+            "telnet",
+            vec!["telnet".into()],
+            Level::Warn,
+            "the routers' terminals do not open",
+        ),
+        (
+            "dot",
+            vec!["dot".into()],
+            Level::Warn,
+            "new components are not placed automatically, and the classic drawing is unavailable",
+        ),
+        (
+            "ip",
+            vec!["ip".into()],
+            Level::Warn,
+            "no tap: the guests cannot reach the host, no NAT or LAN bridge",
+        ),
+        (
+            "sudo",
+            vec!["sudo".into()],
+            Level::Warn,
+            "no tap: the guests cannot reach the host, no NAT or LAN bridge",
+        ),
+    ]
+}
+
+fn check_programs(f: Family) -> Vec<Check> {
+    programs()
+        .into_iter()
+        .map(|(what, progs, level, cost)| {
+            let missing: Vec<&str> = progs
+                .iter()
+                .filter(|p| which(p).is_none())
+                .map(|p| p.rsplit('/').next().unwrap_or(p))
+                .collect();
+            let title = format!("Programs: {}", progs_label(what));
+            if missing.is_empty() {
+                Check::ok(&title, "installed")
+            } else {
+                let pkg = package(f, what).to_string();
+                Check {
+                    level,
+                    title,
+                    detail: format!("missing {}: {cost}", missing.join(", ")),
+                    fix: Some(install_command(f, std::slice::from_ref(&pkg))),
+                    packages: vec![pkg],
+                }
+            }
+        })
+        .collect()
+}
+
+fn progs_label(what: &str) -> &str {
+    match what {
+        "vde" => "VDE (switches, hubs, cables)",
+        "xterm" => "xterm (consoles)",
+        "telnet" => "telnet (router terminals)",
+        "dot" => "Graphviz (automatic layout)",
+        "ip" => "iproute2 (taps)",
+        "sudo" => "sudo (privileged helpers)",
+        _ => what,
+    }
+}
+
+fn check_arch() -> Check {
+    let a = std::env::consts::ARCH;
+    if a == "x86_64" {
+        Check::ok("Architecture", a)
+    } else {
+        Check::bad(
+            Level::Fail,
+            "Architecture",
+            format!(
+                "{a}: the guests are User-Mode Linux kernels for x86 and cannot run on this \
+                 processor (ARM machines and Apple Silicon Macs are not supported)"
+            ),
+            None,
+        )
+    }
+}
+
+fn check_images(f: Family) -> Vec<Check> {
+    let inv = crate::inventory::Inventory::discover();
+    let place = inv
+        .kernels_dir
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let fetch = Some("marionnet images fetch".to_string());
+    let mut out = vec![];
+    if inv.machine.kernels.is_empty() {
+        out.push(Check::bad(
+            Level::Fail,
+            "Guest images",
+            format!("no UML kernel found (looked in {place} and the other installation places)"),
+            fetch,
+        ));
+        return out;
+    }
+    let epithets = |i: &crate::inventory::Installations| {
+        i.filesystems
+            .iter()
+            .map(|f| f.epithet.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if inv.machine.filesystems.is_empty() {
+        out.push(Check::bad(
+            Level::Fail,
+            "Guest images",
+            format!("kernels in {place}, but no machine filesystem"),
+            fetch.clone(),
+        ));
+    } else {
+        out.push(Check::ok(
+            "Guest images",
+            format!(
+                "{place}: kernels {}; machines {}; routers {}",
+                inv.machine.kernels.join(", "),
+                epithets(&inv.machine),
+                if inv.router.filesystems.is_empty() {
+                    "none".to_string()
+                } else {
+                    epithets(&inv.router)
+                }
+            ),
+        ));
+    }
+    if inv.router.filesystems.is_empty() {
+        out.push(Check::bad(
+            Level::Warn,
+            "Router images",
+            "no router filesystem: routers cannot be started",
+            fetch,
+        ));
+    }
+    // the 32-bit kernel of the router images needs the 32-bit C library
+    if inv.machine.kernels.iter().any(|k| k.ends_with("-i386")) {
+        let loader = ["/lib/ld-linux.so.2", "/usr/lib/ld-linux.so.2"]
+            .iter()
+            .any(|p| Path::new(p).exists());
+        if loader {
+            out.push(Check::ok("32-bit C library", "installed (32-bit kernels)"));
+        } else {
+            let pkg = package(f, "lib32").to_string();
+            let fix = match f {
+                Family::Arch => format!(
+                    "enable the [multilib] repository in /etc/pacman.conf, then: sudo pacman -Syu {pkg}"
+                ),
+                _ => install_command(f, std::slice::from_ref(&pkg)),
+            };
+            out.push(Check {
+                level: Level::Warn,
+                title: "32-bit C library".into(),
+                detail: "missing: the 32-bit kernels (the router images) cannot start".into(),
+                fix: Some(fix),
+                packages: if f == Family::Arch { vec![] } else { vec![pkg] },
+            });
+        }
+    }
+    out
+}
+
+fn check_tun() -> Check {
+    let tun = Path::new("/dev/net/tun");
+    if !tun.exists() {
+        return Check::bad(
+            Level::Warn,
+            "/dev/net/tun",
+            "missing: the guests cannot reach the host, no NAT or LAN bridge",
+            Some("sudo modprobe tun".into()),
+        );
+    }
+    let c = std::ffi::CString::new("/dev/net/tun").unwrap_or_default();
+    // SAFETY: a valid NUL-terminated path, no pointer kept
+    let rw = unsafe { libc::access(c.as_ptr(), libc::R_OK | libc::W_OK) } == 0;
+    if rw {
+        Check::ok("/dev/net/tun", "usable")
+    } else {
+        Check::bad(
+            Level::Warn,
+            "/dev/net/tun",
+            "not readable and writable by you: the guests cannot reach the host",
+            Some("sudo chmod 0666 /dev/net/tun".into()),
+        )
+    }
+}
+
+fn check_gates() -> Vec<Check> {
+    let tap = std::env::var("MARIONNET_TAP_SCRIPT").unwrap_or_else(|_| "marionnet-tap.sh".into());
+    let sudoers = crate::host::sudoers_script();
+    let Some(tap_path) = which(&tap) else {
+        return vec![Check::bad(
+            Level::Warn,
+            "Privileged helpers",
+            "marionnet-tap.sh is not installed: the guests cannot reach the host, no NAT or \
+             LAN bridge (everything else works)",
+            Some("reinstall the marionnet-rs package".into()),
+        )];
+    };
+    let user = std::env::var("USER").unwrap_or_else(|_| "$USER".into());
+    let probe = if which("sudo").is_some() {
+        quiet_status(
+            Command::new("sudo")
+                .args(["-n", "--"])
+                .arg(&tap_path)
+                .arg("probe"),
+        )
+    } else {
+        None
+    };
+    if probe == Some(0) {
+        vec![Check::ok(
+            "Privileged helpers",
+            format!("{} usable without a password", tap_path.display()),
+        )]
+    } else {
+        vec![Check::bad(
+            Level::Warn,
+            "Privileged helpers",
+            "no sudoers rule for you: the guests cannot reach the host (machines, switches, \
+             routers and cables work without it)",
+            Some(format!(
+                "sudo {} install {user}    (add --enable-natbridge for the NAT gateway)",
+                basename(&sudoers)
+            )),
+        )]
+    }
+}
+
+fn basename(p: &str) -> &str {
+    p.rsplit('/').next().unwrap_or(p)
+}
+
+fn check_working_directory() -> Check {
+    let tmp = crate::model::temporary_directory();
+    let title = "Working directory";
+    let probe = tempfile_probe(&tmp);
+    if !probe {
+        return Check::bad(
+            Level::Fail,
+            title,
+            format!("{} is not writable", tmp.display()),
+            Some("export MARIONNET_TMPDIR=/tmp".into()),
+        );
+    }
+    let sparse = quiet_status(
+        Command::new("bash")
+            .arg("-c")
+            .arg(include_str!("scripts/can-directory-host-sparse-files.sh"))
+            .arg("can-directory-host-sparse-files")
+            .arg(&tmp),
+    );
+    if sparse == Some(0) {
+        Check::ok(title, format!("{} (sparse files)", tmp.display()))
+    } else {
+        Check::bad(
+            Level::Warn,
+            title,
+            format!(
+                "{} cannot hold sparse files (a network or FUSE file system?): every machine \
+                 writes gigabytes instead of megabytes",
+                tmp.display()
+            ),
+            Some("export MARIONNET_TMPDIR=/tmp   (a local disk)".into()),
+        )
+    }
+}
+
+fn tempfile_probe(dir: &Path) -> bool {
+    let p = dir.join(format!(".marionnet-doctor-{}", std::process::id()));
+    let ok = std::fs::write(&p, b"").is_ok();
+    let _ = std::fs::remove_file(&p);
+    ok
+}
+
+fn check_display() -> Check {
+    let x = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+    let w = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    match (x, w) {
+        (true, _) => Check::ok("Display", "X11 available (the consoles are xterms)"),
+        (false, true) => Check::bad(
+            Level::Warn,
+            "Display",
+            "Wayland without X11 (XWayland): the window opens, the xterm consoles do not",
+            Some("enable XWayland in your compositor".into()),
+        ),
+        (false, false) => Check::bad(
+            Level::Warn,
+            "Display",
+            "no graphical session: only `marionnet --headless` works here",
+            None,
+        ),
+    }
+}
+
+/// Every check, in the order they are shown.
+pub fn run() -> Vec<Check> {
+    let (f, _) = family();
+    let mut out = vec![check_arch()];
+    out.extend(check_images(f));
+    out.extend(check_programs(f));
+    out.push(check_tun());
+    out.extend(check_gates());
+    out.push(check_working_directory());
+    out.push(check_display());
+    out
+}
+
+/// The report as text, and whether nothing failed.
+pub fn report(checks: &[Check]) -> (String, bool) {
+    let (f, name) = family();
+    let mut s = format!("Marionnet system check ({name})\n\n");
+    for c in checks {
+        let tag = match c.level {
+            Level::Ok => "ok  ",
+            Level::Warn => "WARN",
+            Level::Fail => "FAIL",
+        };
+        s.push_str(&format!("  {tag}  {}: {}\n", c.title, c.detail));
+        if let Some(fix) = &c.fix {
+            s.push_str(&format!("        fix: {fix}\n"));
+        }
+    }
+    let fails = checks.iter().filter(|c| c.level == Level::Fail).count();
+    let warns = checks.iter().filter(|c| c.level == Level::Warn).count();
+    let mut pkgs: Vec<String> = checks.iter().flat_map(|c| c.packages.clone()).collect();
+    pkgs.sort();
+    pkgs.dedup();
+    s.push('\n');
+    if pkgs.len() > 1 {
+        s.push_str(&format!(
+            "All the missing packages at once:\n    {}\n\n",
+            install_command(f, &pkgs)
+        ));
+    }
+    s.push_str(&match (fails, warns) {
+        (0, 0) => "Everything is in place.\n".to_string(),
+        (0, w) => format!("Networks run; {w} warning(s) above limit what they can do.\n"),
+        (n, w) => format!("{n} problem(s) and {w} warning(s): fix the problems first.\n"),
+    });
+    (s, fails == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn families_from_os_release() {
+        let f = |t: &str| family_of(t).0;
+        assert_eq!(f("ID=ubuntu\nID_LIKE=debian\n"), Family::Debian);
+        assert_eq!(f("ID=debian\n"), Family::Debian);
+        assert_eq!(
+            f("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n"),
+            Family::Debian
+        );
+        assert_eq!(f("ID=arch\n"), Family::Arch);
+        assert_eq!(f("ID=endeavouros\nID_LIKE=arch\n"), Family::Arch);
+        assert_eq!(f("ID=fedora\n"), Family::Fedora);
+        assert_eq!(f("ID=void\n"), Family::Other);
+        assert_eq!(
+            family_of("PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nID=debian").1,
+            "Debian GNU/Linux 13 (trixie)"
+        );
+    }
+
+    #[test]
+    fn install_commands_per_family() {
+        let p = vec![
+            "vde2".to_string(),
+            package(Family::Arch, "telnet").to_string(),
+        ];
+        assert_eq!(
+            install_command(Family::Arch, &p),
+            "sudo pacman -S --needed vde2 inetutils"
+        );
+        assert_eq!(
+            install_command(Family::Debian, &["libc6-i386".into()]),
+            "sudo apt install libc6-i386"
+        );
+    }
+
+    #[test]
+    fn the_report_counts_and_gathers_packages() {
+        let mut a = Check::bad(Level::Fail, "A", "x", None);
+        a.packages = vec!["vde2".into()];
+        let mut b = Check::bad(Level::Warn, "B", "y", None);
+        b.packages = vec!["xterm".into()];
+        let (text, ok) = report(&[a, b, Check::ok("C", "z")]);
+        assert!(!ok);
+        assert!(text.contains("FAIL  A: x"));
+        assert!(text.contains("vde2 xterm"));
+        assert!(text.contains("1 problem(s) and 1 warning(s)"));
+    }
+}
