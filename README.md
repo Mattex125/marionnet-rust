@@ -1,11 +1,163 @@
-# marionnet-rust
+<p align="center"><img src="assets/icon-128.png" width="112" alt=""></p>
 
-A Rust port of [Marionnet](https://www.marionnet.org), the virtual network laboratory based on
-User-Mode Linux and VDE. Licence: GPL-2.0-or-later (see `LICENSE` and `NOTICE`).
+# Marionnet
 
-The port is driven by **differential testing**: the original OCaml implementation
-(`git.launchpad.net/marionnet`, frozen at commit `a13af26`) is the behavioural oracle, and every
-module of the Rust engine must pass the same suite the oracle passes.
+**A virtual network laboratory.** Draw a network of Linux machines, routers, switches, hubs
+and cables, press *Start All*, and it runs: every machine is a real Linux system (User-Mode
+Linux) with its own console, every cable a link whose loss, delay and errors you can set. It
+is made for learning networking: addressing, routing, VLANs, NAT, services, failures.
+
+This is a Rust port of [Marionnet](https://www.marionnet.org), easy to install on a modern
+Linux, with a new GTK 4 interface. Projects (`.mar`) open in both, and the original's guest
+images, scripts and control protocol are used unchanged.
+
+![A small lab running: two subnets, a router and a way out to the Internet](assets/screenshots/running.png)
+
+## Requirements
+
+- **A PC with an Intel or AMD processor (x86-64).** The virtual machines are x86 Linux
+  kernels: ARM laptops and Macs with Apple Silicon cannot run them, not even in a virtual
+  machine.
+- **Linux, from 2024 on:**
+
+  | Works | Does not (its GTK is too old) |
+  |---|---|
+  | Ubuntu 24.04, 26.04 and their derivatives (Linux Mint 22, Pop!_OS 24.04, Zorin OS 18, elementary OS 8) | Ubuntu 22.04, Linux Mint 21, Zorin OS 17 |
+  | Debian 13 | Debian 12 |
+  | Arch Linux, Omarchy, EndeavourOS, Manjaro | |
+
+- **About 6 GB of disk** for the guest images (a 1 GB download), and 4 GB of RAM or more
+  (each virtual machine uses 128 to 192 MB).
+- Administrator rights to install it. Using it needs none.
+
+## Install
+
+### Ubuntu, Debian, Linux Mint
+
+```bash
+wget https://github.com/Mattex125/marionnet-rust/releases/latest/download/marionnet-rs_amd64.deb
+```
+
+```bash
+sudo apt install ./marionnet-rs_amd64.deb
+```
+
+### Arch Linux, Omarchy, EndeavourOS, Manjaro
+
+The routers' images need the 32-bit C library: enable the `[multilib]` repository in
+`/etc/pacman.conf` if it is not already, then:
+
+```bash
+sudo pacman -Syu --needed base-devel lib32-glibc
+```
+
+```bash
+curl -LO https://github.com/Mattex125/marionnet-rust/releases/latest/download/aur-marionnet-rs-bin.tar.gz
+```
+
+```bash
+tar xzf aur-marionnet-rs-bin.tar.gz && cd marionnet-rs-bin && makepkg -si
+```
+
+(`makepkg` also builds `slirpvde`, the program of the *world gateway*, which Arch's VDE no
+longer has.)
+
+### Then, on every distribution: the guest images
+
+```bash
+marionnet images fetch
+```
+
+It downloads the kernels and the Debian images of the original Marionnet (about 1 GB, checked
+against their published checksums) into `~/.local/share/marionnet`. Then:
+
+```bash
+marionnet doctor
+```
+
+checks everything the networks need and, for each missing piece, prints the command that
+installs it. Start the program from the applications menu, or with `marionnet` (or
+`marionnet lab.mar` to open a project).
+
+### Optional: the way to the host and to the Internet through a bridge
+
+Machines, routers, switches, hubs, cables and the *world gateway* need no privilege. The
+guests' access to the host (`eth42`), the *NAT bridge* and the *LAN bridge* go through small
+privileged helpers, which an administrator grants once:
+
+```bash
+sudo marionnet-sudoers.sh install --enable-natbridge "$USER"
+```
+
+### For a computer lab
+
+Install the package on the lab's machines, then put the images where every account finds
+them, and grant the helpers to the students' group:
+
+```bash
+sudo marionnet images fetch --system
+```
+
+```bash
+sudo marionnet-sudoers.sh install --enable-natbridge %students
+```
+
+The students need nothing else. Keep each session's working files on a local disk: when the
+temporary directory is on a network file system, `marionnet doctor` says so, and
+`MARIONNET_TMPDIR=/tmp` fixes it. A classroom without Internet access can fetch the images
+from a local copy: `marionnet images fetch --system --from /path/to/mirror`.
+
+### From the sources
+
+With [Rust](https://rustup.rs) 1.97 or newer, and on Ubuntu or Debian
+`sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev`:
+
+```bash
+cargo build --release
+```
+
+```bash
+sudo scripts/install.sh /usr/local
+```
+
+## How it is used
+
+**1. Draw the network.** Pick components in the left column and click or drag them onto
+the canvas; draw a cable from one component to another (the right kind of cable is chosen
+for you). Graphviz can arrange everything in one click, and the addresses can be shown on the
+cables.
+
+![Designing: two subnets joined by a router](assets/screenshots/design.png)
+
+**2. Configure it.** Select a component to edit it on the right: memory, distribution,
+network cards, addresses, a startup script with ready-made snippets (IPv4 forwarding, routes,
+NAT, services...).
+
+![The inspector of a machine](assets/screenshots/inspector.png)
+
+**3. Run it.** *Start All* boots every machine; each LED turns green when its link is up, and
+the cables flash with the traffic. Every machine has its console:
+
+![The console of a machine](assets/screenshots/console.png)
+
+**4. Break it on purpose.** Give a cable or a card loss, duplication, flipped bits or delay,
+and watch what TCP, ping or a routing protocol make of it (amber LEDs mark them).
+
+![The defects of a network card](assets/screenshots/defects.png)
+
+**5. Look at it as tables**: every interface with its addresses, the defects, the snapshots
+of each machine's disk (start again from any of them), and the project's documents.
+
+![Every interface of the lab](assets/screenshots/interfaces.png)
+
+Light or dark, as your desktop is:
+
+![The same lab, dark](assets/screenshots/dark.png)
+
+The [user guide](USER-GUIDE.md) tells the rest: projects, exam mode, templates, keyboard
+shortcuts, scripting the lab through its control socket.
+
+## For developers
 
 | Crate | Role |
 |---|---|
@@ -13,7 +165,7 @@ module of the Rust engine must pass the same suite the oracle passes.
 | `crates/marionnet-gui` | the end-user executable `marionnet`: the GTK 4 / libadwaita GUI (Phase 4), also `--headless` and the console port helper |
 | `crates/oracle-harness` | the differential suite and its runner, `mrn-suite` |
 
-## Compatibility contract
+### Compatibility contract
 
 - Projects: the `.mar` v3 format (tar.gz + JSON) only; archives written by either implementation
   open in the other.
@@ -23,7 +175,7 @@ module of the Rust engine must pass the same suite the oracle passes.
   `slirpvde`, UML kernels), the same name formats (MACs, sockets, COW files), and the original
   privileged helper scripts, reused as they are.
 
-## The oracle environment
+### The oracle environment
 
 `oracle/setup-native.sh` (as root) installs everything on Ubuntu 24.04: the apt packages, an
 opam switch with OCaml 5.4.1 (versions frozen in `oracle/opam-switch.lock`), a build of the
@@ -36,7 +188,7 @@ sudo oracle/setup-native.sh
 bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt/oracle/images --yes
 ```
 
-## Status
+### Status of the port
 
 | Step | Content | Suite |
 |---|---|---|
@@ -56,6 +208,7 @@ bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt
 | 4.6 | the tables of the other views: Interfaces, Defects, Snapshots, Documents (the oracle's notebook), with in-cell editing (`ifconfig-set`, `defects-set`, a snapshot's comment), a filter by component, the eight actions of the oracle's snapshots menu (start in this state, export as a variant, delete this state, all but this one, all of the component except the most recent, all of the component, all but the most recent ones, all; each component keeps its root state), and documents imported, opened and removed. Fix (core): `history-del --except` also deleted the component's root state, which the oracle keeps | L2-23 (new, golden from the oracle: `history-del` and `--except`); tables test: cell edits = verbs, each menu action leaves what the oracle's menu leaves, a document imported by the GUI is listed by the oracle; live test: start in a state from the menu |
 | 4.7 | startup scripts and presets: a GtkSourceView editor (shell highlighting for the guests' scripts) with a snippet library kept as data files (`resources/snippets/`: forwarding, routes, addresses, masquerade, services, host names, the readiness marker of `wait --ready`, a switch VLAN, zebra/RIP/OSPF lines under the oracle's own Quagga templates), and VM templates: a component's settings, scripts and interfaces saved outside any project (`$XDG_DATA_HOME/marionnet/templates`), offered in the dock, applied to a new component with the same verbs. Fix (core): `wait --ready` never answered ready; it now follows the oracle (the guest's marker, newer than its current boot, on a running component) | L2-24 (new, golden from the oracle: `wait --ready`); presets test: snippets reach the scripts and the oracle reads them identically, a template made in one project gives the same component in another; live test: the IPv4 forwarding preset routes between two subnets |
 | 4.9 | polish and release: every action reachable from the keyboard (shortcuts in one table, also shown in a Shortcuts window; the canvas's menu with the Menu key; Enter opens a terminal), every icon-only button named for screen readers, a light/dark/system style preference, the desktop entry, icon and `.mar` MIME type, `scripts/install.sh`, our own `marionnet_telnet.sh`, and the user guide (`USER-GUIDE.md`) | keyboard-access test (57 actions); the whole suite on the three backends |
+| 5 | distribution to students and labs (`docs/FASE5-PLAN.md`): the images looked for where packages and users put them; `marionnet doctor` (and System Check in the window); `marionnet images list/fetch` (the original installer, built in); the original privileged gates carried in `host/`; the `.deb` (Ubuntu 24.04/26.04, Debian 13) and the Arch PKGBUILDs (with `slirpvde` built from Debian's vde2 2.3.2, since Arch's vde2 2.3.3 dropped it; `vdeterm` for `unixterm`); the application icon and the refined glyphs; the README's screenshots, taken with real guests by `tests/screenshots.rs` | `packages` workflow: install and check in fresh ubuntu:24.04, ubuntu:26.04, debian:13 and archlinux containers (real UML kernels, a switch, a world gateway, the window); suite unchanged |
 
 **Phase 4 is complete (steps 4.0–4.7 and 4.9; 4.8, remote attach, is optional and not
 done): the graphical `marionnet`** draws, edits and runs networks with the core in the same
@@ -77,21 +230,11 @@ and terminal into the project's documents, observed by L3-16), guest starts that
 block the control channel, per-layer error types, property tests of the codecs and the CI
 (see `docs/FASE3-PLAN.md`, "Closing Phase 3").
 
-The binaries are `marionnet-rs` and its companion `marionnet_uml_port_helper`, which must be
-installed in the same directory (without it the consoles of the guests never open, and guests
-whose init writes to its console do not finish their boot). `cargo install --path
-crates/marionnet-core` installs both, side by side. The rest of the host side is the oracle's
-own installation: VDE, the UML kernels and images, the privileged gates and their sudoers
-grants (`oracle/setup-native.sh` sets all of it up), and `marionnet_telnet.sh` in the `PATH`
-for the Quagga terminals.
-
-The user guide is [`USER-GUIDE.md`](USER-GUIDE.md); `scripts/install.sh [PREFIX]` installs the
-built programs side by side with the desktop integration.
-
-The graphical executable is `marionnet` (GTK 4.14 and libadwaita 1.5: on Ubuntu 24.04,
-`apt install libgtk-4-dev libadwaita-1-dev` to build it). `marionnet [PROJECT.mar]` opens the
-window; `marionnet --control-socket <path>` also serves the GUI's session on that socket, as
-the oracle's GUI does; `marionnet --headless --control-socket <path>` is `marionnet-rs`.
+The executables are `marionnet` (the window, also `--headless`), `marionnet-rs` (the headless
+server, without GTK) and their companion `marionnet_uml_port_helper`, installed side by side
+by `scripts/install.sh [PREFIX]` with the desktop integration, the privileged gates of the
+original Marionnet (`host/`, unmodified) and the icons. `marionnet --control-socket <path>`
+also serves the window's session on that socket, as the oracle's GUI does.
 
 When a golden comparison fails, `MRN_DUMP_DIR=<dir>` makes `mrn-suite check` keep the
 mismatching observation as `<dir>/<case>/<name>.json`, for a full `diff` against the golden.
@@ -103,7 +246,7 @@ printf 'new /tmp/lab.mar\nadd switch s1\nadd hub h1\nconnect c1 s1:port1 h1:port
   | socat - UNIX-CONNECT:/tmp/mrn/ctl.sock
 ```
 
-## Running the suite
+### Running the suite
 
 ```bash
 cargo build --release

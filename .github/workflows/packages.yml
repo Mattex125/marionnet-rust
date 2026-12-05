@@ -104,5 +104,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          # the same files under names without the version: the README links to
+          # releases/latest/download/<name>, which then always gives the newest
+          cp "dist/marionnet-rs_${VERSION}_amd64.deb" dist/marionnet-rs_amd64.deb
+          cp "dist/marionnet-rs-$VERSION-x86_64-linux.tar.gz" dist/marionnet-rs-x86_64-linux.tar.gz
+          cp "dist/aur-marionnet-rs-bin-$VERSION.tar.gz" dist/aur-marionnet-rs-bin.tar.gz
           (cd dist && sha256sum ./*.deb ./*.tar.gz > SHA256SUMS)
           gh release create "v$VERSION" dist/* --title "marionnet-rs $VERSION" --generate-notes
