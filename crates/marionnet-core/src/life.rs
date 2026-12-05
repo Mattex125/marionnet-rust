@@ -426,7 +426,7 @@ fn spawn_node_processes(st: &mut State, name: &str) {
                 "-e".into(),
                 sim::unixterm_command(m),
             ];
-            if let Ok(p) = sp.spawn("xterm", &args) {
+            if let Ok(p) = sp.spawn("xterm", &crate::config::xterm_args(args)) {
                 p.stop_monitoring();
                 accessories.push(p);
             }

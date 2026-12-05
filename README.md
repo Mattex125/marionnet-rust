@@ -124,8 +124,8 @@ sudo scripts/install.sh /usr/local
 
 **1. Draw the network.** Pick components in the left column and click or drag them onto
 the canvas; draw a cable from one component to another (the right kind of cable is chosen
-for you). Graphviz can arrange everything in one click, and the addresses can be shown on the
-cables.
+for you). Each end of a cable says which card or port it is plugged into (`eth0`, `port1`...),
+and the addresses can be shown too; Graphviz arranges everything in one click.
 
 ![Designing: two subnets joined by a router](assets/screenshots/design.png)
 
@@ -150,9 +150,11 @@ of each machine's disk (start again from any of them), and the project's documen
 
 ![Every interface of the lab](assets/screenshots/interfaces.png)
 
-Light or dark, as your desktop is:
+Light or dark, as your desktop is, and the terminals opened in the dark style are dark too:
 
 ![The same lab, dark](assets/screenshots/dark.png)
+
+![A switch's terminal, opened in the dark style](assets/screenshots/console-dark.png)
 
 The [user guide](USER-GUIDE.md) tells the rest: projects, exam mode, templates, keyboard
 shortcuts, scripting the lab through its control socket.

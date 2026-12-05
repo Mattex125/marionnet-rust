@@ -152,7 +152,7 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
             std::thread::sleep(Duration::from_secs(2));
             dev.pending_accessories.push((
                 "xterm".into(),
-                vec![
+                crate::config::xterm_args(vec![
                     "-T".into(),
                     format!(
                         "{name} Quagga terminal (CISCO-IOS-like {})",
@@ -160,7 +160,7 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
                     ),
                     "-e".into(),
                     format!("marionnet_telnet.sh {} {port} 45", uml.ip42),
-                ],
+                ]),
             ));
         }
     }

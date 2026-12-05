@@ -197,7 +197,7 @@ pub fn open_console(server: &crate::control::Server, name: &str) -> Result<Strin
             }),
         Plan::Spawn(sp, args) => {
             let p = sp
-                .spawn("xterm", &args)
+                .spawn("xterm", &crate::config::xterm_args(args))
                 .map_err(|e| format!("xterm: {e}"))?;
             p.stop_monitoring();
             let mut st = server.lock();

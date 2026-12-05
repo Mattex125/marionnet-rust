@@ -35,11 +35,21 @@ impl View {
     }
 }
 
-/// What is written next to the cables.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What is written next to the cables: by default the ports (which card, which port of the
+/// switch), not the addresses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Labels {
     pub ports: bool,
     pub ip: bool,
+}
+
+impl Default for Labels {
+    fn default() -> Labels {
+        Labels {
+            ports: true,
+            ip: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -81,7 +91,7 @@ impl Layout {
             }
         }
         if let Some(lb) = v.get("labels") {
-            l.labels.ports = lb.get("ports").and_then(Value::as_bool).unwrap_or(false);
+            l.labels.ports = lb.get("ports").and_then(Value::as_bool).unwrap_or(true);
             l.labels.ip = lb.get("ip").and_then(Value::as_bool).unwrap_or(false);
         }
         Some(l)

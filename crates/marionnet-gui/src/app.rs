@@ -266,6 +266,10 @@ pub fn application(
         if let Some((_, scheme)) = STYLES.iter().find(|(n, _)| *n == saved_style()) {
             adw::StyleManager::default().set_color_scheme(*scheme);
         }
+        // the xterms of the guests and switches take the window's style
+        let sm = adw::StyleManager::default();
+        config::set_dark_terminals(sm.is_dark());
+        sm.connect_dark_notify(|sm| config::set_dark_terminals(sm.is_dark()));
         gtk::Window::set_default_icon_name(app_icon());
         let u = Ui::build(app, link.clone());
         u.window.present();
