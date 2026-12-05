@@ -130,83 +130,166 @@ fn state_color(p: &Palette, s: DevState) -> Rgb {
     }
 }
 
-fn arrow(cr: &cairo::Context, from: (f64, f64), to: (f64, f64)) {
+/// A line from `from` to `to` with an arrow head of size `h` at `to`.
+fn arrow_h(cr: &cairo::Context, from: (f64, f64), to: (f64, f64), h: f64) {
     cr.move_to(from.0, from.1);
     cr.line_to(to.0, to.1);
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let l = (dx * dx + dy * dy).sqrt().max(1e-6);
     let (ux, uy) = (dx / l, dy / l);
-    let h = 4.0;
     cr.move_to(to.0 - ux * h - uy * h, to.1 - uy * h + ux * h);
     cr.line_to(to.0, to.1);
     cr.line_to(to.0 - ux * h + uy * h, to.1 - uy * h - ux * h);
 }
 
-fn globe(cr: &cairo::Context) {
+/// A globe of radius `r` centred on `(0, cy)`: outline, equator, one meridian.
+fn globe(cr: &cairo::Context, r: f64, cy: f64) {
     use std::f64::consts::PI;
-    cr.arc(0.0, 0.0, 13.0, 0.0, 2.0 * PI);
-    cr.move_to(-13.0, 0.0);
-    cr.line_to(13.0, 0.0);
-    cr.save().ok();
-    cr.scale(0.45, 1.0);
     cr.new_sub_path();
-    cr.arc(0.0, 0.0, 13.0, 0.0, 2.0 * PI);
+    cr.arc(0.0, cy, r, 0.0, 2.0 * PI);
+    cr.move_to(-r, cy);
+    cr.line_to(r, cy);
+    cr.save().ok();
+    cr.translate(0.0, cy);
+    cr.scale(0.42, 1.0);
+    cr.new_sub_path();
+    cr.arc(0.0, 0.0, r, 0.0, 2.0 * PI);
     cr.restore().ok();
-    cr.move_to(-11.0, -6.5);
-    cr.line_to(11.0, -6.5);
-    cr.move_to(-11.0, 6.5);
-    cr.line_to(11.0, 6.5);
 }
 
-/// The glyph of a kind, in a box of about 32 units centred on the origin.
-pub fn glyph(cr: &cairo::Context, k: Kind) {
+/// A rounded box with the four ports of a switch or a hub along its bottom.
+fn box_with_ports(cr: &cairo::Context) {
+    rounded(cr, -15.0, -11.0, 30.0, 21.0, 3.5);
+    cr.stroke().ok();
+    for x in [-9.0, -3.0, 3.0, 9.0] {
+        cr.rectangle(x - 1.6, 4.6, 3.2, 2.6);
+    }
+    cr.fill().ok();
+}
+
+/// The small round sign at the bottom right of a globe (the world gateway, the NAT): the
+/// disc is cleared to `bg` (transparent with `None`), then `sign` is stroked in it.
+fn badge(cr: &cairo::Context, bg: Option<Rgb>, sign: impl Fn(&cairo::Context)) {
     use std::f64::consts::PI;
-    cr.set_line_width(2.2);
+    let ink = cr.source();
+    cr.save().ok();
+    cr.translate(10.5, 10.5);
+    cr.arc(0.0, 0.0, 6.2, 0.0, 2.0 * PI);
+    match bg {
+        Some(c) => set(cr, c),
+        None => cr.set_operator(cairo::Operator::Clear),
+    }
+    cr.fill_preserve().ok();
+    cr.set_operator(cairo::Operator::Over);
+    cr.set_source(&ink).ok();
+    cr.set_line_width(1.8);
+    cr.stroke().ok();
+    cr.set_line_width(1.6);
+    sign(cr);
+    cr.stroke().ok();
+    cr.restore().ok();
+}
+
+/// The glyph of a kind, in a box of about 32 units centred on the origin, in the current
+/// source colour; `bg` is the colour under it (`None`: transparent).
+pub fn glyph(cr: &cairo::Context, k: Kind, bg: Option<Rgb>) {
+    use std::f64::consts::PI;
+    cr.set_line_width(2.0);
     cr.set_line_cap(cairo::LineCap::Round);
     cr.set_line_join(cairo::LineJoin::Round);
+    let head = |cr: &cairo::Context, a: (f64, f64), b: (f64, f64)| {
+        arrow_h(cr, a, b, 3.6);
+    };
     match k {
         Kind::Machine => {
-            rounded(cr, -14.0, -12.0, 28.0, 19.0, 2.5);
-            cr.move_to(-5.0, 12.0);
-            cr.line_to(5.0, 12.0);
-            cr.move_to(0.0, 7.0);
-            cr.line_to(0.0, 12.0);
+            // a screen with a prompt, on its stand
+            rounded(cr, -14.0, -13.0, 28.0, 19.0, 3.0);
+            cr.move_to(-8.0, -8.5);
+            cr.line_to(-4.5, -5.5);
+            cr.line_to(-8.0, -2.5);
+            cr.move_to(-2.0, -2.5);
+            cr.line_to(3.0, -2.5);
+            cr.move_to(0.0, 6.0);
+            cr.line_to(0.0, 10.0);
+            cr.move_to(-7.0, 11.5);
+            cr.line_to(7.0, 11.5);
         }
         Kind::Router => {
+            // two arrows in, two out
             cr.arc(0.0, 0.0, 14.0, 0.0, 2.0 * PI);
-            arrow(cr, (-10.0, -3.0), (-2.0, -3.0));
-            arrow(cr, (10.0, 3.0), (2.0, 3.0));
-            arrow(cr, (3.0, -10.0), (3.0, -3.5));
-            arrow(cr, (-3.0, 10.0), (-3.0, 3.5));
+            head(cr, (-12.0, 0.0), (-4.0, 0.0));
+            head(cr, (12.0, 0.0), (4.0, 0.0));
+            head(cr, (0.0, -4.0), (0.0, -12.0));
+            head(cr, (0.0, 4.0), (0.0, 12.0));
         }
         Kind::Switch => {
-            rounded(cr, -15.0, -10.0, 30.0, 20.0, 3.0);
-            arrow(cr, (-9.0, -3.0), (9.0, -3.0));
-            arrow(cr, (9.0, 4.0), (-9.0, 4.0));
+            // frames go one way or the other, from port to port
+            box_with_ports(cr);
+            arrow_h(cr, (-9.0, -5.5), (9.0, -5.5), 3.4);
+            arrow_h(cr, (9.0, 0.0), (-9.0, 0.0), 3.4);
         }
         Kind::Hub => {
-            rounded(cr, -15.0, -10.0, 30.0, 20.0, 3.0);
-            for x in [-8.0, 0.0, 8.0] {
-                cr.move_to(x, 5.0);
-                cr.line_to(0.0, -4.0);
+            // one point repeats everything to every port
+            box_with_ports(cr);
+            for x in [-9.0, -3.0, 3.0, 9.0] {
+                cr.move_to(x, 4.0);
+                cr.line_to(0.0, -6.0);
             }
+            cr.stroke().ok();
+            cr.arc(0.0, -6.0, 1.8, 0.0, 2.0 * PI);
+            cr.fill().ok();
         }
         Kind::Cloud => {
-            cr.move_to(-10.0, 8.0);
-            cr.arc(-9.0, 2.0, 6.0, 0.6 * PI, 1.5 * PI);
-            cr.arc(-1.0, -4.0, 8.0, 1.1 * PI, 1.9 * PI);
-            cr.arc(9.0, 2.0, 6.0, 1.5 * PI, 0.4 * PI);
+            cr.move_to(-10.0, 9.0);
+            cr.arc(-10.0, 2.5, 6.5, 0.5 * PI, 1.45 * PI);
+            cr.arc(-0.5, -3.0, 9.0, 1.05 * PI, 1.95 * PI);
+            cr.arc(10.0, 2.5, 6.5, 1.55 * PI, 0.5 * PI);
             cr.close_path();
         }
-        Kind::WorldGateway => globe(cr),
+        Kind::WorldGateway => {
+            // the world, and a way out to it
+            globe(cr, 12.5, -1.5);
+            cr.stroke().ok();
+            badge(cr, bg, |cr| {
+                cr.move_to(-2.6, 2.6);
+                cr.line_to(2.6, -2.6);
+                cr.move_to(-1.0, -2.6);
+                cr.line_to(2.6, -2.6);
+                cr.line_to(2.6, 1.0);
+            });
+        }
         Kind::WorldBridge => {
-            globe(cr);
-            cr.move_to(-16.0, 14.0);
-            cr.line_to(16.0, 14.0);
+            // the world on a bridge
+            globe(cr, 10.0, -5.0);
+            cr.move_to(-16.0, 9.0);
+            cr.line_to(16.0, 9.0);
+            cr.move_to(-11.0, 9.0);
+            cr.line_to(-11.0, 15.0);
+            cr.move_to(11.0, 9.0);
+            cr.line_to(11.0, 15.0);
+            cr.save().ok();
+            cr.translate(0.0, 15.0);
+            cr.scale(11.0, 6.0);
+            cr.new_sub_path();
+            cr.arc(0.0, 0.0, 1.0, PI, 2.0 * PI);
+            cr.restore().ok();
         }
         Kind::NatBridge => {
-            globe(cr);
-            rounded(cr, 4.0, 4.0, 13.0, 10.0, 2.0);
+            // the world, through a translation (two opposite arrows)
+            globe(cr, 12.5, -1.5);
+            cr.stroke().ok();
+            badge(cr, bg, |cr| {
+                cr.move_to(-3.0, -1.2);
+                cr.line_to(2.6, -1.2);
+                cr.move_to(1.0, -2.8);
+                cr.line_to(2.8, -1.2);
+                cr.line_to(1.0, 0.4);
+                cr.move_to(3.0, 1.6);
+                cr.line_to(-2.6, 1.6);
+                cr.move_to(-1.0, 0.0);
+                cr.line_to(-2.8, 1.6);
+                cr.line_to(-1.0, 3.2);
+            });
         }
     }
     cr.stroke().ok();
@@ -401,7 +484,7 @@ fn draw_node(cr: &cairo::Context, p: &Palette, n: &VNode, selected: bool) {
     } else {
         set(cr, k);
     }
-    glyph(cr, n.kind);
+    glyph(cr, n.kind, Some(p.card));
     cr.restore().ok();
     // the state
     let s = (x + HALF - 7.0, y - HALF + 7.0);

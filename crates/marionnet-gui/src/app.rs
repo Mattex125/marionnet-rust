@@ -371,10 +371,21 @@ pub fn system_check_dialog(parent: &impl IsA<gtk::Widget>) {
     });
 }
 
-/// The application's icon when it is installed (scripts/install.sh), a theme icon otherwise.
+/// The application's icon: installed (scripts/install.sh), or the build tree's own
+/// (`target/<profile>/marionnet` → `data/icons`); a theme icon when neither is there.
 fn app_icon() -> &'static str {
     let installed = gtk::gdk::Display::default()
-        .map(|d| gtk::IconTheme::for_display(&d).has_icon(APP_ID))
+        .map(|d| {
+            let theme = gtk::IconTheme::for_display(&d);
+            if let Some(tree) = std::env::current_exe()
+                .ok()
+                .and_then(|e| Some(e.parent()?.parent()?.parent()?.join("data/icons")))
+                .filter(|p| p.is_dir())
+            {
+                theme.add_search_path(tree);
+            }
+            theme.has_icon(APP_ID)
+        })
         .unwrap_or(false);
     if installed {
         APP_ID

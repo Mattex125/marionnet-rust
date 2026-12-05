@@ -18,3 +18,9 @@ installed with this port; they keep their authors' copyright and the same licenc
 
 Oracle used for differential testing: git.launchpad.net/marionnet @
 a13af2613ab4519ba5b288ada17d49012366f779 (2026-11-09, r1059).
+
+The application icon (data/icons) was made for this project with an AI image generator,
+then edited (a third-party logo removed, the background cut to the circle). It depicts
+Tux, the Linux mascot, whose original drawing is by Larry Ewing <lewing@isc.tamu.edu>,
+made with The GIMP. To the extent that any rights in the icon exist, it is distributed
+under the same licence as the rest of this work.

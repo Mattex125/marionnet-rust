@@ -172,7 +172,7 @@ fn kind_icon(kind: marionnet_core::model::Kind) -> gtk::DrawingArea {
         cr.scale(0.95, 0.95);
         let c = draw::kind_color(kind);
         cr.set_source_rgb(c.0, c.1, c.2);
-        draw::glyph(cr, kind);
+        draw::glyph(cr, kind, None);
     });
     a
 }
