@@ -358,6 +358,14 @@ impl Uml {
                         "MARIONNET_UML_PORT_HELPER".into(),
                         crate::config::companion_binary_path("marionnet_uml_port_helper"),
                     ));
+                    // the window's colours, for an xterm (not through the recorder)
+                    let colours = crate::config::xterm_colours();
+                    if recording.is_none()
+                        && next.rsplit('/').next() == Some("xterm")
+                        && !colours.is_empty()
+                    {
+                        env.push(("MARIONNET_UML_XTERM_ARGS".into(), colours.join(" ")));
+                    }
                     env.push(("MARIONNET_UML_XTERM_NEXT".into(), next));
                     (w, t, e)
                 })

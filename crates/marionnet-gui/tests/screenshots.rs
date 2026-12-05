@@ -206,6 +206,17 @@ async fn scenario(ui: Rc<Ui>, work: PathBuf, dir: PathBuf) -> R {
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
     settle(800).await;
     shot(&ui, &dir, "6-dark").await?;
+    // a terminal opened now takes the dark colours: the switch's console
+    ui.open_console("S1").await;
+    settle(2000).await;
+    let st = std::process::Command::new("import")
+        .args(["-window", "S1 terminal"])
+        .arg(dir.join("console-dark.png"))
+        .status()
+        .map_err(|e| format!("import: {e}"))?;
+    if !st.success() {
+        return Err("no screenshot of the switch's terminal".into());
+    }
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
 
     ok(&ui, "poweroff-all").await?;

@@ -165,6 +165,32 @@ pub fn timezone() -> Option<String> {
         .find(|tz| !tz.is_empty() && Path::new("/usr/share/zoneinfo").join(tz).exists())
 }
 
+static DARK_TERMINALS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the xterms opened from now on take the window's dark colours (the GUI follows its
+/// style; headless, they keep xterm's own).
+pub fn set_dark_terminals(on: bool) {
+    DARK_TERMINALS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The options that give an xterm the window's dark colours, when it is dark; none otherwise.
+pub fn xterm_colours() -> Vec<String> {
+    if DARK_TERMINALS.load(std::sync::atomic::Ordering::Relaxed) {
+        ["-bg", "#1e1e1e", "-fg", "#deddda", "-cr", "#78aeed"]
+            .map(String::from)
+            .to_vec()
+    } else {
+        vec![]
+    }
+}
+
+/// `args` for an xterm, after the colours of [`xterm_colours`].
+pub fn xterm_args(args: Vec<String>) -> Vec<String> {
+    let mut v = xterm_colours();
+    v.extend(args);
+    v
+}
+
 /// `Initialization.marionnet_terminal`.
 pub fn marionnet_terminal() -> String {
     variable("MARIONNET_TERMINAL").unwrap_or_else(|| "xterm,-T,-e".into())

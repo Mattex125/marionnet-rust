@@ -53,4 +53,6 @@ else
   args=("$@")
 fi
 
-exec "$next" "${args[@]}"
+# options before the terminal's own (the colours of the window's dark style)
+read -r -a extra <<< "${MARIONNET_UML_XTERM_ARGS:-}"
+exec "$next" "${extra[@]}" "${args[@]}"

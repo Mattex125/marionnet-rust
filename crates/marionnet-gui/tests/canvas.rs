@@ -157,8 +157,13 @@ async fn oracle_project(ui: Rc<Ui>, dir: PathBuf) -> R {
     })
     .await?;
 
-    // labels
-    act(&ui, "win.show-ports", None);
+    // labels: the ports are shown by default, the addresses on demand
+    if !ui.canvas.model().labels.ports || ui.canvas.model().labels.ip {
+        return Err(format!(
+            "default labels: {:?} (the ports, not the addresses)",
+            ui.canvas.model().labels
+        ));
+    }
     act(&ui, "win.show-addresses", None);
     until_core(&ui, "labels in the layout", |st| {
         st.net
