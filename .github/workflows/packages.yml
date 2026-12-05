@@ -55,7 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "archlinux:latest"]
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "archlinux:latest", "archlinux-source"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -91,6 +91,7 @@ jobs:
             sum=$([[ $p == *-bin ]] && echo "$bin_sum" || echo "$src_sum")
             sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=('SKIP'/sha256sums=('$sum'/" \
               "packaging/arch/$p/PKGBUILD" > "aur/$p/PKGBUILD"
+            cp "packaging/arch/$p/marionnet-rs.install" "aur/$p/"
           done
           docker run --rm -v "$PWD/aur:/aur" archlinux:latest bash -c '
             pacman -Sy --noconfirm --needed base-devel >/dev/null

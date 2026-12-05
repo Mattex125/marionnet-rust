@@ -66,12 +66,12 @@ fn search_list(var: &str, fallback: &str) -> Vec<PathBuf> {
 /// prefixes (`/usr/local`: the oracle's installer; `/usr`: packages).
 pub fn installation_prefixes() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-    if let Some(d) = data_home {
-        out.push(d.join("marionnet"));
+    if let Some(d) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        out.push(PathBuf::from(d).join("marionnet"));
+    }
+    // where `marionnet images fetch` puts them, whatever XDG_DATA_HOME says
+    if let Some(h) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        out.push(PathBuf::from(h).join(".local/share/marionnet"));
     }
     if let Some(p) = std::env::current_exe()
         .ok()
@@ -90,20 +90,35 @@ pub fn installation_prefixes() -> Vec<PathBuf> {
     out
 }
 
-/// The first of `prefixes` with an installed kernel (kernels and filesystems are taken from
-/// the same installation, never mixed); `/usr/local/share/marionnet` when there is none.
-pub fn default_prefix(prefixes: &[PathBuf]) -> PathBuf {
-    let has_kernel = |p: &PathBuf| {
-        std::fs::read_dir(p.join("kernels")).is_ok_and(|rd| {
-            rd.flatten().any(|e| {
-                let n = e.file_name().to_string_lossy().into_owned();
-                n.starts_with("linux-") && !n.ends_with(".config")
-            })
+/// A directory holding a UML kernel (`linux-*`, not its `.config`).
+fn has_kernel(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|rd| {
+        rd.flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("linux-") && !n.ends_with(".config") && !n.ends_with('~')
         })
-    };
+    })
+}
+
+/// A directory holding a machine filesystem.
+fn has_machine(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|rd| {
+        rd.flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("machine-") && !n.ends_with(".conf") && !n.contains('_')
+        })
+    })
+}
+
+/// The installation to use (kernels and filesystems are taken from the same one, never
+/// mixed): the first of `prefixes` that is complete (a kernel and a machine filesystem),
+/// else the first with a kernel (a partial personal fetch does not hide a complete system
+/// installation), else `/usr/local/share/marionnet`.
+pub fn default_prefix(prefixes: &[PathBuf]) -> PathBuf {
     prefixes
         .iter()
-        .find(|p| has_kernel(p))
+        .find(|p| has_kernel(&p.join("kernels")) && has_machine(&p.join("filesystems")))
+        .or_else(|| prefixes.iter().find(|p| has_kernel(&p.join("kernels"))))
         .cloned()
         .unwrap_or_else(|| PathBuf::from("/usr/local/share/marionnet"))
 }
@@ -292,17 +307,29 @@ impl Inventory {
     /// `filesystems/` of `MARIONNET_PREFIX`, else of the first installation found
     /// ([`installation_prefixes`]).
     pub fn discover() -> Inventory {
+        let configured = ["MARIONNET_PREFIX", "MARIONNET_KERNELS_PATH"]
+            .iter()
+            .any(|k| crate::config::variable(k).is_some());
         let prefix = crate::config::variable("MARIONNET_PREFIX")
             .map(PathBuf::from)
             .unwrap_or_else(|| default_prefix(&installation_prefixes()));
-        let kdirs = search_list(
+        let mut kdirs = search_list(
             "MARIONNET_KERNELS_PATH",
             &prefix.join("kernels").display().to_string(),
         );
-        let fdirs = search_list(
+        let mut fdirs = search_list(
             "MARIONNET_FILESYSTEMS_PATH",
             &prefix.join("filesystems").display().to_string(),
         );
+        // a configuration (an original Marionnet's marionnet.conf, say) that points where no
+        // kernel is installed does not hide the images installed in the usual places
+        if configured && !kdirs.iter().any(|d| has_kernel(d)) {
+            let p = default_prefix(&installation_prefixes());
+            if has_kernel(&p.join("kernels")) {
+                kdirs = vec![p.join("kernels")];
+                fdirs = vec![p.join("filesystems")];
+            }
+        }
         Inventory::from_dirs(&kdirs, &fdirs)
     }
 
@@ -439,17 +466,26 @@ mod tests {
     }
 
     #[test]
-    fn the_first_installation_with_a_kernel_is_the_default() {
+    fn the_first_complete_installation_is_the_default() {
         let t = tempfile::tempdir().unwrap();
         let (user, empty, sys) = (t.path().join("u"), t.path().join("e"), t.path().join("s"));
         std::fs::create_dir_all(user.join("kernels")).unwrap();
         std::fs::write(user.join("kernels/linux-6.12.95.config"), "").unwrap();
-        std::fs::create_dir_all(sys.join("kernels")).unwrap();
+        for d in ["kernels", "filesystems"] {
+            std::fs::create_dir_all(sys.join(d)).unwrap();
+        }
         std::fs::write(sys.join("kernels/linux-6.12.95"), "").unwrap();
         let all = [user.clone(), empty.clone(), sys.clone()];
         // a configuration file alone is not a kernel
         assert_eq!(default_prefix(&all), sys);
+        // kernels alone, everywhere: the first
         std::fs::write(user.join("kernels/linux-6.12.95"), "").unwrap();
+        assert_eq!(default_prefix(&all), user);
+        // a complete installation wins over a partial one before it
+        std::fs::write(sys.join("filesystems/machine-debian-trixie-16341"), "").unwrap();
+        assert_eq!(default_prefix(&all), sys);
+        std::fs::create_dir_all(user.join("filesystems")).unwrap();
+        std::fs::write(user.join("filesystems/machine-debian-trixie-16341"), "").unwrap();
         assert_eq!(default_prefix(&all), user);
         assert_eq!(
             default_prefix(&[empty]),

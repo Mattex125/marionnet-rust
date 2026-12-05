@@ -236,7 +236,8 @@ fn check_programs(f: Family) -> Vec<Check> {
                     if what == "slirpvde" {
                         format!(
                             "{detail} (vde2 no longer has it here: the marionnet-rs packages for \
-                             Arch build it in /usr/lib/marionnet-rs; reinstall the package)"
+                             Arch build it in /usr/lib/marionnet-rs; installed from the sources, \
+                             build it with packaging/vde2/build-slirpvde.sh)"
                         )
                     } else {
                         format!("{detail} (no package of this distribution provides it)")
@@ -271,7 +272,17 @@ fn progs_label(what: &str) -> &str {
 
 fn check_arch() -> Check {
     let a = std::env::consts::ARCH;
-    if a == "x86_64" {
+    let amx = std::fs::read_to_string("/proc/cpuinfo")
+        .is_ok_and(|t| t.split_whitespace().any(|w| w == "amx_tile"));
+    if a == "x86_64" && amx {
+        Check::bad(
+            Level::Warn,
+            "Architecture",
+            "x86_64 with AMX (a recent Xeon): the 64-bit UML kernel cannot run guests on it; \
+             only the images with the 32-bit kernel do (Debian wheezy, the routers)",
+            Some("marionnet images fetch --all   (adds the wheezy machine image)".into()),
+        )
+    } else if a == "x86_64" {
         Check::ok("Architecture", a)
     } else {
         Check::bad(
@@ -295,6 +306,24 @@ fn check_images(f: Family) -> Vec<Check> {
         .unwrap_or_default();
     let fetch = Some("marionnet images fetch".to_string());
     let mut out = vec![];
+    // a configuration file that sends the search elsewhere (an original Marionnet's)
+    for key in [
+        "MARIONNET_PREFIX",
+        "MARIONNET_KERNELS_PATH",
+        "MARIONNET_FILESYSTEMS_PATH",
+    ] {
+        if let Some(file) = crate::config::variable_source(key) {
+            out.push(Check::bad(
+                Level::Warn,
+                "Configuration",
+                format!(
+                    "{key} is set by {}: the images are looked for there first",
+                    file.display()
+                ),
+                None,
+            ));
+        }
+    }
     if inv.machine.kernels.is_empty() {
         out.push(Check::bad(
             Level::Fail,
@@ -394,7 +423,7 @@ fn check_tun() -> Check {
 }
 
 fn check_gates() -> Vec<Check> {
-    let tap = std::env::var("MARIONNET_TAP_SCRIPT").unwrap_or_else(|_| "marionnet-tap.sh".into());
+    let tap = crate::config::gate("marionnet-tap.sh", "MARIONNET_TAP_SCRIPT");
     let sudoers = crate::host::sudoers_script();
     let Some(tap_path) = which(&tap) else {
         return vec![Check::bad(
@@ -428,15 +457,47 @@ fn check_gates() -> Vec<Check> {
             "no sudoers rule for you: the guests cannot reach the host (machines, switches, \
              routers and cables work without it)",
             Some(format!(
-                "sudo {} install {user}    (add --enable-natbridge for the NAT gateway)",
-                basename(&sudoers)
+                "sudo {sudoers} install {user}    (`install --enable-natbridge {user}` grants \
+                 the NAT bridge too)"
             )),
         )]
     }
 }
 
-fn basename(p: &str) -> &str {
-    p.rsplit('/').next().unwrap_or(p)
+/// Another Marionnet (the original, in /usr/local) earlier in the `PATH` than this one: its
+/// `marionnet` is what the menu and the terminal start, its gates what a bare
+/// `sudo marionnet-sudoers.sh` runs.
+fn check_shadowing() -> Option<Check> {
+    let me = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let dir = me.parent()?.to_path_buf();
+    let mut found = vec![];
+    for name in ["marionnet", "marionnet-sudoers.sh", "marionnet-tap.sh"] {
+        let ours = dir.join(name);
+        if !ours.is_file() {
+            continue;
+        }
+        if let Some(first) = which(name) {
+            let first_c = first.canonicalize().unwrap_or(first.clone());
+            let ours_c = ours.canonicalize().unwrap_or(ours.clone());
+            if first_c != ours_c {
+                found.push(format!("{} (not {})", first.display(), ours.display()));
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    Some(Check::bad(
+        Level::Warn,
+        "Another Marionnet",
+        format!(
+            "found first in the PATH: {}. It is probably an original Marionnet installed in \
+             /usr/local: typed by name, these commands run it instead of this one. Use the \
+             full paths, or remove the other installation",
+            found.join(", ")
+        ),
+        None,
+    ))
 }
 
 fn check_working_directory() -> Check {
@@ -509,6 +570,7 @@ pub fn run() -> Vec<Check> {
     out.extend(check_programs(f));
     out.push(check_tun());
     out.extend(check_gates());
+    out.extend(check_shadowing());
     out.push(check_working_directory());
     out.push(check_display());
     out

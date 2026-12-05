@@ -93,4 +93,15 @@ code=$?
 set -e
 [[ $code == 124 ]] || fail "the window ended with $code before the timeout"
 
+step "removing the package takes its sudoers rules away"
+marionnet-sudoers.sh install student >/dev/null || fail "marionnet-sudoers.sh install"
+ls /etc/sudoers.d/marionnet* >/dev/null 2>&1 || fail "no sudoers rule to remove"
+if command -v apt-get >/dev/null; then
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y -q marionnet-rs >/dev/null
+else
+  pacman -R --noconfirm "$(pacman -Qq | grep -x 'marionnet-rs\(-bin\)\?')" >/dev/null
+fi
+if ls /etc/sudoers.d/marionnet* >/dev/null 2>&1; then fail "the sudoers rules outlived the package"; fi
+[[ ! -e /usr/bin/marionnet ]] || fail "marionnet is still installed"
+
 echo "ALL CHECKS PASSED ($(. /etc/os-release; echo "$PRETTY_NAME"))"

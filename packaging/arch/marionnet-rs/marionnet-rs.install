@@ -1,0 +1,12 @@
+post_install() {
+  echo "Marionnet: the guest images come apart. Open Marionnet, or run"
+  echo "  marionnet images fetch     (for you)  or  sudo marionnet images fetch --system"
+  echo "then 'marionnet doctor' to check the rest (the routers need lib32-glibc, from [multilib])."
+}
+
+# the sudoers rules granting the gates go with them
+pre_remove() {
+  if [ -x /usr/bin/marionnet-sudoers.sh ] && ls /etc/sudoers.d/marionnet* >/dev/null 2>&1; then
+    /usr/bin/marionnet-sudoers.sh uninstall || true
+  fi
+}

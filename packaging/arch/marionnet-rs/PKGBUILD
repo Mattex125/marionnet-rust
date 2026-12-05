@@ -18,9 +18,11 @@ optdepends=('lib32-glibc: the 32-bit kernels of the router images (enable [multi
             'iptables: the NAT bridge')
 provides=('marionnet')
 conflicts=('marionnet' 'marionnet-rs-bin')
+install=marionnet-rs.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
-         "https://deb.debian.org/debian/pool/main/v/vde2/vde2_2.3.2+r586.orig.tar.gz"
-         "https://deb.debian.org/debian/pool/main/v/vde2/vde2_2.3.2+r586-12.2.debian.tar.xz")
+         # Debian's files, from its permanent archive (by SHA-1), not from the pool they leave
+         "vde2_2.3.2+r586.orig.tar.gz::https://snapshot.debian.org/file/a16355bdf6df95886a1ec42191af38aa111a37dc"
+         "vde2_2.3.2+r586-12.2.debian.tar.xz::https://snapshot.debian.org/file/bde9a1c75bf2bf16ce9635df1034fcd4ff6b619d")
 sha256sums=('SKIP'
             '3e9c1d196afdda275506639c850dd23404669e27192956bf676df2c3ae66ff2b'
             '1758340336f3c95245298e9c6d33a964e529f458eeb8467cd18d62f88e82be11')

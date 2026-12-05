@@ -55,6 +55,25 @@ Description: virtual network laboratory (Rust port of Marionnet)
  guest images are downloaded with "marionnet images fetch";
  "marionnet doctor" checks the rest of the host.
 CONTROL
+# removed (not upgraded): the sudoers rules granting the gates go with them
+cat > "$stage/root/DEBIAN/prerm" <<'PRERM'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && [ -x /usr/bin/marionnet-sudoers.sh ] \
+   && ls /etc/sudoers.d/marionnet* >/dev/null 2>&1; then
+  /usr/bin/marionnet-sudoers.sh uninstall || true
+fi
+PRERM
+cat > "$stage/root/DEBIAN/postinst" <<'POSTINST'
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && [ -z "$2" ]; then
+  echo "Marionnet: the guest images come apart. Open Marionnet, or run"
+  echo "  marionnet images fetch     (for you)  or  sudo marionnet images fetch --system"
+  echo "then 'marionnet doctor' to check the rest."
+fi
+POSTINST
+chmod 0755 "$stage/root/DEBIAN/prerm" "$stage/root/DEBIAN/postinst"
 mkdir -p "$out"
 deb="$out/marionnet-rs_${version}_amd64.deb"
 dpkg-deb --root-owner-group -Zxz --build "$stage/root" "$deb" >/dev/null

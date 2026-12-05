@@ -137,7 +137,8 @@ fn images(args: &[String]) -> i32 {
         Ok(s) if s.success() => {
             if args[0] == "fetch" && !iargs.iter().any(|a| a == "--dry-run") {
                 println!(
-                    "\nThe images are installed. `marionnet doctor` checks the rest of the host."
+                    "\nThe images are installed (restart Marionnet if it is open). \
+                     `marionnet doctor` checks the rest of the host."
                 );
             }
             0

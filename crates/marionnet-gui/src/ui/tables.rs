@@ -59,6 +59,9 @@ pub struct Tables {
     filter_name: std::cell::RefCell<Option<String>>,
     /// The filters are being updated by the program, not by a person.
     syncing: std::cell::Cell<bool>,
+    /// The latest read of the tables: an older one still on its way, when it lands, shows
+    /// nothing (it may have been read with another filter).
+    generation: std::cell::Cell<u64>,
 }
 
 fn page(table: &Table, top: Option<&gtk::Widget>) -> gtk::Box {
@@ -163,6 +166,7 @@ impl Tables {
             filter_names: Default::default(),
             filter_name: Default::default(),
             syncing: Default::default(),
+            generation: Default::default(),
         };
         actions.set_menu_model(Some(&history_menu()));
         (t, pages)
@@ -676,6 +680,9 @@ impl Ui {
     /// Read every table now (tests: then look at the rows).
     pub async fn load_tables(self: &Rc<Self>) {
         let t = &self.tables;
+        let generation = t.generation.get() + 1;
+        t.generation.set(generation);
+        let current = || t.generation.get() == generation;
         // the filter: every component, or one
         let names: Vec<String> = self
             .canvas
@@ -711,18 +718,27 @@ impl Ui {
         let ifc = self.link.read_verb("ifconfig").await;
         let mut rows = vec![];
         flatten(&ifc["rows"], &cols, 0, &[], 1, &mut rows);
+        if !current() {
+            return;
+        }
         t.interfaces.set_rows(keep(rows));
         let mut cols = vec!["Name"];
         cols.extend(DEFECTS.iter().map(|(c, _)| *c));
         let d = self.link.read_verb("defects").await;
         let mut rows = vec![];
         flatten(&d["rows"], &cols, 0, &[], 1, &mut rows);
+        if !current() {
+            return;
+        }
         t.defects.set_rows(keep(rows));
         let h = self.link.read_verb("history").await;
         let mut rows = vec![];
         flatten(&h["rows"], &HISTORY, 0, &[], 0, &mut rows);
         for r in &mut rows {
             r.editable = (0..HISTORY.len()).map(|i| i == 3).collect();
+        }
+        if !current() {
+            return;
         }
         t.history.set_rows(keep(rows));
         let docs = self
@@ -742,6 +758,9 @@ impl Ui {
             })
             .await
             .unwrap_or_default();
+        if !current() {
+            return;
+        }
         t.documents.set_rows(
             docs.into_iter()
                 .map(|(id, cells)| Row {
