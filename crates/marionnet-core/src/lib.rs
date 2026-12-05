@@ -22,6 +22,7 @@ pub mod api;
 pub mod bridge;
 pub mod config;
 pub mod control;
+pub mod doctor;
 pub mod documents;
 pub mod dot;
 pub mod events;

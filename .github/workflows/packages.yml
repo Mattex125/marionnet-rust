@@ -1,0 +1,108 @@
+# The packages: built once (on Ubuntu 24.04, the oldest supported Debian-family release),
+# installed and checked in a fresh container of every supported distribution, and, on a tag
+# v<version>, published as a GitHub release with the AUR recipes.
+name: packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: GTK 4, libadwaita, GtkSourceView, dpkg-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev
+      - name: Version (Cargo.toml; a tag must say the same)
+        id: version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ $GITHUB_REF == refs/tags/v* && ${GITHUB_REF#refs/tags/v} != "$v" ]]; then
+            echo "the tag ${GITHUB_REF#refs/tags/} does not match the version $v of Cargo.toml" >&2
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: cargo build --release --locked -p marionnet-gui -p marionnet-core
+      - name: The .deb and the tarball
+        run: |
+          packaging/deb/build-deb.sh "${{ steps.version.outputs.version }}"
+          packaging/tarball.sh "${{ steps.version.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  install:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "archlinux:latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Install and check in ${{ matrix.image }}
+        run: packaging/test/run-in-container.sh "${{ matrix.image }}" "${{ needs.build.outputs.version }}"
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, install]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: The AUR recipes, with their checksums and .SRCINFO
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          tarball="dist/marionnet-rs-$VERSION-x86_64-linux.tar.gz"
+          bin_sum=$(sha256sum "$tarball" | cut -d' ' -f1)
+          src_sum=$(curl -fsSL "https://github.com/$REPO/archive/refs/tags/v$VERSION.tar.gz" | sha256sum | cut -d' ' -f1)
+          mkdir -p aur
+          for p in marionnet-rs marionnet-rs-bin; do
+            mkdir -p "aur/$p"
+            sum=$([[ $p == *-bin ]] && echo "$bin_sum" || echo "$src_sum")
+            sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=.*/sha256sums=('$sum')/" \
+              "packaging/arch/$p/PKGBUILD" > "aur/$p/PKGBUILD"
+          done
+          docker run --rm -v "$PWD/aur:/aur" archlinux:latest bash -c '
+            pacman -Sy --noconfirm --needed base-devel >/dev/null
+            useradd -m b && chown -R b /aur
+            for p in /aur/*/; do su b -c "cd $p && makepkg --printsrcinfo > .SRCINFO"; done'
+          for p in marionnet-rs marionnet-rs-bin; do
+            tar -C aur -czf "dist/aur-$p-$VERSION.tar.gz" "$p"
+          done
+      - name: The release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd dist && sha256sum ./*.deb ./*.tar.gz > SHA256SUMS)
+          gh release create "v$VERSION" dist/* --title "marionnet-rs $VERSION" --generate-notes

@@ -8,26 +8,41 @@
 #   bin/marionnet-rs                 the headless server, without GTK
 #   bin/marionnet_uml_port_helper    the console helper of the UML guests (beside the others)
 #   bin/marionnet_telnet.sh          the Quagga terminals of the routers
+#   bin/marionnet-*.sh               the original Marionnet's privileged gates (host/gates,
+#                                    unmodified); a gate already installed and different (an
+#                                    installation of the original Marionnet) is kept
 #   share/applications, share/icons, share/mime   the desktop integration
-# The rest of a working installation is the original Marionnet's host side: VDE, the UML
-# kernels and filesystems, the privileged gates and their sudoers rules (oracle/setup-native.sh
-# sets all of it up on Ubuntu 24.04).
+#   share/doc/marionnet-rs           LICENSE, NOTICE, the provenance of the gates
+# Run as root (or under fakeroot for a package): the gates must be root-owned all the way up,
+# or marionnet-sudoers.sh refuses to grant them. The rest of a working host is in the
+# distribution's packages (VDE, xterm, Graphviz...): `marionnet doctor` names what is missing,
+# and `marionnet images fetch` installs the guest images.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 prefix=${1:-/usr/local}
 root="${DESTDIR:-}$prefix"
-bin="$here/target/release"
+bin=${BIN_DIR:-$here/target/release}
 for b in marionnet marionnet-rs marionnet_uml_port_helper; do
   [[ -x $bin/$b ]] || { echo "install.sh: $bin/$b is missing: cargo build --release" >&2; exit 1; }
 done
 install -d "$root/bin" "$root/share/applications" "$root/share/icons/hicolor/scalable/apps" \
-  "$root/share/mime/packages"
+  "$root/share/mime/packages" "$root/share/doc/marionnet-rs"
 install -m 0755 "$bin/marionnet" "$bin/marionnet-rs" "$bin/marionnet_uml_port_helper" \
   "$here/scripts/marionnet_telnet.sh" "$root/bin/"
 install -m 0644 "$here/data/org.marionnet.Marionnet.desktop" "$root/share/applications/"
 install -m 0644 "$here/data/icons/hicolor/scalable/apps/org.marionnet.Marionnet.svg" \
   "$root/share/icons/hicolor/scalable/apps/"
 install -m 0644 "$here/data/org.marionnet.Marionnet.xml" "$root/share/mime/packages/"
+install -m 0644 "$here/LICENSE" "$here/NOTICE" "$root/share/doc/marionnet-rs/"
+install -m 0644 "$here/host/README.md" "$root/share/doc/marionnet-rs/README.host.md"
+for g in "$here"/host/gates/*.sh; do
+  dest="$root/bin/$(basename "$g")"
+  if [[ -e $dest ]] && ! cmp -s "$g" "$dest"; then
+    echo "install.sh: keeping the installed $(basename "$g") (another version of Marionnet's gates)" >&2
+    continue
+  fi
+  install -m 0755 "$g" "$dest"
+done
 if [[ -z ${DESTDIR:-} ]]; then
   command -v update-mime-database >/dev/null && update-mime-database "$prefix/share/mime" || true
   command -v gtk4-update-icon-cache >/dev/null && \

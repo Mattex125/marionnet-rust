@@ -48,7 +48,7 @@ pub struct Inventory {
 }
 
 fn search_list(var: &str, fallback: &str) -> Vec<PathBuf> {
-    let v = std::env::var(var).unwrap_or_default();
+    let v = crate::config::variable(var).unwrap_or_default();
     let mut dirs: Vec<PathBuf> = v
         .split(':')
         .filter(|s| !s.is_empty())
@@ -58,6 +58,54 @@ fn search_list(var: &str, fallback: &str) -> Vec<PathBuf> {
         dirs.push(PathBuf::from(fallback));
     }
     dirs
+}
+
+/// Where the images may be installed, most personal first: the user's own
+/// (`$XDG_DATA_HOME/marionnet`, what `marionnet images fetch` fills without root), the prefix
+/// of this executable (`/usr/bin/marionnet` → `/usr/share/marionnet`), then the two system
+/// prefixes (`/usr/local`: the oracle's installer; `/usr`: packages).
+pub fn installation_prefixes() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    if let Some(d) = data_home {
+        out.push(d.join("marionnet"));
+    }
+    if let Some(p) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent()?.parent().map(|p| p.join("share/marionnet")))
+    {
+        out.push(p);
+    }
+    out.push(PathBuf::from("/usr/local/share/marionnet"));
+    out.push(PathBuf::from("/usr/share/marionnet"));
+    let mut seen = Vec::new();
+    out.retain(|p| {
+        let new = !seen.contains(p);
+        seen.push(p.clone());
+        new
+    });
+    out
+}
+
+/// The first of `prefixes` with an installed kernel (kernels and filesystems are taken from
+/// the same installation, never mixed); `/usr/local/share/marionnet` when there is none.
+pub fn default_prefix(prefixes: &[PathBuf]) -> PathBuf {
+    let has_kernel = |p: &PathBuf| {
+        std::fs::read_dir(p.join("kernels")).is_ok_and(|rd| {
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.starts_with("linux-") && !n.ends_with(".config")
+            })
+        })
+    };
+    prefixes
+        .iter()
+        .find(|p| has_kernel(p))
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("/usr/local/share/marionnet"))
 }
 
 fn listing(dirs: &[PathBuf]) -> BTreeMap<String, PathBuf> {
@@ -239,14 +287,21 @@ fn installations(
 }
 
 impl Inventory {
+    /// The oracle's `Initialization.Path`: `MARIONNET_KERNELS_PATH` and
+    /// `MARIONNET_FILESYSTEMS_PATH` (environment or `marionnet.conf`), else the `kernels/` and
+    /// `filesystems/` of `MARIONNET_PREFIX`, else of the first installation found
+    /// ([`installation_prefixes`]).
     pub fn discover() -> Inventory {
+        let prefix = crate::config::variable("MARIONNET_PREFIX")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| default_prefix(&installation_prefixes()));
         let kdirs = search_list(
             "MARIONNET_KERNELS_PATH",
-            "/usr/local/share/marionnet/kernels",
+            &prefix.join("kernels").display().to_string(),
         );
         let fdirs = search_list(
             "MARIONNET_FILESYSTEMS_PATH",
-            "/usr/local/share/marionnet/filesystems",
+            &prefix.join("filesystems").display().to_string(),
         );
         Inventory::from_dirs(&kdirs, &fdirs)
     }
@@ -381,5 +436,29 @@ mod tests {
             vec!["6.12.95"]
         );
         assert_eq!(supported_kernels(None, &ks), ks);
+    }
+
+    #[test]
+    fn the_first_installation_with_a_kernel_is_the_default() {
+        let t = tempfile::tempdir().unwrap();
+        let (user, empty, sys) = (t.path().join("u"), t.path().join("e"), t.path().join("s"));
+        std::fs::create_dir_all(user.join("kernels")).unwrap();
+        std::fs::write(user.join("kernels/linux-6.12.95.config"), "").unwrap();
+        std::fs::create_dir_all(sys.join("kernels")).unwrap();
+        std::fs::write(sys.join("kernels/linux-6.12.95"), "").unwrap();
+        let all = [user.clone(), empty.clone(), sys.clone()];
+        // a configuration file alone is not a kernel
+        assert_eq!(default_prefix(&all), sys);
+        std::fs::write(user.join("kernels/linux-6.12.95"), "").unwrap();
+        assert_eq!(default_prefix(&all), user);
+        assert_eq!(
+            default_prefix(&[empty]),
+            PathBuf::from("/usr/local/share/marionnet")
+        );
+        let p = installation_prefixes();
+        assert!(p.ends_with(&[
+            PathBuf::from("/usr/local/share/marionnet"),
+            PathBuf::from("/usr/share/marionnet")
+        ]));
     }
 }

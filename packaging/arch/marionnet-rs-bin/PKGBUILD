@@ -1,0 +1,24 @@
+# Maintainer: marionnet-rs contributors <marionnet-rs@users.noreply.github.com>
+# The binaries of a release (built on Ubuntu 24.04), no compilation.
+pkgname=marionnet-rs-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Virtual network laboratory: UML machines, routers, switches and cables on a canvas (Rust port of Marionnet, binary release)"
+arch=('x86_64')
+url="https://github.com/Mattex125/marionnet-rust"
+license=('GPL-2.0-or-later')
+depends=('gtk4' 'libadwaita' 'gtksourceview5' 'cairo' 'pango' 'glib2'
+         'vde2' 'xterm' 'graphviz' 'inetutils' 'iproute2' 'sudo' 'bash' 'curl' 'ca-certificates' 'xz')
+optdepends=('lib32-glibc: the 32-bit kernels of the router images (enable [multilib])'
+            'dnsmasq: DHCP on the NAT bridge'
+            'iptables: the NAT bridge')
+provides=('marionnet' 'marionnet-rs')
+conflicts=('marionnet' 'marionnet-rs')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/marionnet-rs-$pkgver-x86_64-linux.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "marionnet-rs-$pkgver-x86_64-linux"
+  DESTDIR="$pkgdir" ./scripts/install.sh /usr
+}
