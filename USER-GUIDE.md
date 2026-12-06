@@ -42,6 +42,10 @@ The **Project** menu (top left) creates, opens, saves, saves under another name,
 title shows a dot while there are unsaved changes; closing or quitting then asks whether to
 save them.
 
+Projects saved by older Marionnet versions (1.x) open too, with a warning: saving writes the
+current format, which those versions cannot read, so save under another name to keep the
+original. Projects from Marionnet 0.90 must first be saved once by the original Marionnet.
+
 ## Drawing the network
 
 - **Add** a component from the dock on the left: click (it appears in view) or drag it onto the

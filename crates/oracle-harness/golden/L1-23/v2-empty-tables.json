@@ -1,0 +1,114 @@
+[
+  {
+    "request": "ifconfig",
+    "reply": {
+      "ok": true,
+      "treeview": "ifconfig",
+      "columns": [
+        "Name",
+        "_uneditable",
+        "Type",
+        "MAC address",
+        "MTU",
+        "IPv4 address",
+        "IPv4 gateway",
+        "IPv6 address",
+        "IPv6 gateway"
+      ],
+      "slugs": [
+        "mac-address",
+        "mtu",
+        "ipv4-address",
+        "ipv4-gateway",
+        "ipv6-address",
+        "ipv6-gateway"
+      ],
+      "count": 0,
+      "rows": []
+    }
+  },
+  {
+    "request": "defects",
+    "reply": {
+      "ok": true,
+      "treeview": "defects",
+      "columns": [
+        "Name",
+        "_uneditable",
+        "Type",
+        "Loss %",
+        "Duplication %",
+        "Flipped bits %",
+        "Minimum delay (ms)",
+        "Maximum delay (ms)"
+      ],
+      "slugs": [
+        "loss",
+        "duplication",
+        "flipped-bits",
+        "minimum-delay-ms",
+        "maximum-delay-ms"
+      ],
+      "count": 0,
+      "rows": []
+    }
+  },
+  {
+    "request": "history",
+    "reply": {
+      "ok": true,
+      "treeview": "history",
+      "columns": [
+        "Name",
+        "Type",
+        "Activation scenario",
+        "Timestamp",
+        "Comment",
+        "File name",
+        "Prefixed filesystem"
+      ],
+      "slugs": [
+        "comment"
+      ],
+      "count": 0,
+      "rows": []
+    }
+  },
+  {
+    "request": "documents",
+    "reply": {
+      "ok": true,
+      "treeview": "documents",
+      "columns": [
+        "Icon",
+        "Title",
+        "Author",
+        "Type",
+        "Comment",
+        "FileName",
+        "Format"
+      ],
+      "slugs": [
+        "title",
+        "author",
+        "type",
+        "comment"
+      ],
+      "count": 0,
+      "rows": []
+    }
+  },
+  {
+    "request": "status",
+    "reply": {
+      "ok": true,
+      "active": true,
+      "file": "<WORK>/v2-empty.mar",
+      "runnable": false,
+      "saved": true,
+      "nodes": 0,
+      "exam": false,
+      "pid": "<pid>"
+    }
+  }
+]

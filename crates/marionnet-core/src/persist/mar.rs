@@ -10,6 +10,7 @@
 //! compatibility contract (observed by the differential suite), and `-S` keeps the copy-on-write
 //! disk states sparse.
 
+use super::marshal;
 use super::{counters, fail, treeview, xforest, Error, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -143,7 +144,55 @@ impl ProjectPaths {
                 t => Version::Unknown(Some(t.to_string())),
             },
             Err(_) if self.ifconfig().exists() => Version::V3,
-            Err(_) => Version::Unknown(None),
+            Err(_) => self.version_of_legacy_files(),
+        }
+    }
+}
+
+impl ProjectPaths {
+    /// The oracle's `try_to_understand_in_which_project_version_we_are`, for a project
+    /// without a version file: `states/ifconfig` is v2; `states/ports` is v0 or v1, told
+    /// apart by the order of the column headers in its first 250 bytes.
+    fn version_of_legacy_files(&self) -> Version {
+        if self.states_dir().join("ifconfig").exists() {
+            return Version::Legacy("v2".into());
+        }
+        let Ok(b) = fs::read(self.states_dir().join("ports")) else {
+            return Version::Unknown(None);
+        };
+        let head = String::from_utf8_lossy(&b[..b.len().min(250)]).into_owned();
+        let in_order = |words: &[&str]| {
+            let mut at = 0;
+            words.iter().all(|w| match head[at..].find(w) {
+                Some(i) => {
+                    at += i + w.len();
+                    true
+                }
+                None => false,
+            })
+        };
+        if in_order(&[
+            "IPv6 address",
+            "IPv4 netmask",
+            "IPv4 address",
+            "MAC address",
+            "MTU",
+            "Type",
+            "Name",
+        ]) {
+            Version::Legacy("v0".into())
+        } else if in_order(&[
+            "IPv6 gateway",
+            "IPv6 address",
+            "IPv4 gateway",
+            "IPv4 address",
+            "MAC address",
+            "MTU",
+            "Type",
+        ]) {
+            Version::Legacy("v1".into())
+        } else {
+            Version::Unknown(None)
         }
     }
 }
@@ -180,8 +229,14 @@ impl Documents {
     pub fn load(paths: &ProjectPaths) -> Result<Documents> {
         match paths.version() {
             Version::V3 => {}
+            Version::Legacy(t) if t == "v1" || t == "v2" => {
+                return Documents::load_marshal(paths, &t)
+            }
             Version::Legacy(t) => {
-                return fail(format!("project version {t} is not supported (v3 only)"))
+                return fail(format!(
+                    "project version {t} (Marionnet 0.90) is not supported: open it with the \
+                     original Marionnet and save it once, then open it here"
+                ))
             }
             Version::Unknown(t) => {
                 return fail(format!(
@@ -203,6 +258,36 @@ impl Documents {
             defects: tv(paths.defects())?,
             states_forest: tv(paths.states_forest())?,
             texts: tv(paths.texts())?,
+        })
+    }
+
+    /// The documents of a v1 or v2 project, from its `Marshal` files (as the oracle reads
+    /// them: a treeview that cannot be read is empty, the network must be read). `states/ports`
+    /// and `states/ports-counters` are the v1 names of `ifconfig` and its counters.
+    pub fn load_marshal(paths: &ProjectPaths, version: &str) -> Result<Documents> {
+        let value = |p: &Path| read(p).and_then(|b| marshal::read(&b));
+        let xf = |p: PathBuf| named(&p, value(&p).and_then(|v| marshal::xforest_of(&v)));
+        let tv = |p: PathBuf| {
+            value(&p)
+                .and_then(|v| marshal::treeview_of(&v))
+                .unwrap_or_default()
+        };
+        let s = paths.states_dir();
+        let (ifconfig, counters) = if version == "v1" {
+            (s.join("ports"), s.join("ports-counters"))
+        } else {
+            (s.join("ifconfig"), s.join("ifconfig-counters"))
+        };
+        Ok(Documents {
+            network: xf(paths.root.join("netmodel/network.xml"))?,
+            dotoptions: xf(paths.root.join("netmodel/dotoptions.marshal")).unwrap_or_default(),
+            ifconfig: tv(ifconfig),
+            ifconfig_counters: value(&counters)
+                .and_then(|v| marshal::counters_of(&v))
+                .unwrap_or_default(),
+            defects: tv(s.join("defects")),
+            states_forest: tv(s.join("states-forest")),
+            texts: tv(s.join("texts")),
         })
     }
 
@@ -382,7 +467,11 @@ mod tests {
         let p = ProjectPaths::new(&wd, "a");
         fs::write(p.version_file(), "v4").unwrap();
         assert_eq!(p.version(), Version::Unknown(Some("v4".into())));
+        // v2: read from its Marshal files (none here: the network is what must be there)
         fs::write(p.version_file(), "v2").unwrap();
-        assert!(Documents::load(&p).unwrap_err().0.contains("v3 only"));
+        assert!(Documents::load(&p).unwrap_err().0.contains("network.xml"));
+        // v0 (Marionnet 0.90): refused, with the way out
+        fs::write(p.version_file(), "v0").unwrap();
+        assert!(Documents::load(&p).unwrap_err().0.contains("not supported"));
     }
 }

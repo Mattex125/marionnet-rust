@@ -1,0 +1,384 @@
+[
+  {
+    "request": "get B1",
+    "reply": {
+      "ok": true,
+      "component": "B1",
+      "kind": "world_bridge",
+      "fields": {
+        "name": "B1",
+        "label": "",
+        "port_no": "4"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get B1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"B1\" (kind world_bridge) has no startup configuration: today a machine, a switch and a router have one"
+    }
+  },
+  {
+    "request": "get G1",
+    "reply": {
+      "ok": true,
+      "component": "G1",
+      "kind": "world_gateway",
+      "fields": {
+        "name": "G1",
+        "label": "",
+        "network_address": "10.0.2.0",
+        "dhcp_enabled": "true",
+        "port_no": "4"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get G1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"G1\" (kind world_gateway) has no startup configuration: today a machine, a switch and a router have one"
+    }
+  },
+  {
+    "request": "get C1",
+    "reply": {
+      "ok": true,
+      "component": "C1",
+      "kind": "cloud",
+      "fields": {
+        "name": "C1",
+        "label": ""
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get C1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"C1\" (kind cloud) has no startup configuration: today a machine, a switch and a router have one"
+    }
+  },
+  {
+    "request": "get R2",
+    "reply": {
+      "ok": true,
+      "component": "R2",
+      "kind": "router",
+      "fields": {
+        "name": "R2",
+        "label": "",
+        "distrib": "guignol-18474",
+        "variant": "",
+        "kernel": "6.12.95-i386",
+        "show_unix_terminal": "false",
+        "rc_config_unix_active": "false",
+        "rc_config_unix_file": "<RC#1>",
+        "terminal": "X HOST",
+        "port_no": "4",
+        "quagga_zebra_selected": "true",
+        "quagga_zebra_terminal": "false",
+        "quagga_zebra_active": "false",
+        "quagga_zebra_file": "<RC#2>",
+        "quagga_rip_selected": "true",
+        "quagga_rip_terminal": "false",
+        "quagga_rip_active": "false",
+        "quagga_rip_file": "<RC#3>",
+        "quagga_ripng_selected": "true",
+        "quagga_ripng_terminal": "false",
+        "quagga_ripng_active": "false",
+        "quagga_ripng_file": "<RC#4>",
+        "quagga_ospf_selected": "true",
+        "quagga_ospf_terminal": "false",
+        "quagga_ospf_active": "false",
+        "quagga_ospf_file": "<RC#5>",
+        "quagga_bgp_selected": "true",
+        "quagga_bgp_terminal": "false",
+        "quagga_bgp_active": "false",
+        "quagga_bgp_file": "<RC#6>",
+        "quagga_ospf6_selected": "true",
+        "quagga_ospf6_terminal": "false",
+        "quagga_ospf6_active": "false",
+        "quagga_ospf6_file": "<RC#7>",
+        "quagga_isis_selected": "true",
+        "quagga_isis_terminal": "false",
+        "quagga_isis_active": "false",
+        "quagga_isis_file": "<RC#8>"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get R2",
+    "reply": {
+      "ok": true,
+      "component": "R2",
+      "kind": "router",
+      "field": "rc_config_unix",
+      "enabled": false,
+      "content": "",
+      "bytes": 0,
+      "available": [
+        "rc_config_unix",
+        "zebra",
+        "rip",
+        "ripng",
+        "ospf",
+        "bgp",
+        "ospf6",
+        "isis"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/v2_lab/hostfs/R2"
+    }
+  },
+  {
+    "request": "get R1",
+    "reply": {
+      "ok": true,
+      "component": "R1",
+      "kind": "router",
+      "fields": {
+        "name": "R1",
+        "label": "",
+        "distrib": "guignol-18474",
+        "variant": "",
+        "kernel": "6.12.95-i386",
+        "show_unix_terminal": "false",
+        "rc_config_unix_active": "true",
+        "rc_config_unix_file": "<RC#1>",
+        "terminal": "X HOST",
+        "port_no": "4",
+        "quagga_zebra_selected": "true",
+        "quagga_zebra_terminal": "false",
+        "quagga_zebra_active": "false",
+        "quagga_zebra_file": "<RC#2>",
+        "quagga_rip_selected": "true",
+        "quagga_rip_terminal": "false",
+        "quagga_rip_active": "false",
+        "quagga_rip_file": "<RC#3>",
+        "quagga_ripng_selected": "true",
+        "quagga_ripng_terminal": "false",
+        "quagga_ripng_active": "false",
+        "quagga_ripng_file": "<RC#4>",
+        "quagga_ospf_selected": "true",
+        "quagga_ospf_terminal": "false",
+        "quagga_ospf_active": "false",
+        "quagga_ospf_file": "<RC#5>",
+        "quagga_bgp_selected": "true",
+        "quagga_bgp_terminal": "false",
+        "quagga_bgp_active": "false",
+        "quagga_bgp_file": "<RC#6>",
+        "quagga_ospf6_selected": "true",
+        "quagga_ospf6_terminal": "false",
+        "quagga_ospf6_active": "false",
+        "quagga_ospf6_file": "<RC#7>",
+        "quagga_isis_selected": "true",
+        "quagga_isis_terminal": "false",
+        "quagga_isis_active": "false",
+        "quagga_isis_file": "<RC#8>"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get R1",
+    "reply": {
+      "ok": true,
+      "component": "R1",
+      "kind": "router",
+      "field": "rc_config_unix",
+      "enabled": true,
+      "content": "echo 1 > /proc/sys/net/ipv4/ip_forward",
+      "bytes": 38,
+      "available": [
+        "rc_config_unix",
+        "zebra",
+        "rip",
+        "ripng",
+        "ospf",
+        "bgp",
+        "ospf6",
+        "isis"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/v2_lab/hostfs/R1"
+    }
+  },
+  {
+    "request": "get H1",
+    "reply": {
+      "ok": true,
+      "component": "H1",
+      "kind": "hub",
+      "fields": {
+        "name": "H1",
+        "label": "",
+        "port_no": "4"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get H1",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "\"H1\" (kind hub) has no startup configuration: today a machine, a switch and a router have one"
+    }
+  },
+  {
+    "request": "get S1",
+    "reply": {
+      "ok": true,
+      "component": "S1",
+      "kind": "switch",
+      "fields": {
+        "name": "S1",
+        "label": "floor 1",
+        "port_no": "6",
+        "auto_mdix": "false",
+        "show_vde_terminal": "false",
+        "activate_fstp": "false",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#1>"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get S1",
+    "reply": {
+      "ok": true,
+      "component": "S1",
+      "kind": "switch",
+      "field": "rc_config",
+      "enabled": false,
+      "content": "",
+      "bytes": 0,
+      "available": [
+        "rc_config"
+      ],
+      "hostfs": null
+    }
+  },
+  {
+    "request": "get srv",
+    "reply": {
+      "ok": true,
+      "component": "srv",
+      "kind": "machine",
+      "fields": {
+        "name": "srv",
+        "label": "web server",
+        "memory": "256",
+        "distrib": "debian-trixie-16341",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "true",
+        "rc_config_file": "<RC#1>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get srv",
+    "reply": {
+      "ok": true,
+      "component": "srv",
+      "kind": "machine",
+      "field": "rc_config",
+      "enabled": true,
+      "content": "nft add table inet filter; nft add chain inet filter input '{ type filter hook input priority 0; }'",
+      "bytes": 99,
+      "available": [
+        "rc_config"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/v2_lab/hostfs/srv"
+    }
+  },
+  {
+    "request": "get pc2",
+    "reply": {
+      "ok": true,
+      "component": "pc2",
+      "kind": "machine",
+      "fields": {
+        "name": "pc2",
+        "label": "",
+        "memory": "48",
+        "distrib": "debian-trixie-16341",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#1>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "2"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get pc2",
+    "reply": {
+      "ok": true,
+      "component": "pc2",
+      "kind": "machine",
+      "field": "rc_config",
+      "enabled": false,
+      "content": "",
+      "bytes": 0,
+      "available": [
+        "rc_config"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/v2_lab/hostfs/pc2"
+    }
+  },
+  {
+    "request": "get pc1",
+    "reply": {
+      "ok": true,
+      "component": "pc1",
+      "kind": "machine",
+      "fields": {
+        "name": "pc1",
+        "label": "Alice’s PC",
+        "memory": "48",
+        "distrib": "debian-wheezy-08367",
+        "variant": "",
+        "kernel": "6.12.95-i386",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#1>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get pc1",
+    "reply": {
+      "ok": true,
+      "component": "pc1",
+      "kind": "machine",
+      "field": "rc_config",
+      "enabled": false,
+      "content": "",
+      "bytes": 0,
+      "available": [
+        "rc_config"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/v2_lab/hostfs/pc1"
+    }
+  }
+]

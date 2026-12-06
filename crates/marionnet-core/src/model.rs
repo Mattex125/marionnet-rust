@@ -14,6 +14,7 @@ use crate::ocaml::{
     self, bool_of_string, failwith, int_of_string, q, string_of_bool, string_of_float, Exn, Rng,
 };
 use crate::persist::json::Text;
+use crate::persist::marshal;
 use crate::persist::xforest::Tree;
 use crate::treeview::{Item, Treeview, TvKind, NAME, TYPE, UNEDITABLE};
 use std::path::{Path, PathBuf};
@@ -1336,6 +1337,8 @@ impl Network {
                         }
                     }
                     "rc_config_file" => self.read_rc_file(i, None, x),
+                    // v0–v2: the pair, marshalled into the attribute
+                    "rc_config" => self.set_marshalled_rc(i, x),
                     _ => {}
                 }
                 Ok(())
@@ -1388,6 +1391,16 @@ impl Network {
                     _ => {}
                 }
                 Ok(())
+            }
+        }
+    }
+
+    /// `rc_config`/`rc_config_unix` of a v0–v2 network: `(active, script)`, marshalled.
+    fn set_marshalled_rc(&mut self, i: usize, x: &str) {
+        if let Some((active, script)) = marshal::rc_attribute(&ocaml::bytes_of_str(x)) {
+            if let Some(rc) = self.nodes[i].rc.as_mut() {
+                rc.active = active;
+                rc.content = ocaml::string_of_bytes(&script);
             }
         }
     }
@@ -1461,6 +1474,34 @@ impl Network {
                 }
             }
             "rc_config_file" if kind == Kind::Machine => self.read_rc_file(i, None, x),
+            // v0–v2: the pairs and lists, marshalled into the attributes (the oracle's
+            // `Marshal.from_string x 0`)
+            "rc_config" if kind == Kind::Machine => self.set_marshalled_rc(i, x),
+            "rc_config_unix" if kind == Kind::Router => self.set_marshalled_rc(i, x),
+            "rc_config_quagga" if kind == Kind::Router => {
+                if let Some(l) = marshal::quagga_rc_attribute(&ocaml::bytes_of_str(x)) {
+                    for (acronym, active, conf) in l {
+                        let a = ocaml::string_of_bytes(&acronym);
+                        if let Some(q) = self.nodes[i].quagga.iter_mut().find(|q| q.acronym == a) {
+                            q.rc.active = active;
+                            q.rc.content = ocaml::string_of_bytes(&conf);
+                        }
+                    }
+                }
+            }
+            "quagga_selected_srvs" | "show_quagga_terminal" if kind == Kind::Router => {
+                if let Some(l) = marshal::acronyms_attribute(&ocaml::bytes_of_str(x)) {
+                    let names: Vec<String> = l.iter().map(|a| ocaml::string_of_bytes(a)).collect();
+                    for q in self.nodes[i].quagga.iter_mut() {
+                        let on = names.iter().any(|n| n == q.acronym);
+                        if k == "quagga_selected_srvs" {
+                            q.selected = on;
+                        } else {
+                            q.terminal = on;
+                        }
+                    }
+                }
+            }
             "rc_config_unix_file" if kind == Kind::Router => self.read_rc_file(i, None, x),
             "show_unix_terminal" if kind == Kind::Router => {
                 self.nodes[i].show_unix_terminal = bool_of_string(x)?
@@ -1690,6 +1731,16 @@ impl Network {
         for (k, v) in &attrs {
             if self.eval_node_attr(i, k, v).is_err() {
                 return;
+            }
+        }
+        // a LAN bridge saved before its integrated switch had one port, "eth0": its rows in
+        // the defects are renamed the new way, port1... (lan_bridge.ml; its cables are
+        // caught where a port name becomes an index)
+        if kind == Kind::WorldBridge && get("port_no").is_none() {
+            if let Some(root) = self.defects.root_mut(&name) {
+                for (n, port) in root.children.iter_mut().enumerate() {
+                    port.set(NAME, Item::Str(format!("port{}", n + 1)));
+                }
             }
         }
     }

@@ -1,0 +1,75 @@
+[
+  {
+    "request": "get m1",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "fields": {
+        "name": "m1",
+        "label": "",
+        "memory": "48",
+        "distrib": "debian-wheezy-08367",
+        "variant": "",
+        "kernel": "6.12.95-i386",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#1>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get m1",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "field": "rc_config",
+      "enabled": false,
+      "content": "",
+      "bytes": 0,
+      "available": [
+        "rc_config"
+      ],
+      "hostfs": "<TMP>/<PWD#1>/v2_history/hostfs/m1"
+    }
+  },
+  {
+    "request": "get S1",
+    "reply": {
+      "ok": true,
+      "component": "S1",
+      "kind": "switch",
+      "fields": {
+        "name": "S1",
+        "label": "",
+        "port_no": "4",
+        "auto_mdix": "false",
+        "show_vde_terminal": "false",
+        "activate_fstp": "false",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#1>"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "rc-get S1",
+    "reply": {
+      "ok": true,
+      "component": "S1",
+      "kind": "switch",
+      "field": "rc_config",
+      "enabled": false,
+      "content": "",
+      "bytes": 0,
+      "available": [
+        "rc_config"
+      ],
+      "hostfs": null
+    }
+  }
+]
