@@ -59,9 +59,11 @@ install -m 0755 "$bin/marionnet" "$bin/marionnet-rs" "$bin/marionnet_uml_port_he
 sed "s|^Exec=marionnet |Exec=$prefix/bin/marionnet |" "$here/data/org.marionnet.Marionnet.desktop" \
   > "$root/share/applications/org.marionnet.Marionnet.desktop"
 chmod 0644 "$root/share/applications/org.marionnet.Marionnet.desktop"
-for icon in "$here"/data/icons/hicolor/*/apps/org.marionnet.Marionnet.png; do
+# the icon: PNG at fixed sizes, the scalable SVG, and the symbolic one of the panels
+for icon in "$here"/data/icons/hicolor/*/apps/org.marionnet.Marionnet*.{png,svg}; do
+  [[ -e $icon ]] || continue
   size=$(basename "$(dirname "$(dirname "$icon")")")
-  install -Dm 0644 "$icon" "$root/share/icons/hicolor/$size/apps/org.marionnet.Marionnet.png"
+  install -Dm 0644 "$icon" "$root/share/icons/hicolor/$size/apps/$(basename "$icon")"
 done
 install -m 0644 "$here/data/org.marionnet.Marionnet.xml" "$root/share/mime/packages/"
 install -m 0644 "$here/LICENSE" "$here/NOTICE" "$root/share/doc/marionnet-rs/"

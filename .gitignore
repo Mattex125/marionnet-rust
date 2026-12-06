@@ -39,3 +39,6 @@ Thumbs.db
 
 # Packages built by packaging/ (release assets)
 /dist/
+
+# The icon's full-size source illustration (kept locally, not published)
+/data/icons/source/
