@@ -111,4 +111,5 @@ jobs:
           cp "dist/marionnet-rs-$VERSION-x86_64-linux.tar.gz" dist/marionnet-rs-x86_64-linux.tar.gz
           cp "dist/aur-marionnet-rs-bin-$VERSION.tar.gz" dist/aur-marionnet-rs-bin.tar.gz
           (cd dist && sha256sum ./*.deb ./*.tar.gz > SHA256SUMS)
-          gh release create "v$VERSION" dist/* --title "marionnet-rs $VERSION" --generate-notes
+          gh release create "v$VERSION" dist/* --title "marionnet-rs $VERSION" \
+            --notes-file packaging/release-notes.md --generate-notes
