@@ -14,6 +14,11 @@ protocol are used unchanged.
 
 ![A small lab running: two subnets, a router and a way out to the Internet](assets/screenshots/running.png)
 
+**Download:** [Ubuntu / Debian / Linux Mint (`.deb`)](https://github.com/Mattex125/marionnet-rust/releases/latest/download/marionnet-rs_amd64.deb)
+· [Arch / Omarchy (PKGBUILD)](https://github.com/Mattex125/marionnet-rust/releases/latest/download/aur-marionnet-rs-bin.tar.gz)
+· [all the files of the latest release](https://github.com/Mattex125/marionnet-rust/releases/latest)
+— then see [Install](#install) and [Guest images](#guest-images-what-the-machines-boot).
+
 ## Contents
 
 - [What it does](#what-it-does)
@@ -64,7 +69,10 @@ protocol are used unchanged.
 
 ### From a release (recommended)
 
-**Ubuntu, Debian, Linux Mint:**
+**Ubuntu, Debian, Linux Mint:** download
+[`marionnet-rs_amd64.deb`](https://github.com/Mattex125/marionnet-rust/releases/latest/download/marionnet-rs_amd64.deb)
+and open it (a double click: the software center installs it with what it needs), or in a
+terminal:
 
 ```bash
 wget https://github.com/Mattex125/marionnet-rust/releases/latest/download/marionnet-rs_amd64.deb
