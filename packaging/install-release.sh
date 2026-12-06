@@ -79,9 +79,28 @@ case $ids in
 esac
 say "Installing Marionnet on ${PRETTY_NAME:-$ID}"
 
+# an original Marionnet installed as a package: marionnet-rs takes its place (the two give the
+# same commands), so it is removed -- but not without asking
+original=()
+case $family in
+  debian) dpkg-query -W -f='${Status}' marionnet 2>/dev/null | grep -q 'ok installed' \
+            && original+=(marionnet) ;;
+  arch)   pacman -Qq marionnet 2>/dev/null | grep -qx marionnet && original+=(marionnet) ;;
+esac
+if (( ${#original[@]} )); then
+  warn "the original Marionnet is installed (the package '${original[*]}'). marionnet-rs takes \
+its place, because both are the 'marionnet' command: that package is removed. Your projects \
+and the guest images stay, and work with this one; you can go back by removing marionnet-rs \
+and installing the original again."
+  ask "Replace the original Marionnet with marionnet-rs?" n \
+    || die "nothing installed, the original Marionnet is untouched. Run this again and answer \
+yes (or pass --yes) to replace it."
+fi
+# an original Marionnet built from its sources, in /usr/local: it stays, side by side
 if [[ -e /usr/local/bin/marionnet.native ]]; then
-  warn "an original Marionnet is installed in /usr/local: its 'marionnet' comes first in the \
-PATH. Remove it to use this one."
+  warn "an original Marionnet is also installed in /usr/local, and it stays. Its 'marionnet' \
+comes first in the PATH: typed in a terminal, 'marionnet' starts the original; the \
+applications menu (and /usr/bin/marionnet) start marionnet-rs. Its guest images are shared."
 fi
 
 # where the release's files come from
@@ -135,23 +154,30 @@ for sudo when it needs it"
     if [[ -n $from ]]; then  # the release tarball from the copy too, where makepkg looks first
       cp "$from"/marionnet-rs-*-x86_64-linux.tar.gz "$work/marionnet-rs-bin/" 2>/dev/null || true
     fi
+    if (( ${#original[@]} )); then
+      say "Removing the original Marionnet package"
+      # -dd: what needs 'marionnet' (its image packages) is satisfied again by marionnet-rs
+      $SUDO pacman -Rdd --noconfirm "${original[@]}"
+    fi
     say "Building and installing it with makepkg"
     (cd "$work/marionnet-rs-bin" && makepkg -si --noconfirm)
     ;;
 esac
-command -v marionnet >/dev/null || die "the installation did not give a 'marionnet' command"
-say "$(marionnet --version) is installed"
+# by its full path: an original Marionnet in /usr/local would answer to the bare name
+mrn=/usr/bin/marionnet
+[[ -x $mrn ]] || die "the installation did not give a $mrn command"
+say "$("$mrn" --version) is installed"
 
 # the guest images
-report=$(marionnet doctor 2>&1 || true)
+report=$("$mrn" doctor 2>&1 || true)
 if grep -q "FAIL  Guest images" <<<"$report"; then
   if [[ $images != no ]] && ask "Download the guest images now (about 1 GB, once per computer)?" y; then
     if [[ $system == yes || $EUID == 0 ]]; then
       say "Downloading the guest images for every account"
-      $SUDO marionnet images fetch --system
+      $SUDO "$mrn" images fetch --system
     else
       say "Downloading the guest images into ~/.local/share/marionnet"
-      marionnet images fetch
+      "$mrn" images fetch
     fi
   else
     say "No guest images yet: 'marionnet images fetch' downloads them, or install your own \
@@ -160,6 +186,10 @@ if grep -q "FAIL  Guest images" <<<"$report"; then
 fi
 
 say "Checking this computer"
-marionnet doctor || true
+"$mrn" doctor || true
 echo
-say "Done. Start Marionnet from the applications menu, or with: marionnet"
+if [[ $(command -v marionnet) == "$mrn" ]]; then
+  say "Done. Start Marionnet from the applications menu, or with: marionnet"
+else
+  say "Done. Start Marionnet from the applications menu, or with: $mrn"
+fi

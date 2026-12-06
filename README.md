@@ -86,10 +86,31 @@ By hand: the [release page](https://github.com/Mattex125/marionnet-rust/releases
 the `.deb` (open it, or `sudo apt install ./marionnet-rs_amd64.deb`) and the Arch recipe
 (`aur-marionnet-rs-bin.tar.gz`: `makepkg -si` in it).
 
+Once installed, Marionnet is in the applications menu (search "Marionnet"), the command is
+`marionnet` (`marionnet lab.mar` opens a project), and a double click opens `.mar` files.
+
 To remove it: `sudo apt remove marionnet-rs` or `sudo pacman -R marionnet-rs-bin` (the guest
 images stay in `~/.local/share/marionnet`; delete that folder too if you want the space back).
-If an original Marionnet is installed in `/usr/local`, remove it first: its `marionnet` comes
-first in the `PATH` (`marionnet doctor` says so).
+
+### If you already have the original Marionnet
+
+- **Installed as a package** (the `marionnet` package, with apt or pacman): the two are
+  the same `marionnet` command, so marionnet-rs takes its place. `install.sh` asks first, and
+  does nothing if you say no. The original's image packages, your guest images and your
+  projects stay and work with this one, and so does its sudoers rule. To go back, remove
+  marionnet-rs and install the original again.
+- **Built from its sources, in `/usr/local`**: it stays, side by side. Typed in a terminal,
+  `marionnet` starts the original, because `/usr/local/bin` comes first in the `PATH`; the
+  applications menu and `/usr/bin/marionnet` start marionnet-rs (`marionnet doctor` points
+  this out). The guest images in `/usr/local/share/marionnet` serve both. The sudoers rule
+  (`/etc/sudoers.d/marionnet*`) serves one of the two at a time, the one whose
+  `marionnet-sudoers.sh` wrote it last; removing marionnet-rs never takes away the
+  original's. To make `marionnet` start this one, delete the original's command:
+  `sudo rm /usr/local/bin/marionnet /usr/local/bin/marionnet.native` (its images stay).
+- **Projects**: marionnet-rs opens the original's projects, old formats included, and saves
+  them in the current format (v3). An original from August 2026 on reads that format; an
+  older one, as in many labs, does not. Keep a copy of a project you will take back to an
+  older Marionnet before saving it here.
 
 ### From the sources
 

@@ -465,8 +465,8 @@ fn check_gates() -> Vec<Check> {
 }
 
 /// Another Marionnet (the original, in /usr/local) earlier in the `PATH` than this one: its
-/// `marionnet` is what the menu and the terminal start, its gates what a bare
-/// `sudo marionnet-sudoers.sh` runs.
+/// `marionnet` is what a terminal starts (the menu entry names this one by its full path), its
+/// gates what a bare `sudo marionnet-sudoers.sh` runs.
 fn check_shadowing() -> Option<Check> {
     let me = std::env::current_exe().ok()?.canonicalize().ok()?;
     let dir = me.parent()?.to_path_buf();
