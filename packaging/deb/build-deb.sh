@@ -40,7 +40,9 @@ Maintainer: marionnet-rs contributors <marionnet-rs@users.noreply.github.com>
 Installed-Size: $size
 Depends: $libs, $runs
 Recommends: libc6-i386, dnsmasq-base, iptables
+Provides: marionnet
 Conflicts: marionnet
+Replaces: marionnet
 Section: net
 Priority: optional
 Homepage: https://github.com/Mattex125/marionnet-rust
@@ -55,13 +57,20 @@ Description: virtual network laboratory (Rust port of Marionnet)
  guest images are downloaded with "marionnet images fetch";
  "marionnet doctor" checks the rest of the host.
 CONTROL
-# removed (not upgraded): the sudoers rules granting the gates go with them
+# removed (not upgraded): the sudoers rules granting the gates go with them, but only when
+# every gate they name is one of ours in /usr/bin (an original Marionnet in /usr/local writes
+# the same files for its own gates: those rules stay)
 cat > "$stage/root/DEBIAN/prerm" <<'PRERM'
 #!/bin/sh
 set -e
 if [ "$1" = remove ] && [ -x /usr/bin/marionnet-sudoers.sh ] \
    && ls /etc/sudoers.d/marionnet* >/dev/null 2>&1; then
-  /usr/bin/marionnet-sudoers.sh uninstall || true
+  gates=$(grep -ho '[^ ,:=]*/marionnet-[a-z-]*\.sh' /etc/sudoers.d/marionnet* 2>/dev/null | sort -u)
+  if [ -n "$gates" ] && ! echo "$gates" | grep -qv '^/usr/bin/'; then
+    /usr/bin/marionnet-sudoers.sh uninstall || true
+  else
+    echo "marionnet-rs: /etc/sudoers.d/marionnet* names another Marionnet's helpers: left in place"
+  fi
 fi
 PRERM
 cat > "$stage/root/DEBIAN/postinst" <<'POSTINST'

@@ -4,9 +4,16 @@ post_install() {
   echo "then 'marionnet doctor' to check the rest (the routers need lib32-glibc, from [multilib])."
 }
 
-# the sudoers rules granting the gates go with them
+# the sudoers rules granting the gates go with them, but only when every gate they name is
+# one of ours in /usr/bin (an original Marionnet in /usr/local writes the same files for its
+# own gates: those rules stay)
 pre_remove() {
   if [ -x /usr/bin/marionnet-sudoers.sh ] && ls /etc/sudoers.d/marionnet* >/dev/null 2>&1; then
-    /usr/bin/marionnet-sudoers.sh uninstall || true
+    gates=$(grep -ho '[^ ,:=]*/marionnet-[a-z-]*\.sh' /etc/sudoers.d/marionnet* 2>/dev/null | sort -u)
+    if [ -n "$gates" ] && ! echo "$gates" | grep -qv '^/usr/bin/'; then
+      /usr/bin/marionnet-sudoers.sh uninstall || true
+    else
+      echo "marionnet-rs: /etc/sudoers.d/marionnet* names another Marionnet's helpers: left in place"
+    fi
   fi
 }
