@@ -14,10 +14,11 @@ protocol are used unchanged.
 
 ![A small lab running: two subnets, a router and a way out to the Internet](assets/screenshots/running.png)
 
-**Download:** [Ubuntu / Debian / Linux Mint (`.deb`)](https://github.com/Mattex125/marionnet-rust/releases/latest/download/marionnet-rs_amd64.deb)
-· [Arch / Omarchy (PKGBUILD)](https://github.com/Mattex125/marionnet-rust/releases/latest/download/aur-marionnet-rs-bin.tar.gz)
-· [all the files of the latest release](https://github.com/Mattex125/marionnet-rust/releases/latest)
-— then see [Install](#install) and [Guest images](#guest-images-what-the-machines-boot).
+**Install** (Ubuntu 24.04+, Debian 13, Linux Mint 22, Arch, Omarchy), in a terminal:
+
+```bash
+curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/install.sh | bash
+```
 
 ## Contents
 
@@ -69,42 +70,26 @@ protocol are used unchanged.
 
 ### From a release (recommended)
 
-**Ubuntu, Debian, Linux Mint:** download
-[`marionnet-rs_amd64.deb`](https://github.com/Mattex125/marionnet-rust/releases/latest/download/marionnet-rs_amd64.deb)
-and open it (a double click: the software center installs it with what it needs), or in a
-terminal:
-
 ```bash
-wget https://github.com/Mattex125/marionnet-rust/releases/latest/download/marionnet-rs_amd64.deb
+curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/install.sh | bash
 ```
 
-```bash
-sudo apt install ./marionnet-rs_amd64.deb
-```
+It installs the package of your distribution (Ubuntu, Debian, Mint: the `.deb`; Arch,
+Omarchy, EndeavourOS, Manjaro: a package built with `makepkg`, with the 32-bit C library of
+the routers), asks for your password when it needs it, offers to download the guest images,
+and checks the computer with `marionnet doctor`. Options go after `bash -s --`: `--yes` asks
+nothing, `--no-images` skips the images, `--system` installs them for every account. The
+script is [`packaging/install-release.sh`](packaging/install-release.sh); read it first if you
+prefer.
 
-**Arch Linux, Omarchy, EndeavourOS, Manjaro.** The routers' images need the 32-bit C library:
-enable the `[multilib]` repository in `/etc/pacman.conf` if it is not already, then:
-
-```bash
-sudo pacman -Syu --needed base-devel lib32-glibc
-```
-
-```bash
-curl -LO https://github.com/Mattex125/marionnet-rust/releases/latest/download/aur-marionnet-rs-bin.tar.gz
-```
-
-```bash
-tar xzf aur-marionnet-rs-bin.tar.gz && cd marionnet-rs-bin && makepkg -si
-```
-
-(`makepkg` also builds `slirpvde`, the program of the *world gateway*, which Arch's VDE no
-longer has.)
-
-If an original Marionnet is installed in `/usr/local` (from its own installer), remove it
-first: its `marionnet` comes first in the `PATH`. `marionnet doctor` says so when it happens.
+By hand: the [release page](https://github.com/Mattex125/marionnet-rust/releases/latest) has
+the `.deb` (open it, or `sudo apt install ./marionnet-rs_amd64.deb`) and the Arch recipe
+(`aur-marionnet-rs-bin.tar.gz`: `makepkg -si` in it).
 
 To remove it: `sudo apt remove marionnet-rs` or `sudo pacman -R marionnet-rs-bin` (the guest
 images stay in `~/.local/share/marionnet`; delete that folder too if you want the space back).
+If an original Marionnet is installed in `/usr/local`, remove it first: its `marionnet` comes
+first in the `PATH` (`marionnet doctor` says so).
 
 ### From the sources
 
