@@ -96,6 +96,8 @@ pub fn family() -> (Family, String) {
 /// The package that provides `what` (a key of the table below) in a family.
 pub fn package(f: Family, what: &str) -> &'static str {
     match (what, f) {
+        // Fedora (45 at least) packages no VDE at all: it is built from the sources
+        ("vde" | "unixterm" | "slirpvde", Family::Fedora) => "",
         ("vde" | "unixterm", _) => "vde2",
         // vde2 2.3.3 (Arch) no longer has it: the marionnet-rs packages build their own copy
         ("slirpvde", Family::Arch) => "",
@@ -233,7 +235,7 @@ fn check_programs(f: Family) -> Vec<Check> {
                 return Check::bad(
                     level,
                     &title,
-                    if what == "slirpvde" {
+                    if what == "slirpvde" && matches!(f, Family::Arch) {
                         format!(
                             "{detail} (vde2 no longer has it here: the marionnet-rs packages for \
                              Arch build it in /usr/lib/marionnet-rs; installed from the sources, \
@@ -242,7 +244,7 @@ fn check_programs(f: Family) -> Vec<Check> {
                     } else {
                         format!("{detail} (no package of this distribution provides it)")
                     },
-                    None,
+                    from_sources(what),
                 );
             }
             Check {
@@ -255,6 +257,14 @@ fn check_programs(f: Family) -> Vec<Check> {
         })
         .collect()
 }
+
+/// Where to get `what` when no package provides it. The current VDE sources (2.3.3) build
+/// vde_switch, wirefilter and vdeterm, but no longer slirpvde: nothing to point at for it.
+fn from_sources(what: &str) -> Option<String> {
+    matches!(what, "vde" | "unixterm").then(|| format!("build VDE from its sources: {VDE_SOURCES}"))
+}
+
+const VDE_SOURCES: &str = "https://github.com/virtualsquare/vde-2";
 
 fn progs_label(what: &str) -> &str {
     match what {
@@ -632,6 +642,18 @@ mod tests {
             family_of("PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nID=debian").1,
             "Debian GNU/Linux 13 (trixie)"
         );
+    }
+
+    #[test]
+    fn fedora_has_no_vde_package_and_points_at_the_sources() {
+        for what in ["vde", "unixterm", "slirpvde"] {
+            assert_eq!(package(Family::Fedora, what), "", "{what}");
+        }
+        assert_eq!(package(Family::Fedora, "xterm"), "xterm");
+        assert_eq!(package(Family::Debian, "vde"), "vde2");
+        assert!(from_sources("vde").unwrap().contains(VDE_SOURCES));
+        assert!(from_sources("unixterm").is_some());
+        assert_eq!(from_sources("slirpvde"), None);
     }
 
     #[test]
