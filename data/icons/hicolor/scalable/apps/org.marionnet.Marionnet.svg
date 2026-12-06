@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Marionnet: the simplified icon (small sizes and scalable). Derived from the
+       illustration by Mattex125 (CC-BY-SA 4.0); Tux after Larry Ewing's, made with The GIMP. -->
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="42%" r="58%">
+      <stop offset="0" stop-color="#3b1d6e"/>
+      <stop offset="1" stop-color="#140a24"/>
+    </radialGradient>
+  </defs>
+  <circle cx="64" cy="64" r="60" fill="url(#glow)"/>
+  <circle cx="64" cy="64" r="56" fill="none" stroke="#9b5cff" stroke-width="7"/>
+  <!-- Tux -->
+  <ellipse cx="64" cy="80" rx="27" ry="29" fill="#0d0b12" stroke="#c9a7ff" stroke-width="2.5"/>
+  <ellipse cx="64" cy="86" rx="17" ry="20" fill="#f3eefc"/>
+  <ellipse cx="64" cy="51" rx="21" ry="19.5" fill="#0d0b12" stroke="#c9a7ff" stroke-width="2.5"/>
+  <ellipse cx="56.5" cy="48" rx="5.4" ry="6.6" fill="#fff"/>
+  <ellipse cx="71.5" cy="48" rx="5.4" ry="6.6" fill="#fff"/>
+  <circle cx="58" cy="49.5" r="2.7" fill="#111"/>
+  <circle cx="70" cy="49.5" r="2.7" fill="#111"/>
+  <path d="M53.5 58Q64 51.5 74.5 58Q64 67.5 53.5 58Z" fill="#f5a524"/>
+  <path d="M46 111Q41 105 50 103L60 106Q56 113 46 111ZM82 111Q87 105 78 103L68 106Q72 113 82 111Z" fill="#f5a524"/>
+  <!-- headphones -->
+  <path d="M39 52A25 25 0 0 1 89 52" fill="none" stroke="#9b5cff" stroke-width="5.5" stroke-linecap="round"/>
+  <rect x="33" y="45" width="11" height="17" rx="5.5" fill="#9b5cff"/>
+  <rect x="84" y="45" width="11" height="17" rx="5.5" fill="#9b5cff"/>
+</svg>
