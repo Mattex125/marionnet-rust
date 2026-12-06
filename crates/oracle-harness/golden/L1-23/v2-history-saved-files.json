@@ -1,0 +1,17 @@
+[
+  "classtest",
+  "hostfs",
+  "netmodel",
+  "netmodel/dotoptions.json",
+  "netmodel/network.json",
+  "scripts",
+  "states",
+  "states/defects.json",
+  "states/ifconfig-counters.json",
+  "states/ifconfig.json",
+  "states/<RC#1>",
+  "states/<RC#2>",
+  "states/states-forest.json",
+  "states/texts.json",
+  "version"
+]

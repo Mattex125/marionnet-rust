@@ -241,40 +241,70 @@ impl State {
         self.point_network_at_root();
         let paths = mar::ProjectPaths::new(&pwd, &root);
         let _ = std::fs::create_dir_all(paths.root.join("tmp"));
+        // the version: an older one (Marshal files) is read, and saved as v3
+        let legacy = match paths.version() {
+            mar::Version::Legacy(t) => Some(t),
+            _ => None,
+        };
+        if legacy.is_some() {
+            self.notes.push(
+                "warning",
+                "Project in old file format",
+                "This project will be automatically converted in a format not compatible with previous versions of this software. If you want to preserve compatibility, don't save it or save it with another name.",
+                vec![],
+            );
+        }
+        let files = ProjectFiles::of(&paths, legacy.as_deref());
         // treeviews: each one on its own, failures leave it empty
         self.net.reset();
         let mut rng = Rng::new();
         let tv = |p: PathBuf| -> Option<ptv::Document> {
-            std::fs::read(&p).ok().and_then(|b| ptv::of_text(&b).ok())
+            let b = std::fs::read(&p).ok()?;
+            match legacy {
+                Some(_) => crate::persist::marshal::read(&b)
+                    .and_then(|v| crate::persist::marshal::treeview_of(&v))
+                    .ok(),
+                None => ptv::of_text(&b).ok(),
+            }
         };
-        if let Some(d) = tv(paths.ifconfig()) {
+        if let Some(d) = tv(files.ifconfig.clone()) {
             self.net.ifconfig.load_document(&d, &mut rng);
-            if let Some(c) = std::fs::read(paths.ifconfig_counters())
+            if let Some(c) = std::fs::read(&files.ifconfig_counters)
                 .ok()
-                .and_then(|b| counters::of_text(&b).ok())
+                .and_then(|b| match legacy {
+                    Some(_) => crate::persist::marshal::read(&b)
+                        .and_then(|v| crate::persist::marshal::counters_of(&v))
+                        .ok(),
+                    None => counters::of_text(&b).ok(),
+                })
             {
                 self.net.ifconfig.next_ipv4 = c.next_ipv4_address_as_int;
                 self.net.ifconfig.next_ipv6 = c.next_ipv6_address_as_int;
             }
         }
-        if let Some(d) = tv(paths.states_forest()) {
+        if let Some(d) = tv(files.states_forest.clone()) {
             self.net.history.load_document(&d, &mut rng);
         }
-        if let Some(d) = tv(paths.defects()) {
+        if let Some(d) = tv(files.defects.clone()) {
             self.net.defects.load_document(&d, &mut rng);
         }
-        if let Some(d) = tv(paths.texts()) {
+        if let Some(d) = tv(files.texts.clone()) {
             self.net.documents.load_document(&d, &mut rng);
         }
+        let xf = |b: &[u8]| match legacy {
+            Some(_) => crate::persist::marshal::read(b)
+                .and_then(|v| crate::persist::marshal::xforest_of(&v)),
+            None => xforest::of_text(b),
+        };
         // network
-        let forest = std::fs::read(paths.network())
+        let forest = std::fs::read(&files.network)
             .map_err(|e| {
                 format!(
                     "Sys_error({})",
-                    ocaml::q(&format!("{}: {e}", paths.network().display()))
+                    ocaml::q(&format!("{}: {e}", files.network.display()))
                 )
             })
-            .and_then(|b| xforest::of_text(&b).map_err(|e| format!("Failure({})", ocaml::q(&e.0))));
+            .and_then(|b| xf(&b).map_err(|e| format!("Failure({})", ocaml::q(&e.0))));
         let forest = match forest {
             Ok(f) if !f.is_empty() => Ok(f),
             Ok(_) => Err("Failure(\"Forest.to_tree: empty forest\")".to_string()),
@@ -314,9 +344,9 @@ impl State {
             .ok()
             .and_then(|b| crate::layout::Layout::parse(&b));
         // drawing options (after the network: they name cables)
-        match std::fs::read(paths.dotoptions())
+        match std::fs::read(&files.dotoptions)
             .ok()
-            .and_then(|b| xforest::of_text(&b).ok())
+            .and_then(|b| xf(&b).ok())
         {
             Some(f) => self.net.load_dot(&f),
             None => self.net.dot = Default::default(),
@@ -469,5 +499,50 @@ fn errno_name(e: &std::io::Error) -> &'static str {
         Some(17) => "EEXIST",
         Some(18) => "EXDEV",
         _ => "EUNKNOWNERR",
+    }
+}
+
+/// The data files a project is read from: the v3 JSON ones, or the `Marshal` ones of a v1 or
+/// v2 project (`states/ports` was v1's name of `states/ifconfig`).
+struct ProjectFiles {
+    network: PathBuf,
+    dotoptions: PathBuf,
+    ifconfig: PathBuf,
+    ifconfig_counters: PathBuf,
+    states_forest: PathBuf,
+    defects: PathBuf,
+    texts: PathBuf,
+}
+
+impl ProjectFiles {
+    fn of(paths: &mar::ProjectPaths, legacy: Option<&str>) -> ProjectFiles {
+        let s = paths.states_dir();
+        match legacy {
+            None => ProjectFiles {
+                network: paths.network(),
+                dotoptions: paths.dotoptions(),
+                ifconfig: paths.ifconfig(),
+                ifconfig_counters: paths.ifconfig_counters(),
+                states_forest: paths.states_forest(),
+                defects: paths.defects(),
+                texts: paths.texts(),
+            },
+            Some(v) => {
+                let ports = matches!(v, "v0" | "v1");
+                ProjectFiles {
+                    network: paths.root.join("netmodel/network.xml"),
+                    dotoptions: paths.root.join("netmodel/dotoptions.marshal"),
+                    ifconfig: s.join(if ports { "ports" } else { "ifconfig" }),
+                    ifconfig_counters: s.join(if ports {
+                        "ports-counters"
+                    } else {
+                        "ifconfig-counters"
+                    }),
+                    states_forest: s.join("states-forest"),
+                    defects: s.join("defects"),
+                    texts: s.join("texts"),
+                }
+            }
+        }
     }
 }

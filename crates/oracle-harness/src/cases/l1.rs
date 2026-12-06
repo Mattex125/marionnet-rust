@@ -1866,6 +1866,14 @@ pub static CASES: &[Case] = &[
         run: l1_20,
     },
     Case {
+        id: "L1-23",
+        level: Level::L1,
+        title: "projects before v3 (Marshal): converted warning, same model, saved as v3",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_23,
+    },
+    Case {
         id: "L1-18",
         level: Level::L1,
         title: "control-channel contract without processes (~130 requests)",
@@ -1874,6 +1882,67 @@ pub static CASES: &[Case] = &[
         run: l1_18,
     },
 ];
+
+// L1-23 — projects in the formats before v3 (`Marshal` files, fixtures/legacy): opened with
+// the warning that they will be converted, read into the same model as the oracle reads
+// (components and their fields, startup scripts, interfaces, defects, history, documents),
+// saved as v3 without the old files. Added for Phase 5 (docs/FASE5-PLAN.md, step 5.6).
+const LEGACY_FIXTURES: &[&str] = &["v2-empty", "v2-lab", "v2-history"];
+
+fn l1_23(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let dir = crate::env::harness_dir().join("fixtures/legacy");
+    for name in LEGACY_FIXTURES {
+        let p = mar_path(&s, &format!("{name}.mar"));
+        std::fs::copy(dir.join(format!("{name}.mar")), &p)?;
+        crate::session::chown_tree(&p, s.env());
+        let r = open_ok(&s, &p)?;
+        ctx.golden(
+            &format!("{name}-open"),
+            &normalizer(&s).json(&json!({"reply": r.json})),
+        )?;
+        let ls = s.ok("ls")?;
+        ctx.golden(&format!("{name}-ls"), &normalizer(&s).json(&ls.json))?;
+        let nodes: Vec<String> = ls.json["nodes"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|n| n["name"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut fields = vec![];
+        for n in &nodes {
+            fields.push(nreply(&s, &format!("get {n}"))?);
+            fields.push(nreply(&s, &format!("rc-get {n}"))?);
+        }
+        ctx.golden(&format!("{name}-components"), &Value::Array(fields))?;
+        let mut tables = vec![];
+        for v in ["ifconfig", "defects", "history", "documents", "status"] {
+            tables.push(nreply(&s, v)?);
+        }
+        ctx.golden(&format!("{name}-tables"), &Value::Array(tables))?;
+        // saved: v3, and none of the Marshal files left
+        let v3 = mar_path(&s, &format!("{name}-v3.mar"));
+        s.ok(&format!("save-as {}", v3.display()))?;
+        s.ok("close --no-save")?;
+        let m = read_mar(&v3)?;
+        ensure!(
+            m.version().as_deref() == Some("v3"),
+            "{name} saved as {:?}",
+            m.version()
+        );
+        let mut listing: Vec<String> = m
+            .listing()
+            .into_iter()
+            .filter(|f| !f.ends_with(".cow") && !f.starts_with("hostfs/"))
+            .collect();
+        listing.sort();
+        let listing = normalizer(&s).json(&json!(listing));
+        ctx.golden(&format!("{name}-saved-files"), &listing)?;
+    }
+    Ok(())
+}
 
 fn smoke(ctx: &mut Ctx) -> R {
     let s = ctx.launch_default()?;

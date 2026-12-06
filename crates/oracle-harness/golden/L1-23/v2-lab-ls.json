@@ -1,0 +1,56 @@
+{
+  "ok": true,
+  "count": 10,
+  "nodes": [
+    {
+      "name": "B1",
+      "kind": "world_bridge",
+      "state": "off"
+    },
+    {
+      "name": "G1",
+      "kind": "world_gateway",
+      "state": "off"
+    },
+    {
+      "name": "C1",
+      "kind": "cloud",
+      "state": "off"
+    },
+    {
+      "name": "R2",
+      "kind": "router",
+      "state": "off"
+    },
+    {
+      "name": "R1",
+      "kind": "router",
+      "state": "off"
+    },
+    {
+      "name": "H1",
+      "kind": "hub",
+      "state": "off"
+    },
+    {
+      "name": "S1",
+      "kind": "switch",
+      "state": "off"
+    },
+    {
+      "name": "srv",
+      "kind": "machine",
+      "state": "off"
+    },
+    {
+      "name": "pc2",
+      "kind": "machine",
+      "state": "off"
+    },
+    {
+      "name": "pc1",
+      "kind": "machine",
+      "state": "off"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "count": 2,
+  "nodes": [
+    {
+      "name": "m1",
+      "kind": "machine",
+      "state": "off"
+    },
+    {
+      "name": "S1",
+      "kind": "switch",
+      "state": "off"
+    }
+  ]
+}

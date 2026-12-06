@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "ok": true,
+    "file": "<WORK>/v2-history.mar",
+    "nodes": 2,
+    "runnable": true,
+    "notifications": [
+      {
+        "seq": 3,
+        "time": "<time>",
+        "kind": "warning",
+        "title": "Project in old file format",
+        "body": "This project will be automatically converted in a format not compatible with previous versions of this software. If you want to preserve compatibility, don't save it or save it with another name.",
+        "items": []
+      }
+    ]
+  }
+}

@@ -22,6 +22,7 @@
 pub mod counters;
 pub mod json;
 pub mod mar;
+pub mod marshal;
 pub mod treeview;
 pub mod xforest;
 

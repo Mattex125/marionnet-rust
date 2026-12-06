@@ -1,0 +1,2200 @@
+[
+  {
+    "request": "ifconfig",
+    "reply": {
+      "ok": true,
+      "treeview": "ifconfig",
+      "columns": [
+        "Name",
+        "_uneditable",
+        "Type",
+        "MAC address",
+        "MTU",
+        "IPv4 address",
+        "IPv4 gateway",
+        "IPv6 address",
+        "IPv6 gateway"
+      ],
+      "slugs": [
+        "mac-address",
+        "mtu",
+        "ipv4-address",
+        "ipv4-gateway",
+        "ipv6-address",
+        "ipv6-gateway"
+      ],
+      "count": 5,
+      "rows": [
+        {
+          "fields": {
+            "Name": "pc1",
+            "_uneditable": true,
+            "Type": "machine",
+            "MAC address": "",
+            "MTU": "",
+            "IPv4 address": "",
+            "IPv4 gateway": "",
+            "IPv6 address": "",
+            "IPv6 gateway": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "eth0",
+                "_uneditable": false,
+                "Type": "machine-port",
+                "MAC address": "<MAC#1>",
+                "MTU": "1500",
+                "IPv4 address": "10.0.1.1/24",
+                "IPv4 gateway": "10.0.1.254",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "pc2",
+            "_uneditable": true,
+            "Type": "machine",
+            "MAC address": "",
+            "MTU": "",
+            "IPv4 address": "",
+            "IPv4 gateway": "",
+            "IPv6 address": "",
+            "IPv6 gateway": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "eth0",
+                "_uneditable": false,
+                "Type": "machine-port",
+                "MAC address": "<MAC#2>",
+                "MTU": "1500",
+                "IPv4 address": "10.0.1.2/24",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "eth1",
+                "_uneditable": false,
+                "Type": "machine-port",
+                "MAC address": "<MAC#3>",
+                "MTU": "1500",
+                "IPv4 address": "",
+                "IPv4 gateway": "",
+                "IPv6 address": "2001:db8::2/64",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "srv",
+            "_uneditable": true,
+            "Type": "machine",
+            "MAC address": "",
+            "MTU": "",
+            "IPv4 address": "",
+            "IPv4 gateway": "",
+            "IPv6 address": "",
+            "IPv6 gateway": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "eth0",
+                "_uneditable": false,
+                "Type": "machine-port",
+                "MAC address": "<MAC#4>",
+                "MTU": "1400",
+                "IPv4 address": "10.0.3.10/24",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "R1",
+            "_uneditable": true,
+            "Type": "router",
+            "MAC address": "",
+            "MTU": "",
+            "IPv4 address": "",
+            "IPv4 gateway": "",
+            "IPv6 address": "",
+            "IPv6 gateway": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port0",
+                "_uneditable": false,
+                "Type": "router-port",
+                "MAC address": "<MAC#5>",
+                "MTU": "1500",
+                "IPv4 address": "10.0.1.254/24",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": false,
+                "Type": "router-port",
+                "MAC address": "<MAC#6>",
+                "MTU": "1500",
+                "IPv4 address": "10.0.2.1/30",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": false,
+                "Type": "router-port",
+                "MAC address": "<MAC#7>",
+                "MTU": "1500",
+                "IPv4 address": "",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": false,
+                "Type": "router-port",
+                "MAC address": "<MAC#8>",
+                "MTU": "1500",
+                "IPv4 address": "",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "R2",
+            "_uneditable": true,
+            "Type": "router",
+            "MAC address": "",
+            "MTU": "",
+            "IPv4 address": "",
+            "IPv4 gateway": "",
+            "IPv6 address": "",
+            "IPv6 gateway": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port0",
+                "_uneditable": false,
+                "Type": "router-port",
+                "MAC address": "<MAC#9>",
+                "MTU": "1500",
+                "IPv4 address": "10.0.2.2/30",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": false,
+                "Type": "router-port",
+                "MAC address": "<MAC#10>",
+                "MTU": "1500",
+                "IPv4 address": "10.0.3.254/24",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": false,
+                "Type": "router-port",
+                "MAC address": "<MAC#11>",
+                "MTU": "1500",
+                "IPv4 address": "",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": false,
+                "Type": "router-port",
+                "MAC address": "<MAC#12>",
+                "MTU": "1500",
+                "IPv4 address": "",
+                "IPv4 gateway": "",
+                "IPv6 address": "",
+                "IPv6 gateway": ""
+              },
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "request": "defects",
+    "reply": {
+      "ok": true,
+      "treeview": "defects",
+      "columns": [
+        "Name",
+        "_uneditable",
+        "Type",
+        "Loss %",
+        "Duplication %",
+        "Flipped bits %",
+        "Minimum delay (ms)",
+        "Maximum delay (ms)"
+      ],
+      "slugs": [
+        "loss",
+        "duplication",
+        "flipped-bits",
+        "minimum-delay-ms",
+        "maximum-delay-ms"
+      ],
+      "count": 19,
+      "rows": [
+        {
+          "fields": {
+            "Name": "pc1",
+            "_uneditable": true,
+            "Type": "machine",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "eth0",
+                "_uneditable": true,
+                "Type": "machine-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "pc2",
+            "_uneditable": true,
+            "Type": "machine",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "eth0",
+                "_uneditable": true,
+                "Type": "machine-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "eth1",
+                "_uneditable": true,
+                "Type": "machine-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "srv",
+            "_uneditable": true,
+            "Type": "machine",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "eth0",
+                "_uneditable": true,
+                "Type": "machine-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "30",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "40",
+                    "Maximum delay (ms)": "60"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "S1",
+            "_uneditable": true,
+            "Type": "switch",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "2",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port4",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port5",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port6",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "H1",
+            "_uneditable": true,
+            "Type": "hub",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port4",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "R1",
+            "_uneditable": true,
+            "Type": "router",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port0",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "R2",
+            "_uneditable": true,
+            "Type": "router",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port0",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "C1",
+            "_uneditable": true,
+            "Type": "cloud",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port0",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "G1",
+            "_uneditable": true,
+            "Type": "router",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port4",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "B1",
+            "_uneditable": true,
+            "Type": "world_bridge",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "port1",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port2",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port3",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            },
+            {
+              "fields": {
+                "Name": "port4",
+                "_uneditable": true,
+                "Type": "other-device-port",
+                "Loss %": "",
+                "Duplication %": "",
+                "Flipped bits %": "",
+                "Minimum delay (ms)": "",
+                "Maximum delay (ms)": ""
+              },
+              "children": [
+                {
+                  "fields": {
+                    "Name": "inward",
+                    "_uneditable": false,
+                    "Type": "inward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                },
+                {
+                  "fields": {
+                    "Name": "outward",
+                    "_uneditable": false,
+                    "Type": "outward",
+                    "Loss %": "0",
+                    "Duplication %": "0",
+                    "Flipped bits %": "0",
+                    "Minimum delay (ms)": "0",
+                    "Maximum delay (ms)": "0"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c1",
+            "_uneditable": true,
+            "Type": "straight-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to pc1 (eth0)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to S1 (port1)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c2",
+            "_uneditable": true,
+            "Type": "straight-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to pc2 (eth0)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to S1 (port2)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c3",
+            "_uneditable": true,
+            "Type": "straight-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to S1 (port3)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to R1 (port0)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c4",
+            "_uneditable": true,
+            "Type": "crossover-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to R1 (port1)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "5",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to R2 (port0)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "1",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c5",
+            "_uneditable": true,
+            "Type": "straight-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to R2 (port1)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to H1 (port1)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c6",
+            "_uneditable": true,
+            "Type": "straight-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to srv (eth0)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to H1 (port2)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c7",
+            "_uneditable": true,
+            "Type": "straight-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to R2 (port2)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to C1 (port0)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c8",
+            "_uneditable": true,
+            "Type": "straight-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to C1 (port1)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to G1 (port1)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "fields": {
+            "Name": "c9",
+            "_uneditable": true,
+            "Type": "straight-cable",
+            "Loss %": "",
+            "Duplication %": "",
+            "Flipped bits %": "",
+            "Minimum delay (ms)": "",
+            "Maximum delay (ms)": ""
+          },
+          "children": [
+            {
+              "fields": {
+                "Name": "to pc2 (eth1)",
+                "_uneditable": false,
+                "Type": "leftward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            },
+            {
+              "fields": {
+                "Name": "to B1 (eth0)",
+                "_uneditable": false,
+                "Type": "rightward",
+                "Loss %": "0",
+                "Duplication %": "0",
+                "Flipped bits %": "0",
+                "Minimum delay (ms)": "0",
+                "Maximum delay (ms)": "0"
+              },
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "request": "history",
+    "reply": {
+      "ok": true,
+      "treeview": "history",
+      "columns": [
+        "Name",
+        "Type",
+        "Activation scenario",
+        "Timestamp",
+        "Comment",
+        "File name",
+        "Prefixed filesystem"
+      ],
+      "slugs": [
+        "comment"
+      ],
+      "count": 5,
+      "rows": [
+        {
+          "fields": {
+            "Name": "pc1",
+            "Type": "machine",
+            "Activation scenario": "[no scenario]",
+            "Timestamp": "-",
+            "Comment": "machine-debian-wheezy-08367",
+            "File name": "<COW#1>",
+            "Prefixed filesystem": "machine-debian-wheezy-08367"
+          },
+          "children": []
+        },
+        {
+          "fields": {
+            "Name": "pc2",
+            "Type": "machine",
+            "Activation scenario": "[no scenario]",
+            "Timestamp": "-",
+            "Comment": "machine-debian-trixie-16341",
+            "File name": "<COW#2>",
+            "Prefixed filesystem": "machine-debian-trixie-16341"
+          },
+          "children": []
+        },
+        {
+          "fields": {
+            "Name": "srv",
+            "Type": "machine",
+            "Activation scenario": "[no scenario]",
+            "Timestamp": "-",
+            "Comment": "machine-debian-trixie-16341",
+            "File name": "<COW#3>",
+            "Prefixed filesystem": "machine-debian-trixie-16341"
+          },
+          "children": []
+        },
+        {
+          "fields": {
+            "Name": "R1",
+            "Type": "router",
+            "Activation scenario": "[no scenario]",
+            "Timestamp": "-",
+            "Comment": "router-guignol-18474",
+            "File name": "<COW#4>",
+            "Prefixed filesystem": "router-guignol-18474"
+          },
+          "children": []
+        },
+        {
+          "fields": {
+            "Name": "R2",
+            "Type": "router",
+            "Activation scenario": "[no scenario]",
+            "Timestamp": "-",
+            "Comment": "router-guignol-18474",
+            "File name": "<COW#5>",
+            "Prefixed filesystem": "router-guignol-18474"
+          },
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "request": "documents",
+    "reply": {
+      "ok": true,
+      "treeview": "documents",
+      "columns": [
+        "Icon",
+        "Title",
+        "Author",
+        "Type",
+        "Comment",
+        "FileName",
+        "Format"
+      ],
+      "slugs": [
+        "title",
+        "author",
+        "type",
+        "comment"
+      ],
+      "count": 0,
+      "rows": []
+    }
+  },
+  {
+    "request": "status",
+    "reply": {
+      "ok": true,
+      "active": true,
+      "file": "<WORK>/v2-lab.mar",
+      "runnable": true,
+      "saved": true,
+      "nodes": 10,
+      "exam": false,
+      "pid": "<pid>"
+    }
+  }
+]
