@@ -177,8 +177,8 @@ every account):
 | `filesystems/router-<name>` | the disk of a router |
 | `filesystems/<file>.conf` | optional: which kernels it supports (`SUPPORTED_KERNELS`), its suggested memory... (without it, every kernel) |
 
-`<name>` is what the projects call it: a project made with the distribution `aapar2` and the
-kernel `aapar2` needs `filesystems/machine-aapar2` and `kernels/linux-aapar2`. For example, from
+`<name>` is what the projects call it: a project made with the distribution `mylab` and the
+kernel `mylab` needs `filesystems/machine-mylab` and `kernels/linux-mylab`. For example, from
 a folder holding those files:
 
 ```bash
@@ -186,11 +186,11 @@ mkdir -p ~/.local/share/marionnet/kernels ~/.local/share/marionnet/filesystems
 ```
 
 ```bash
-cp --preserve=timestamps --sparse=always linux-aapar2 ~/.local/share/marionnet/kernels/
+cp --preserve=timestamps --sparse=always linux-mylab ~/.local/share/marionnet/kernels/
 ```
 
 ```bash
-cp --preserve=timestamps --sparse=always machine-aapar2 ~/.local/share/marionnet/filesystems/
+cp --preserve=timestamps --sparse=always machine-mylab ~/.local/share/marionnet/filesystems/
 ```
 
 Keep the files' dates (`--preserve=timestamps`): the projects that already ran on an image
@@ -317,10 +317,8 @@ Building, testing and releasing are described in [DEVELOPMENT.md](DEVELOPMENT.md
 ## Roadmap
 
 - **TODO: download the guest images from the window.** When no image is installed, the
-  window's banner should offer to download a default set (with a progress bar), so that a
-  student never needs a terminal. The default set will be chosen then (a course's images,
-  where its authors allow it).
-- An image repository for the courses' images, once their authors agree to publish them.
+  window's banner should offer to download the default images (with a progress bar), so that
+  a student never needs a terminal.
 - A ready virtual machine (Debian 13 with everything installed) for older Linux, Windows and
   Intel Macs, if it is needed.
 - The packages in the AUR, and an APT repository if a lab asks for one.
