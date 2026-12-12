@@ -118,11 +118,33 @@ sudo ./target/release/mrn-suite --list
 `net.ipv4.ip_forward` is not `1` (a reboot resets both; the goldens were recorded with them):
 it prints the two commands that restore them.
 
-Continuous integration (`.github/workflows/`): `ci.yml` runs on every push and pull request
-(formatting, clippy, unit and property tests, L1 on the Rust backend against the goldens with
-an image skeleton instead of the images, and the GUI: its smoke test and L1 on the `gui`
-backend, under Xvfb); `suite.yml` runs the whole suite on both
-backends, on demand, on a self-hosted runner prepared by `oracle/setup-native.sh`.
+Continuous integration (`.github/workflows/`):
+
+- `ci.yml`, every push and pull request: formatting, clippy, unit and property tests, L1 on the
+  Rust backend against the goldens (with an image skeleton instead of the images), and the GUI
+  (its tests and L1 on the `gui` backend, under Xvfb);
+- `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
+  own runners:
+  - K1 on every push (Kathará's lab reader against Kathará, seconds);
+  - the heavy jobs on pull requests to `main`, pushes to `main`, nightly and on demand: the
+    original built from Launchpad at the pinned commit, then L1, L2 and L3 (twice) on the
+    oracle, `marionnet-rs` and the GUI, one job each. A change that only touches documents
+    skips them;
+  - weekly, the same against the original's latest commit, to see a change on its side (it
+    reports, never blocks);
+- `packages.yml`: the packages, installed and checked in fresh containers (see Releasing).
+
+Every job calls a script of `ci/`, and `scripts/compat-local.sh` runs the same scripts on a
+developer's machine, with the same report in `results/`:
+
+```bash
+scripts/compat-local.sh --setup                      # once: build the original, fetch the images
+scripts/compat-local.sh                              # L1, L2, L3, K1 on the three backends
+scripts/compat-local.sh --levels L1,K1 --backends rust
+```
+
+It needs Linux x86_64, sudo, `/dev/net/tun`, about 15 GB free, Python 3.12+ for K1 (Kathará goes
+into a venv under `~/.cache/marionnet-ci`), and a CPU without AMX for L3-18.
 
 Three levels: **L1** (`.mar` format and control-channel contract, no process), **L2**
 (command spying: every program the backend runs, through PATH shims and a fake UML kernel),
