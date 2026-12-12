@@ -382,6 +382,37 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     res
 }
 
+/// The failures that are the original's own latency under load, not a verdict (Q-23): its
+/// GTK thread misses the 5 s it gives itself to answer, inside verbs whose `--timeout` means
+/// something else (`wait`): on the oracle backend; or one of its sessions drops a request
+/// unanswered, which the transport names (`[oracle session]`), on any backend (the
+/// interoperability cases run an oracle session beside the backend under test). Only these
+/// get one more try (`run_case`); any other failure stands, and the port's never do.
+fn oracle_latency(backend: &Backend, r: &Result_) -> bool {
+    r.outcome == "FAIL"
+        && ((matches!(backend, Backend::Oracle)
+            && r.detail
+                .contains("the GTK main thread did not answer within"))
+            || r.detail.contains("[oracle session] no reply to"))
+}
+
+/// One case, with the oracle's second try (see `oracle_latency`).
+fn run_case(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
+    let r = run_one(env, cfg, case);
+    if !oracle_latency(&cfg.backend, &r) {
+        return r;
+    }
+    let first = r.detail.lines().next().unwrap_or("").to_string();
+    let mut again = run_one(env, cfg, case);
+    let note = format!("second try: the first one met the original's own latency ({first})");
+    again.detail = if again.detail.is_empty() {
+        note
+    } else {
+        format!("{} | {note}", again.detail)
+    };
+    again
+}
+
 /// Run cases: L1/L2 with `jobs` workers, L3 strictly one after the other.
 pub fn run(
     env: &Env,
@@ -397,18 +428,56 @@ pub fn run(
             s.spawn(|| loop {
                 let c = queue.lock().unwrap().pop_front();
                 let Some(c) = c else { break };
-                let r = run_one(env, cfg, c);
+                let r = run_case(env, cfg, c);
                 on_result(&r);
                 results.lock().unwrap().push(r);
             });
         }
     });
     for c in seq {
-        let r = run_one(env, cfg, c);
+        let r = run_case(env, cfg, c);
         on_result(&r);
         results.lock().unwrap().push(r);
     }
     let mut v = results.into_inner().unwrap();
     v.sort_by(|a, b| a.id.cmp(&b.id));
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn failed(detail: &str) -> Result_ {
+        Result_ {
+            id: "L3-05".into(),
+            level: "L3".into(),
+            class: crate::contract::Class::Contract,
+            title: String::new(),
+            outcome: "FAIL".into(),
+            detail: detail.into(),
+            seconds: 0.0,
+            goldens: 0,
+        }
+    }
+
+    #[test]
+    fn only_the_originals_latency_gets_a_second_try() {
+        let gtk = failed("r2 did not start: the GTK main thread did not answer within 5.0s");
+        let drop = failed("[oracle session] no reply to `close --no-save` within 45s");
+        let real = failed("golden mismatch /x/L3-05/verdicts.json");
+        let rust = Backend::Rust(PathBuf::from("/x"));
+        assert!(oracle_latency(&Backend::Oracle, &gtk));
+        assert!(oracle_latency(&Backend::Oracle, &drop));
+        assert!(
+            oracle_latency(&rust, &drop),
+            "an oracle session beside the port"
+        );
+        assert!(!oracle_latency(&rust, &gtk), "the port is never excused");
+        assert!(!oracle_latency(&Backend::Oracle, &real));
+        let mut ok = gtk.clone();
+        ok.outcome = "PASS".into();
+        assert!(!oracle_latency(&Backend::Oracle, &ok));
+    }
 }
