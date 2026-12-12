@@ -262,19 +262,20 @@ jobs:
 
   # Kathará's labs live (K3, K4): each started in Kathará (Docker, the versions of
   # kathara.lock) and, imported, in the port; the devices compared. K3 (kathara/quagga labs,
-  # guignol) runs on any runner, in two halves; K4 (Debian devices, trixie) needs a CPU without
+  # guignol) runs on any runner, in three parts; K4 (Debian devices, trixie) needs a CPU without
   # AMX, which GitHub assigns at random: three tries, each warns when it could not run.
   kathara-live:
     needs: [plan, build, oracle, images]
     if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.drift != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "K3 (1/2)", levels: K3, filter: "K3-0" }
-          - { name: "K3 (2/2)", levels: K3, filter: "K3-1" }
+          - { name: "K3 (1/3)", levels: K3, filter: "K3-01 K3-02 K3-03 K3-04 K3-05 K3-06" }
+          - { name: "K3 (2/3)", levels: K3, filter: "K3-07 K3-08 K3-09 K3-10 K3-11 K3-12" }
+          - { name: "K3 (3/3)", levels: K3, filter: "K3-13 K3-14 K3-15 K3-16 K3-17 K3-18" }
           - { name: "K4 (try 1)", levels: K4, filter: "K4-" }
           - { name: "K4 (try 2)", levels: K4, filter: "K4-" }
           - { name: "K4 (try 3)", levels: K4, filter: "K4-" }
@@ -315,7 +316,8 @@ jobs:
           eval "$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache" | sed 's/^/export /')"
           rc=0
           sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" \
-            MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh rust "$LEVELS" 1 -- --filter "$FILTER" || rc=1
+            MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh rust "$LEVELS" 1 -- \
+            $(printf -- '--filter %s ' $FILTER) || rc=1
           ran=$(jq -r '[.[-1][] | select(.outcome!="SKIP")] | length' results/*-rust-check.json 2>/dev/null || echo 0)
           if [[ $ran == 0 ]]; then
             echo "::warning title=$LEVELS did not run here::every case was skipped (for K4: a CPU with AMX); see the other tries"

@@ -105,8 +105,9 @@ differently from those of `kathara/quagga` (Debian 12, Quagga 1.2.4). The state 
 which the import decides, is never waived. Once routing has settled, the destinations of every
 table and the ping matrix are compared as they are; another next hop towards a destination
 both have is accepted when every ping answers alike (two equal paths, chosen by whichever
-update arrived first, in Kathará too; or one next hop where Debian's Quagga, built with
-multipath, installs all the equal ones). What Kathará gives differently on its two starts is
+update arrived first, in Kathará too; or one next hop where Kathará installs all the equal
+ones: Marionnet's UML kernels have no multipath routing, `ip route add … nexthop … nexthop`
+answers "Invalid argument"). What Kathará gives differently on its two starts is
 left out. Declared:
 
 | Id | Case | What differs |

@@ -26,7 +26,8 @@
 #
 # Against Kathará (K3): guignol's Quagga (0.99) is not Debian 12's (1.2.4, kathara/quagga).
 # (Another next hop towards a destination both have, the pings alike, is accepted without a
-# declaration: the choice among equal paths, or one of several kept by Debian's multipath.)
+# declaration: the choice among equal paths, or one of several where Kathará keeps them all,
+# multipath routing, which Marionnet's UML kernels do not have.)
 
 [[divergence]]
 id = "D-01"

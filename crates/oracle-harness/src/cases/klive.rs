@@ -10,7 +10,8 @@
 //     routing daemon made, the sysctls Kathará sets and the device's own, /etc/hosts, the
 //     commands the startup scripts ran, the MD5 of every file of the device's folder and of
 //     shared/, the daemons running;
-//  2. after the routing converged (every table unchanged for CONVERGED_AFTER, in both worlds):
+//  2. after the routing converged (every table unchanged for CONVERGED_AFTER, or
+//     CONVERGED_AFTER_BGP where a BGP daemon runs, in both worlds):
 //     all the routes (destination, gateway, interface; metrics are the daemons' business), and
 //     the reachability matrix: from every device, a ping to every address of the lab.
 // Marionnet's management interface (eth42) is not one of the lab's and is not compared.
@@ -29,8 +30,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-/// Routing is converged when no table changed for this long.
+/// Routing is converged when no table changed for this long...
 const CONVERGED_AFTER: Duration = Duration::from_secs(40);
+/// ... or for this long where bgpd runs: a BGP session that did not open at the first try
+/// (a peer, or a tunnel, not up yet) is tried again after ConnectRetry, 120 s in Quagga.
+const CONVERGED_AFTER_BGP: Duration = Duration::from_secs(130);
 /// ... or given up on after this long.
 const CONVERGE_LIMIT: Duration = Duration::from_secs(420);
 /// The routes a routing daemon makes (`proto` of `ip route`), left out of the state after boot.
@@ -387,6 +391,8 @@ fn normalize(text: &str, ifaces: &[String], all_routes: bool) -> Value {
         "files": files,
         "daemons": get("daemons"),
         "complete": s.contains_key("end"),
+        // `ip route` as printed, for the report when the routes differ (never compared)
+        "raw_routes": get("route"),
     })
 }
 
@@ -416,8 +422,12 @@ fn probe_all(w: &World, m: &LabModel, all_routes: bool) -> Result<BTreeMap<Strin
     Ok(out)
 }
 
-/// Every device's routes, until none changed for CONVERGED_AFTER (or CONVERGE_LIMIT passed).
-fn converge(w: &World, m: &LabModel) -> Result<(BTreeMap<String, Value>, Duration), Fault> {
+/// Every device's routes, until none changed for `quiet` (or CONVERGE_LIMIT passed).
+fn converge(
+    w: &World,
+    m: &LabModel,
+    quiet: Duration,
+) -> Result<(BTreeMap<String, Value>, Duration), Fault> {
     let t0 = Instant::now();
     let mut last = probe_all(w, m, true)?;
     let mut since = Instant::now();
@@ -431,9 +441,23 @@ fn converge(w: &World, m: &LabModel) -> Result<(BTreeMap<String, Value>, Duratio
             since = Instant::now();
         }
         last = now;
-        if since.elapsed() >= CONVERGED_AFTER || t0.elapsed() >= CONVERGE_LIMIT {
+        if since.elapsed() >= quiet || t0.elapsed() >= CONVERGE_LIMIT {
             return Ok((last, t0.elapsed()));
         }
+    }
+}
+
+/// How long routing must stay unchanged, after what the boot probe saw running.
+fn quiet_for(boot: &BTreeMap<String, Value>) -> Duration {
+    let bgp = boot.values().any(|v| {
+        v["daemons"]
+            .as_array()
+            .is_some_and(|d| d.iter().any(|x| x == "bgpd"))
+    });
+    if bgp {
+        CONVERGED_AFTER_BGP
+    } else {
+        CONVERGED_AFTER
     }
 }
 
@@ -468,7 +492,7 @@ fn differences(
             continue;
         };
         for (field, kf) in kv.as_object().into_iter().flatten() {
-            if field == "complete" {
+            if field == "complete" || field == "raw_routes" {
                 continue;
             }
             if mv.get(field) != Some(kf) {
@@ -557,7 +581,7 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
         let w = World::Kathara { dir: kdir.clone() };
         wait_eos(&w, &m.devices, Duration::from_secs(300))?;
         let boot = probe_all(&w, &m, false)?;
-        let (conv, t) = converge(&w, &m)?;
+        let (conv, t) = converge(&w, &m, quiet_for(&boot))?;
         let reach = reachability(&w, &m, &addresses(&boot))?;
         runs.push((boot, conv, reach, t));
     }
@@ -615,7 +639,7 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     let w = World::Marionnet { s: &s, machine };
     wait_eos(&w, &m.devices, Duration::from_secs(600))?;
     let m_boot = probe_all(&w, &m, false)?;
-    let (m_conv, m_time) = converge(&w, &m)?;
+    let (m_conv, m_time) = converge(&w, &m, quiet_for(&k_boot))?;
     let m_reach = reachability(&w, &m, &addresses(&k_boot))?;
     let _ = s.ctl("poweroff-all");
 
@@ -625,7 +649,29 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     let (k_set, m_set) = (settled(&k_conv), settled(&m_conv));
     // the destinations each device has a route to: compared as they are
     for d in differences("converged", &destinations(&k_set), &destinations(&m_set)) {
-        behaviour.push(("converged", d));
+        // with `ip route` as each world printed it
+        let dev = d
+            .strip_prefix("converged: ")
+            .and_then(|r| r.split_whitespace().next())
+            .unwrap_or("");
+        let raw = |p: &BTreeMap<String, Value>| -> String {
+            p.get(dev)
+                .and_then(|v| v["raw_routes"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|l| l.as_str())
+                .take(40)
+                .collect::<Vec<_>>()
+                .join("\n      ")
+        };
+        behaviour.push((
+            "converged",
+            format!(
+                "{d}\n    Kathará's ip route:\n      {}\n    Marionnet's ip route:\n      {}",
+                raw(&k_conv),
+                raw(&m_conv)
+            ),
+        ));
     }
     let mut reach_differs = false;
     for x in k_reach
@@ -644,7 +690,8 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
         ));
     }
     // towards a destination both have, another next hop is the daemons' choice among equal
-    // paths (or one of several where Debian's Quagga keeps them all): accepted when every
+    // paths (or one of several where Kathará keeps them all: Marionnet's UML kernels have no
+    // multipath routing): accepted when every
     // ping answers alike, shown with the rest otherwise
     let choices = differences("converged", &k_set, &m_set);
     if reach_differs {
@@ -938,8 +985,13 @@ mod tests {
                    10.0.1.0/24 via 10.0.0.2 dev eth0  proto zebra  metric 31 \n\
                    172.23.0.0/16 dev eth42  proto kernel  scope link  src 172.23.0.1 \n### end\n";
         let ifs = vec!["eth0".to_string()];
+        let compared = |text: &str, all: bool| {
+            let mut v = normalize(text, &ifs, all);
+            v.as_object_mut().unwrap().remove("raw_routes");
+            v
+        };
         for all in [false, true] {
-            assert_eq!(normalize(new, &ifs, all), normalize(old, &ifs, all));
+            assert_eq!(compared(new, all), compared(old, all));
         }
         assert_eq!(
             normalize(old, &ifs, false)["routes"],
