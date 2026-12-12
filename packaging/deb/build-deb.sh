@@ -29,7 +29,11 @@ libs=$(cd "$stage/shlibs" && dpkg-shlibdeps -O \
 [[ -n $libs ]] || { echo "build-deb.sh: dpkg-shlibdeps found no library" >&2; exit 1; }
 
 # what Marionnet runs, by package (marionnet doctor checks the same list)
-runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, bash, curl, ca-certificates, xz-utils"
+# libc6-i386 is a dependency, not a recommendation: the routers' kernel (and wheezy's) is a
+# 32-bit program, and apt leaves a recommendation out when it would have to upgrade an
+# installed package for it (seen on Ubuntu 26.04: libc6-i386 2.43-2ubuntu2.8 wants libc6
+# of the same version, the system had 2.43-2ubuntu2.7, and the routers could not start)
+runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, bash, curl, ca-certificates, xz-utils, libc6-i386"
 size=$(du -sk "$stage/root" | cut -f1)
 mkdir -p "$stage/root/DEBIAN"
 cat > "$stage/root/DEBIAN/control" <<CONTROL
@@ -39,7 +43,7 @@ Architecture: amd64
 Maintainer: marionnet-rs contributors <marionnet-rs@users.noreply.github.com>
 Installed-Size: $size
 Depends: $libs, $runs
-Recommends: libc6-i386, dnsmasq-base, iptables
+Recommends: dnsmasq-base, iptables
 Provides: marionnet
 Conflicts: marionnet
 Replaces: marionnet
