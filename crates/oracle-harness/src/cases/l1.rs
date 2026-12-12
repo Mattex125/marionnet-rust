@@ -946,6 +946,7 @@ fn l1_16(ctx: &mut Ctx) -> R {
         golden_dir: ctx.golden_dir.clone(),
         notes: vec![],
         goldens_checked: 0,
+        diverged: vec![],
     };
     let (o, r) = open_fresh(&oracle_ctx, &p)?;
     ensure!(r.ok(), "the oracle refused the archive: {}", r.raw);
@@ -1015,6 +1016,7 @@ fn oracle_ctx_of(ctx: &Ctx) -> Ctx {
         golden_dir: ctx.golden_dir.clone(),
         notes: vec![],
         goldens_checked: 0,
+        diverged: vec![],
     }
 }
 
@@ -1671,6 +1673,7 @@ fn l1_19(ctx: &mut Ctx) -> R {
         golden_dir: ctx.golden_dir.clone(),
         notes: vec![],
         goldens_checked: 0,
+        diverged: vec![],
     };
     let o = oracle_ctx.launch_default()?;
     open_ok(&o, &base)?;

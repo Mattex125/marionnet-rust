@@ -6,6 +6,7 @@
 #![allow(clippy::field_reassign_with_default)]
 
 pub mod cases;
+pub mod contract;
 pub mod ctl;
 pub mod env;
 pub mod mar;

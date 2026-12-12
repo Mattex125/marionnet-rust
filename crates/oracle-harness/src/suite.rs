@@ -111,6 +111,8 @@ pub struct Ctx {
     pub golden_dir: PathBuf,
     pub notes: Vec<String>,
     pub goldens_checked: usize,
+    /// Declared divergences (contract.rs) that excused a golden mismatch in this run.
+    pub diverged: Vec<String>,
 }
 
 impl Ctx {
@@ -133,6 +135,18 @@ impl Ctx {
             Mode::Record => {
                 std::fs::create_dir_all(&dir)?;
                 std::fs::write(&file, text)?;
+                if crate::contract::is_native(self.case_id) {
+                    // say who recorded it: these goldens are the port's word, not the original's
+                    std::fs::write(
+                        dir.join("RECORDED_BY"),
+                        format!(
+                            "the port (backend {}, marionnet-rs {}): a native case, \
+                             see crates/oracle-harness/src/contract.rs\n",
+                            self.backend.name(),
+                            env!("CARGO_PKG_VERSION")
+                        ),
+                    )?;
+                }
                 self.goldens_checked += 1;
                 Ok(())
             }
@@ -145,6 +159,21 @@ impl Ctx {
                 })?;
                 self.goldens_checked += 1;
                 if want == text {
+                    Ok(())
+                } else if let Some(d) = serde_json::from_str::<Value>(&want).ok().and_then(|w| {
+                    crate::contract::excuse(
+                        crate::contract::divergences(),
+                        self.backend.name(),
+                        self.case_id,
+                        name,
+                        &w,
+                        value,
+                    )
+                }) {
+                    // a declared difference from the original (divergences.toml)
+                    if !self.diverged.iter().any(|x| x == d) {
+                        self.diverged.push(d.to_string());
+                    }
                     Ok(())
                 } else {
                     // MRN_DUMP_DIR: keep the mismatching observation, for a full diff
@@ -200,6 +229,7 @@ pub fn first_diff(want: &str, got: &str) -> String {
 pub struct Result_ {
     pub id: String,
     pub level: String,
+    pub class: crate::contract::Class,
     pub title: String,
     pub outcome: String,
     pub detail: String,
@@ -234,19 +264,25 @@ fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
 }
 
 /// What a case thread hands back: (result, skipped?, goldens checked, notes).
-type CaseOutcome = (Result<(), String>, bool, usize, Vec<String>);
+type CaseOutcome = (Result<(), String>, bool, usize, Vec<String>, Vec<String>);
 
 pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     let t0 = Instant::now();
     let mut res = Result_ {
         id: case.id.into(),
         level: format!("{:?}", case.level),
+        class: crate::contract::class_of(case.id),
         title: case.title.into(),
         outcome: String::new(),
         detail: String::new(),
         seconds: 0.0,
         goldens: 0,
     };
+    if crate::contract::is_native(case.id) && matches!(cfg.backend, Backend::Oracle) {
+        res.outcome = "SKIP".into();
+        res.detail = "native case: the original has no such feature".into();
+        return res;
+    }
     for n in case.needs {
         if let Some(why) = missing_need(env, *n) {
             res.outcome = "SKIP".into();
@@ -257,7 +293,12 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     let env2 = env.clone();
     let backend = cfg.backend.clone();
     let mode = cfg.mode;
-    let golden_dir = cfg.golden_dir.clone();
+    // a native case's goldens come from the port (contract.rs), and live apart
+    let golden_dir = if crate::contract::is_native(case.id) {
+        cfg.golden_dir.with_file_name("golden-native")
+    } else {
+        cfg.golden_dir.clone()
+    };
     let id = case.id;
     let run = case.run;
     let out: Arc<Mutex<Option<CaseOutcome>>> = Arc::new(Mutex::new(None));
@@ -273,6 +314,7 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
                 golden_dir,
                 notes: vec![],
                 goldens_checked: 0,
+                diverged: vec![],
             };
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut ctx)));
             let (r, skipped) = match r {
@@ -290,7 +332,8 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
                     false,
                 ),
             };
-            *out2.lock().unwrap() = Some((r, skipped, ctx.goldens_checked, ctx.notes));
+            *out2.lock().unwrap() =
+                Some((r, skipped, ctx.goldens_checked, ctx.notes, ctx.diverged));
         })
         .unwrap();
     while !h.is_finished() && t0.elapsed() < case.timeout {
@@ -303,9 +346,13 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
             res.outcome = "FAIL".into();
             res.detail = format!("timeout after {:?}", case.timeout);
         }
-        Some((r, skipped, g, notes)) => {
+        Some((r, skipped, g, notes, diverged)) => {
             res.goldens = g;
             match r {
+                Ok(()) if !diverged.is_empty() => {
+                    res.outcome = "DIVERGED".into();
+                    res.detail = diverged.join(", ");
+                }
                 Ok(()) => res.outcome = "PASS".into(),
                 Err(m) if skipped => {
                     res.outcome = "SKIP".into();

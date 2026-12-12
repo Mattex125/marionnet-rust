@@ -1,0 +1,21 @@
+# Declared differences between marionnet-rs and the original Marionnet.
+#
+# The compatibility contract (COMPATIBILITY.md) splits the suite in two:
+#   - contract cases (L1, L3, and the privileged-helper cases L2-14, L2-15, L2-21) must
+#     reproduce the original's goldens exactly; they cannot be listed here;
+#   - behaviour cases (the rest of L2) may differ, but only as declared below. A declared
+#     difference makes the case DIVERGED (reported, not failing); any other one FAILs.
+#
+# One entry per difference:
+#
+#   [[divergence]]
+#   id = "D-01"                      # unique, never reused
+#   case = "L2-01"                   # a behaviour case
+#   observation = "start"            # the golden's file name without .json, or "*"
+#   reason = "why the port differs, in a sentence a reviewer can judge"
+#   quirk = "Q-07"                   # the matching entry of docs/QUIRKS.md, if any
+#   ignore = ["/argv/4"]             # JSON pointers left out of the comparison;
+#                                    # without it the whole observation may differ
+#   backends = ["rust", "gui"]       # the default; the oracle is never excused
+#
+# No divergence is declared yet: the port still matches the original everywhere.

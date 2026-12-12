@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 //   mrn-suite record                       oracle plays every case, goldens are (re)written
+//   mrn-suite record --backend rust --native   the port records the goldens of the NATIVE
+//                                          cases (features the original lacks: contract.rs)
 //   mrn-suite check [--backend oracle|rust|gui] compare a backend with the goldens
 //   options: --level L1,L2,L3  --filter SUBSTR  --jobs N  --repeat N  --list
 //
@@ -24,6 +26,7 @@ fn main() {
     let mut repeat = 1usize;
     let mut list = false;
     let mut preflight = true;
+    let mut native = false;
     let mut out_dir = PathBuf::from("results");
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -47,15 +50,21 @@ fn main() {
             "--out" => out_dir = PathBuf::from(args.next().unwrap_or_default()),
             "--list" => list = true,
             "--no-preflight" => preflight = false,
+            "--native" => native = true,
             "-h" | "--help" => {
-                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight]");
+                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native]");
                 return;
             }
             other => die(&format!("unknown argument `{other}`")),
         }
     }
-    if mode == Mode::Record && backend != Backend::Oracle {
-        die("goldens are recorded from the oracle only");
+    // Who may record what (COMPATIBILITY.md): the oracle records every case the original
+    // can play; the port records only the native ones, and only when asked to with --native.
+    if mode == Mode::Record && backend != Backend::Oracle && !native {
+        die("goldens are recorded from the oracle only (the port records native cases with --native)");
+    }
+    if native && (mode != Mode::Record || backend == Backend::Oracle) {
+        die("--native records the native cases from the port: `record --backend rust --native`");
     }
     let selected: Vec<_> = cases::all()
         .into_iter()
@@ -66,7 +75,11 @@ fn main() {
                     .iter()
                     .any(|f| c.id.contains(f.as_str()) || c.title.contains(f.as_str()))
         })
+        .filter(|c| mode != Mode::Record || oracle_harness::contract::is_native(c.id) == native)
         .collect();
+    if native && selected.is_empty() {
+        die("no native case selected");
+    }
     if list {
         for c in &selected {
             println!("{:<8} {:?}  {}", c.id, c.level, c.title);
@@ -132,9 +145,10 @@ fn main() {
     for (i, res) in all.iter().enumerate() {
         let count = |o: &str| res.iter().filter(|r| r.outcome == o).count();
         eprintln!(
-            "round {}: PASS {}  FAIL {}  SKIP {}",
+            "round {}: PASS {}  DIVERGED {}  FAIL {}  SKIP {}",
             i + 1,
             count("PASS"),
+            count("DIVERGED"),
             count("FAIL"),
             count("SKIP")
         );
@@ -149,7 +163,15 @@ fn main() {
                 let outs: std::collections::BTreeSet<&str> = all
                     .iter()
                     .filter_map(|res| res.iter().find(|r| r.id == *id))
-                    .map(|r| r.outcome.as_str())
+                    // a declared divergence is a pass that differs from the original on
+                    // purpose: PASS and DIVERGED across rounds are the same verdict
+                    .map(|r| {
+                        if r.outcome == "DIVERGED" {
+                            "PASS"
+                        } else {
+                            r.outcome.as_str()
+                        }
+                    })
                     .collect();
                 outs.len() > 1
             })
