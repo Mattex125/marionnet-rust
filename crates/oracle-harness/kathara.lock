@@ -1,0 +1,11 @@
+# The Kathará the K cases are measured against. Moving any of these is a deliberate commit:
+# the K goldens are re-recorded from it (`mrn-suite record --backend kathara --level K...`).
+#
+# Kathará itself (PyPI; run as `python -m kathara`, Python >= 3.12)
+KATHARA_PIP=kathara==3.9.0
+# The official labs (KatharaFramework/Kathara-Labs, GPL-3.0): fetched at this commit for the
+# tests, never copied into this repository
+KATHARA_LABS_REPO=https://github.com/KatharaFramework/Kathara-Labs.git
+KATHARA_LABS_COMMIT=63a2258e0ad6725ce4771f63439c543e5bd12656
+# Docker images, by digest (measured on GitHub's ubuntu-24.04 runner, 12 December 2026)
+KATHARA_BASE_IMAGE=kathara/base@sha256:8a2e70ac8f51bb283b8549fd686f65f9a1ef4487fe2c81849cb74d301e61970b

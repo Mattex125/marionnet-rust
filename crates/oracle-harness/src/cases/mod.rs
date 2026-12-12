@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 pub mod common;
+pub mod k1;
 pub mod l1;
 pub mod l2;
 pub mod l3;
@@ -14,5 +15,6 @@ pub fn all() -> Vec<&'static Case> {
     v.extend(l1::CASES.iter());
     v.extend(l2::CASES.iter());
     v.extend(l3::CASES.iter());
+    v.extend(k1::CASES.iter());
     v
 }

@@ -27,6 +27,8 @@ pub enum Level {
     L1,
     L2,
     L3,
+    /// Kathará labs read as Kathará reads them (live comparison with its own parsers).
+    K1,
 }
 
 impl Level {
@@ -35,6 +37,7 @@ impl Level {
             "L1" => Some(Level::L1),
             "L2" => Some(Level::L2),
             "L3" => Some(Level::L3),
+            "K1" => Some(Level::K1),
             _ => None,
         }
     }
@@ -59,6 +62,8 @@ pub enum Need {
     /// The oracle itself is installed: the cases which compare the two implementations
     /// directly (interoperability), whatever the backend under test.
     Oracle,
+    /// A Python with Kathará (MRN_KATHARA_PYTHON, ci/fetch-kathara.sh): the K cases' oracle.
+    KatharaPy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +261,9 @@ fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
             .then_some("host CPU has AMX: the x86_64 UML kernel 6.12.95 cannot set guest FP registers (errno 14)"),
         Need::Oracle => (!env.oracle_bin.exists())
             .then_some("the oracle is not installed (oracle/setup-native.sh): this case reads and writes with both implementations"),
+        Need::KatharaPy => crate::cases::k1::kathara_python()
+            .is_none()
+            .then_some("no Python with Kathará: MRN_KATHARA_PYTHON (ci/fetch-kathara.sh)"),
         Need::Internet => std::env::var("MRN_INTERNET")
             .map(|v| v != "1")
             .unwrap_or(true)

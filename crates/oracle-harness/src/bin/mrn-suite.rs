@@ -52,7 +52,7 @@ fn main() {
             "--no-preflight" => preflight = false,
             "--native" => native = true,
             "-h" | "--help" => {
-                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native]");
+                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3,K1] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native]");
                 return;
             }
             other => die(&format!("unknown argument `{other}`")),
@@ -88,7 +88,11 @@ fn main() {
     }
     // The host settings a reboot resets, and on which the goldens of L2 and L3 depend
     // (docs/ORACLE.md, findings 4 and 7): refuse to run rather than fail confusingly.
-    if preflight && selected.iter().any(|c| c.level != Level::L1) {
+    if preflight
+        && selected
+            .iter()
+            .any(|c| matches!(c.level, Level::L2 | Level::L3))
+    {
         let problems = host_problems();
         if !problems.is_empty() {
             die(&format!(
