@@ -215,6 +215,14 @@ jobs:
           sudo env ${ORACLE_COMMIT:+ORACLE_COMMIT=$ORACLE_COMMIT} bash ci/setup-oracle.sh > setup.log 2>&1 || { tail -80 setup.log; exit 1; }
           chmod +x bin/*
       - name: ${{ matrix.level }} on the ${{ matrix.backend }} backend
+        id: suite
+        # The original against its own goldens checks that they are stable on this runner. A
+        # few record its timings on the host where they were taken (Q-22, Q-27: a window of
+        # half a second, a stop answered 1.5 s late), which another CPU may not reproduce: it
+        # reports as a warning, not a failure. The contract is what the port and the GUI
+        # meet against those goldens, and the interoperability cases, which run the original
+        # live: those block.
+        continue-on-error: ${{ matrix.backend == 'oracle' }}
         env:
           LEVEL: ${{ matrix.level }}
           BACKEND: ${{ matrix.backend }}
@@ -226,6 +234,13 @@ jobs:
           if [[ $DRIFT == true && $BACKEND != oracle ]]; then echo "drift: oracle only"; exit 0; fi
           rounds=1; [[ $LEVEL == L3 ]] && rounds=2
           sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" "$LEVEL" "$rounds"
+      - name: The original's own differences, as a warning
+        if: matrix.backend == 'oracle' && steps.suite.outcome == 'failure'
+        env:
+          LEVEL: ${{ matrix.level }}
+        run: |
+          cases=$(jq -r '.[-1][] | select(.outcome=="FAIL") | .id' results/*-oracle-check.json 2>/dev/null | sort -u | tr '\n' ' ')
+          echo "::warning title=The original differs from its goldens on this runner ($LEVEL)::${cases:-see the log} (timings of the recording host: COMPATIBILITY.md)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

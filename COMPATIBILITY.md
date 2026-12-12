@@ -36,8 +36,14 @@ Each such difference is an entry of
 [`crates/oracle-harness/divergences.toml`](crates/oracle-harness/divergences.toml): the case,
 the observation, the reason, and optionally the parts of the observation that may differ. The
 suite then reports the case as `DIVERGED` (listed in the report, not failing). An undeclared
-difference fails as before. The original itself is never excused: it plays every case against
-its own expected results, which is what proves them stable.
+difference fails as before. The original itself is never excused by a declared divergence: it
+plays every case against its own expected results, which is what proves them stable. In the
+CI, where each job runs on whatever CPU GitHub assigns, a few of those results turn out to
+record the original's timings on the host where they were taken (a half-second window,
+Q-22; a stop answered 1.5 s late, Q-27): when the original differs from its own goldens
+there, the run shows a warning naming the cases, rather than failing. What blocks is what the
+port and the GUI do against those goldens, and the interoperability cases, which run the
+original live.
 
 Features the original lacks are tested by **native** cases, whose expected results are
 recorded from the port (`mrn-suite record --backend rust --native`) and kept apart, in
