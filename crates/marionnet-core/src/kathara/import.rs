@@ -317,13 +317,26 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
     let mut names = Names::default();
     let fallback = inv.machine.default_filesystem.clone();
 
-    // devices first: their names are the ones a student types
+    // devices first: their names are the ones a student types. A name Marionnet accepts is
+    // kept; the others are renamed after, so a renamed device never takes a kept one's name
+    let valid = |n: &str| {
+        n.starts_with(|c: char| c.is_ascii_alphabetic())
+            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    for (_, d) in &lab.devices.0 {
+        if valid(&d.name) {
+            names.take(&d.name);
+        }
+    }
     let mut machine_of: Vec<(String, String)> = vec![];
     for (key, d) in &lab.devices.0 {
-        let n = names.take(&d.name);
-        if n != d.name {
+        let n = if valid(&d.name) {
+            d.name.clone()
+        } else {
+            let n = names.take(&d.name);
             p.report.renamed.push((d.name.clone(), n.clone()));
-        }
+            n
+        };
         machine_of.push((key.clone(), n));
     }
     let machine = |key: &str| -> &str {

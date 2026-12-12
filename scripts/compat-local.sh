@@ -1,5 +1,5 @@
 #!/bin/bash
-# scripts/compat-local.sh [--levels L1,L2,L3,K1] [--backends oracle,rust,gui] [--repeat N]
+# scripts/compat-local.sh [--levels L1,L2,L3,K1,K2] [--backends oracle,rust,gui] [--repeat N]
 #                         [--setup] [-- MRN-SUITE OPTIONS]
 #
 # The compatibility checks of the CI (.github/workflows/compat.yml), on this machine, to save
@@ -7,17 +7,17 @@
 #
 #   --setup     first build and install the original Marionnet (ci/setup-oracle.sh, ~10 min
 #               the first time) and fetch the guest images (ci/fetch-images.sh, ~1 GB)
-#   --levels    default L1,L2,L3,K1     --backends  default oracle,rust,gui
+#   --levels    default L1,L2,L3,K1,K2    --backends  default oracle,rust,gui
 #   --repeat    rounds of each (default 1; the CI plays L3 twice)
 #
 # Needs: Linux x86_64, root (sudo), /dev/net/tun, about 15 GB free; for L3-18 a CPU without
-# AMX; for K1 Python 3.12+ (Kathará is installed in a venv under ~/.cache/marionnet-ci).
+# AMX; for K1 and K2 Python 3.12+ (Kathará is installed in a venv under ~/.cache/marionnet-ci).
 # Without --setup, the cases that need the original or the images report SKIP with the reason.
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-levels=L1,L2,L3,K1
+levels=L1,L2,L3,K1,K2
 backends=oracle,rust,gui
 repeat=1
 setup=no
@@ -44,7 +44,7 @@ fi
 (cd "$here" && cargo build --release)
 
 # Kathará is prepared as the invoking user (its cache lives in their home), then handed over
-if [[ $levels == *K1* ]]; then
+if [[ $levels == *K* ]]; then
   eval "$(bash "$here/ci/fetch-kathara.sh" | sed 's/^/export /')"
 fi
 

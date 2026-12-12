@@ -29,6 +29,8 @@ pub enum Level {
     L3,
     /// Kathará labs read as Kathará reads them (live comparison with its own parsers).
     K1,
+    /// Kathará labs imported as projects, checked against Kathará's model (no guest started).
+    K2,
 }
 
 impl Level {
@@ -38,6 +40,7 @@ impl Level {
             "L2" => Some(Level::L2),
             "L3" => Some(Level::L3),
             "K1" => Some(Level::K1),
+            "K2" => Some(Level::K2),
             _ => None,
         }
     }

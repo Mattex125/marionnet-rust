@@ -12,9 +12,10 @@ difference is declared, so none happens by accident.
 | Area | What is guaranteed | Cases of the suite |
 |---|---|---|
 | Project files | A project saved by marionnet-rs opens identically in the original, and the reverse. The formats of Marionnet 1.x (v1, v2) are read | L1-16, L1-19, L1-20 (15 projects × 2 directions × 3 hops), L1-23 |
-| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs are added without changing the others | L1-01 … L1-22 |
+| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22 |
 | Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects, IPv6 give the same results | L3-01 … L3-18 |
 | Privileged helpers | The original helper scripts (carried unmodified in `host/`) are called with the arguments they accept | L2-14, L2-15, L2-21 |
+| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original | K1-01 … K1-03, K2-01 … K2-03 |
 
 A difference in one of these cases fails the CI, and it cannot be declared away: the suite
 refuses a declared divergence on a contract case.
@@ -30,7 +31,9 @@ corner case of the original is reproduced. There the port may improve on the ori
 - waits and timings imitated from the original (a stop artificially lasting 2.5 s);
 - bugs of the original, for example `save-as` into a missing directory answering "saved"
   without writing anything, or a cable's minimum/maximum delay applied as min ± max;
-- features the original does not have, such as importing Kathará labs.
+- features the original does not have. The Kathará import is one, but it is not free: its
+  reference is Kathará itself (below), and its projects are bound by the contract like any
+  other.
 
 Each such difference is an entry of
 [`crates/oracle-harness/divergences.toml`](crates/oracle-harness/divergences.toml): the case,
@@ -48,6 +51,25 @@ original live.
 Features the original lacks are tested by **native** cases, whose expected results are
 recorded from the port (`mrn-suite record --backend rust --native`) and kept apart, in
 `crates/oracle-harness/golden-native/`, each with a note saying who recorded it.
+
+## Kathará
+
+The K cases compare with [Kathará](https://www.kathara.org/) itself, live, never with results
+recorded from the port: `kathara==3.9.0` and the official labs (Kathara-Labs) at the commit
+pinned in [`crates/oracle-harness/kathara.lock`](crates/oracle-harness/kathara.lock), fetched
+by [`ci/fetch-kathara.sh`](ci/fetch-kathara.sh) and kept out of this repository (they are
+GPL-3.0).
+
+- **K1**, the reader: Kathará's own parsers and `marionnet_core::kathara` must give the same
+  canonical JSON for the official labs, about 150 hand-made edge cases, and 2000 fuzzed labs
+  per run.
+- **K2**, the import, without starting anything: from Kathará's model of each lab, the case
+  decides whether the import must refuse it and otherwise what the project must hold
+  (machines, segments, cable polarity, MACs, memory, distribution, a startup script that is
+  valid bash and carries exactly the device's files, a report naming every option left out);
+  the project then survives open, save, open unchanged, and the original opens it with the
+  same model and the same startup scripts.
+- Later levels will start the labs in both and compare what the devices see.
 
 ## Which original
 

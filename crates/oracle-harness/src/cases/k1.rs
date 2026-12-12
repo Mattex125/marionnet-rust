@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-fn tools() -> PathBuf {
+pub fn tools() -> PathBuf {
     crate::env::harness_dir().join("kathara")
 }
 
@@ -34,7 +34,7 @@ pub fn kathara_python() -> Option<PathBuf> {
 }
 
 /// A scratch folder of the case, emptied first.
-fn scratch(ctx: &Ctx, what: &str) -> Result<PathBuf, Fault> {
+pub fn scratch(ctx: &Ctx, what: &str) -> Result<PathBuf, Fault> {
     let d = ctx
         .env
         .scratch
@@ -45,7 +45,7 @@ fn scratch(ctx: &Ctx, what: &str) -> Result<PathBuf, Fault> {
 }
 
 /// Run a helper script; its stdout lines.
-fn script(args: &[&str]) -> Result<Vec<String>, Fault> {
+pub fn script(args: &[&str]) -> Result<Vec<String>, Fault> {
     let py = kathara_python().ok_or_else(|| Fault::Skip("no MRN_KATHARA_PYTHON".into()))?;
     let out = Command::new(py).arg("-I").args(args).output()?;
     if !out.status.success() {
@@ -61,8 +61,8 @@ fn script(args: &[&str]) -> Result<Vec<String>, Fault> {
         .collect())
 }
 
-/// Compare the two readers on a list of `DIR[<TAB>--force-lab]`.
-fn compare(ctx: &mut Ctx, list: &[String]) -> R {
+/// Kathará's canonical model of each lab of a list of `DIR[<TAB>--force-lab]`, in order.
+pub fn kathara_dump(list: &[String]) -> Result<Vec<Value>, Fault> {
     let py = kathara_python().ok_or_else(|| Fault::Skip("no MRN_KATHARA_PYTHON".into()))?;
     let mut child = Command::new(py)
         .arg("-I")
@@ -94,6 +94,12 @@ fn compare(ctx: &mut Ctx, list: &[String]) -> R {
             list.len()
         ));
     }
+    Ok(theirs)
+}
+
+/// Compare the two readers on a list of `DIR[<TAB>--force-lab]`.
+fn compare(ctx: &mut Ctx, list: &[String]) -> R {
+    let theirs = kathara_dump(list)?;
     let mut diffs = vec![];
     let mut ok = 0;
     for (line, want) in list.iter().zip(&theirs) {
@@ -138,7 +144,7 @@ fn compare(ctx: &mut Ctx, list: &[String]) -> R {
 }
 
 /// The labs of Kathara-Labs: every folder holding a lab.conf.
-fn corpus() -> Option<Vec<PathBuf>> {
+pub fn corpus() -> Option<Vec<PathBuf>> {
     let root = PathBuf::from(
         std::env::var("MRN_KATHARA_LABS")
             .ok()

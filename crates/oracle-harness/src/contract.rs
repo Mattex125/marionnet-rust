@@ -36,8 +36,13 @@ pub fn class_of(id: &str) -> Class {
     // L2-14, L2-15, L2-21: the calls to the original privileged helpers (host/), whose
     // interface the port must keep. The rest of L2 observes which programs are spawned and
     // how: an implementation detail the port may improve.
-    // K1: Kathará's lab reader, which the import must reproduce exactly.
-    if id.starts_with("L1-") || id.starts_with("L3-") || id.starts_with("K1-") {
+    // K1: Kathará's lab reader, which the import must reproduce exactly; K2: the import
+    // against Kathará's model, and its projects open identical in the original.
+    if id.starts_with("L1-")
+        || id.starts_with("L3-")
+        || id.starts_with("K1-")
+        || id.starts_with("K2-")
+    {
         return Class::Contract;
     }
     match id {

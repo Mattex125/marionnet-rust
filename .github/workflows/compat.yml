@@ -3,7 +3,8 @@
 # scripts/compat-local.sh runs the same way on a developer's machine.
 #
 # Tiers:
-#  - every push, any branch: K1 (Kathará's lab reader, compared live; seconds);
+#  - every push, any branch: K1 (Kathará's lab reader, compared live) and K2 (labs imported
+#    as projects, checked against Kathará's model); a minute;
 #  - the heavy jobs (the original built and played, L1/L2/L3 on the three backends):
 #    pull requests to main, pushes to main, nightly, and on demand on any branch. A change
 #    that only touches documents skips them; the `compat` job then still answers green, so a
@@ -92,13 +93,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: harness
-      - name: Build the harness (headless)
+      - name: Build the harness and the port (headless)
         run: cargo build --release -p oracle-harness -p marionnet-core
-      - name: K1 — Kathará's lab reader, compared live with Kathará
+      - name: K1 and K2 — Kathará's lab reader and the import, against Kathará itself
         run: |
           eval "$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache" | sed 's/^/export /')"
           sudo env "PATH=$PATH" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" MRN_KATHARA_LABS="$MRN_KATHARA_LABS" \
-            bash ci/suite.sh rust K1
+            bash ci/suite.sh rust K1,K2
 
   build:
     needs: plan
@@ -233,7 +234,15 @@ jobs:
           # the drift run plays the contract cases only, and only against the original
           if [[ $DRIFT == true && $BACKEND != oracle ]]; then echo "drift: oracle only"; exit 0; fi
           rounds=1; [[ $LEVEL == L3 ]] && rounds=2
-          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" "$LEVEL" "$rounds"
+          levels=$LEVEL
+          # with L1, the Kathará import on the port and the GUI: its projects opened by the
+          # original (K2-03 needs it, so it runs here and not in the k1 job)
+          if [[ $LEVEL == L1 && $BACKEND != oracle && $DRIFT != true ]]; then
+            levels=L1,K2
+            eval "$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache" | sed 's/^/export /')"
+          fi
+          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" MRN_KATHARA_PYTHON="${MRN_KATHARA_PYTHON:-}" \
+            MRN_KATHARA_LABS="${MRN_KATHARA_LABS:-}" bash ci/suite.sh "$BACKEND" "$levels" "$rounds"
       - name: The original's own differences, as a warning
         if: matrix.backend == 'oracle' && steps.suite.outcome == 'failure'
         env:
