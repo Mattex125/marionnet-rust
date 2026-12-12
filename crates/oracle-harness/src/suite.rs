@@ -31,6 +31,10 @@ pub enum Level {
     K1,
     /// Kathará labs imported as projects, checked against Kathará's model (no guest started).
     K2,
+    /// Labs started in Kathará and in the backend, the devices compared (guignol: any host).
+    K3,
+    /// The same with Debian devices (trixie: hosts without AMX).
+    K4,
 }
 
 impl Level {
@@ -41,6 +45,8 @@ impl Level {
             "L3" => Some(Level::L3),
             "K1" => Some(Level::K1),
             "K2" => Some(Level::K2),
+            "K3" => Some(Level::K3),
+            "K4" => Some(Level::K4),
             _ => None,
         }
     }
@@ -67,6 +73,8 @@ pub enum Need {
     Oracle,
     /// A Python with Kathará (MRN_KATHARA_PYTHON, ci/fetch-kathara.sh): the K cases' oracle.
     KatharaPy,
+    /// A Docker daemon that answers (Kathará runs its labs in it).
+    Docker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,6 +275,13 @@ fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
         Need::KatharaPy => crate::cases::k1::kathara_python()
             .is_none()
             .then_some("no Python with Kathará: MRN_KATHARA_PYTHON (ci/fetch-kathara.sh)"),
+        Need::Docker => (!std::process::Command::new("docker")
+            .args(["info", "--format", "{{.ServerVersion}}"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success()))
+        .then_some("no Docker daemon answers (Kathará runs its labs in Docker)"),
         Need::Internet => std::env::var("MRN_INTERNET")
             .map(|v| v != "1")
             .unwrap_or(true)
@@ -423,7 +438,9 @@ pub fn run(
     cases: Vec<&'static Case>,
     on_result: &(dyn Fn(&Result_) + Sync),
 ) -> Vec<Result_> {
-    let (par, seq): (Vec<_>, Vec<_>) = cases.into_iter().partition(|c| c.level != Level::L3);
+    let (par, seq): (Vec<_>, Vec<_>) = cases
+        .into_iter()
+        .partition(|c| !matches!(c.level, Level::L3 | Level::K3 | Level::K4));
     let results = Mutex::new(vec![]);
     let queue = Mutex::new(par.into_iter().collect::<std::collections::VecDeque<_>>());
     std::thread::scope(|s| {

@@ -15,7 +15,7 @@ difference is declared, so none happens by accident.
 | Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22 |
 | Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects, IPv6 give the same results | L3-01 … L3-18 |
 | Privileged helpers | The original helper scripts (carried unmodified in `host/`) are called with the arguments they accept | L2-14, L2-15, L2-21 |
-| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original | K1-01 … K1-03, K2-01 … K2-03 |
+| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original, and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-03, K3-01 … K3-18, K4-01 … K4-13 |
 
 A difference in one of these cases fails the CI, and it cannot be declared away: the suite
 refuses a declared divergence on a contract case.
@@ -69,7 +69,24 @@ GPL-3.0).
   valid bash and carries exactly the device's files, a report naming every option left out);
   the project then survives open, save, open unchanged, and the original opens it with the
   same model and the same startup scripts.
-- Later levels will start the labs in both and compare what the devices see.
+- **K3** and **K4**, live: each lab is started in Kathará (Docker) and, imported, in
+  marionnet-rs; on every device the same probe compares the state after boot (addresses,
+  interfaces up or down, MTU, the routes no daemon made, the sysctls, `/etc/hosts`, the
+  commands the startup scripts ran, the files of the device's folder and of `shared/`, the
+  daemons running), then, once routing has converged in both, all the routes and the
+  reachability matrix (a ping from every device to every address). Marionnet's management
+  interface (`eth42`) and route metrics are not compared. Kathará starts each lab twice: its
+  state after boot must be the same both times, and of what routing settles on only what both
+  starts agree on is the reference. K3 holds the labs whose devices
+  run `kathara/quagga`, which become guignol guests and run on any host; K4 those with Debian
+  devices, which become trixie guests and need a CPU without AMX.
+
+Kathará's images and Marionnet's differ, and the import bridges what it can. Guignol has no
+systemd, so `systemctl` and `service` in a lab's scripts are answered by a small script of the
+import, which starts Quagga's daemons as Debian does (those marked in `/etc/quagga/daemons`).
+One difference stays, and the K cases would show it if it changed a lab's routes: guignol's
+Quagga honours `ospf cost` written without `ip`, Debian 12's ignores it (and keeps the cost
+10), so OSPF metrics differ in labs that write it so.
 
 ## Which original
 
@@ -81,4 +98,23 @@ commit.
 
 ## Divergences declared so far
 
-None: the port still matches the original in every case of the suite.
+Against the original: none. The port still matches it in every case of the suite.
+
+Against Kathará, in the live cases, where the routing daemons of guignol (Quagga 0.99) decide
+differently from those of `kathara/quagga` (Debian 12, Quagga 1.2.4). The state after boot,
+which the import decides, is never waived. Once routing has settled, the destinations of every
+table and the ping matrix are compared as they are; another next hop towards a destination
+both have is accepted when every ping answers alike (two equal paths, chosen by whichever
+update arrived first, in Kathará too; or one next hop where Debian's Quagga, built with
+multipath, installs all the equal ones). What Kathará gives differently on its two starts is
+left out. Declared:
+
+| Id | Case | What differs |
+|---|---|---|
+| D-01, D-02 | K3-12 (BGP multi-homed stub) | A router's best BGP path has a next hop reachable only through another BGP route: Debian's Quagga keeps it and installs nothing, guignol's falls back to the eBGP path, so two routers reach one more address in Marionnet |
+
+Two official labs are left out of the comparison: the BGP transit labs that redistribute BGP
+into RIP. The "nondeterministic" one shows, by design, a choice that changes from one start to
+the next; on the "deterministic" one Kathará also gave different routes on two starts, and
+where its starts agree two routers reach one more address in Marionnet, a difference not yet
+explained.

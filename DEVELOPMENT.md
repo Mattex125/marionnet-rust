@@ -126,7 +126,8 @@ Continuous integration (`.github/workflows/`):
 - `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
   own runners:
   - K1 and K2 on every push (Kathará's lab reader and the import, against Kathará; a
-    minute); K2-03, the imported projects opened by the original, with the heavy jobs;
+    minute); K2-03, the imported projects opened by the original, with the heavy jobs, and
+    K3/K4 (Kathará's labs live, in Docker) in jobs of their own;
   - the heavy jobs on pull requests to `main`, pushes to `main`, nightly and on demand: the
     original built from Launchpad at the pinned commit, then L1, L2 and L3 (twice) on the
     oracle, `marionnet-rs` and the GUI, one job each. A change that only touches documents
@@ -144,14 +145,15 @@ scripts/compat-local.sh                              # L1, L2, L3, K1, K2 on the
 scripts/compat-local.sh --levels K1,K2 --backends rust
 ```
 
-It needs Linux x86_64, sudo, `/dev/net/tun`, about 15 GB free, Python 3.12+ for K1 and K2 (Kathará goes
+It needs Linux x86_64, sudo, `/dev/net/tun`, about 15 GB free, Python 3.12+ for K1 to K4 and a Docker daemon for K3 and K4 (Kathará goes
 into a venv under `~/.cache/marionnet-ci`), and a CPU without AMX for L3-18.
 
 Three levels: **L1** (`.mar` format and control-channel contract, no process), **L2**
 (command spying: every program the backend runs, through PATH shims and a fake UML kernel),
 **L3** (real UML guests: reachability, routing, VLANs, STP, NAT, defects, history…), and the
-Kathará levels, compared live with Kathará: **K1** (its lab reader) and **K2** (the import,
-without guests). L1 and L2 run in parallel; L3 runs sequentially. Goldens are recorded from the oracle
+Kathará levels, compared live with Kathará: **K1** (its lab reader), **K2** (the import,
+without guests), **K3** and **K4** (labs started in Kathará and in the port, the devices
+compared; K4 needs a CPU without AMX). L1 and L2 run in parallel; L3 runs sequentially. Goldens are recorded from the oracle
 (`mrn-suite record`) and stored, normalized, under `crates/oracle-harness/golden/`; the goldens
 of native cases are recorded from the port (`mrn-suite record --backend rust --native`) under
 `crates/oracle-harness/golden-native/`. Outcomes: `PASS`, `DIVERGED` (a difference declared in

@@ -102,7 +102,9 @@ fn distribution_of(image: &str) -> Option<&'static str> {
     let image = image.split('@').next().unwrap_or(image);
     let image = image.rsplit_once(':').map_or(image, |(i, _)| i);
     match image {
-        "kathara/base" | "kathara/frr" | "kathara/core" | "kathara/bind" => Some("trixie"),
+        "kathara/base" | "kathara/frr" | "kathara/core" | "kathara/bind" | "kathara/apache" => {
+            Some("trixie")
+        }
         "kathara/quagga" => Some("guignol"),
         _ => None,
     }

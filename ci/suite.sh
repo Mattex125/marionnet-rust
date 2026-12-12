@@ -1,11 +1,12 @@
 #!/bin/bash
 # ci/suite.sh BACKEND LEVELS [REPEAT] [-- MRN-SUITE OPTIONS] — the differential suite, as the
 # CI runs it and as anyone can run it locally (scripts/compat-local.sh calls this).
-#   BACKEND: oracle, rust or gui    LEVELS: L1,L2,L3,K1,K2 (any)    REPEAT: rounds (default 1)
+#   BACKEND: oracle, rust or gui    LEVELS: L1,L2,L3,K1,K2,K3,K4 (any)    REPEAT: rounds (default 1)
 # Needs a release build (target/release, or BIN_DIR), and for each level what it uses:
 # L1+: nothing but the build (cases that drive the original SKIP without it);
 # L2/L3: the oracle and its gates (ci/setup-oracle.sh), L3: the images (ci/fetch-images.sh);
-# K1, K2: Kathará (ci/fetch-kathara.sh, run here when missing); K2-03 also the oracle.
+# K1, K2: Kathará (ci/fetch-kathara.sh, run here when missing); K2-03 also the oracle;
+# K3, K4: Kathará's labs live, so Docker, and the images (K4: a CPU without AMX).
 # As root (sessions run as the unprivileged user `mrn`). Reports in results/.
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
@@ -32,7 +33,7 @@ if [[ $levels == *K* && -z ${MRN_KATHARA_PYTHON:-} ]]; then
   eval "$(bash "$here/ci/fetch-kathara.sh" | sed 's/^/export /')"
 fi
 # the host settings L2 and L3 were recorded with (mrn-suite checks them)
-if [[ $levels == *L2* || $levels == *L3* ]]; then
+if [[ $levels == *L2* || $levels == *L3* || $levels == *K3* || $levels == *K4* ]]; then
   chmod 0666 /dev/net/tun
   sysctl -q -w net.ipv4.ip_forward=1
 fi

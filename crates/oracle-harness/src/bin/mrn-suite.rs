@@ -52,7 +52,7 @@ fn main() {
             "--no-preflight" => preflight = false,
             "--native" => native = true,
             "-h" | "--help" => {
-                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3,K1,K2] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native]");
+                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3,K1,K2,K3,K4] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native]");
                 return;
             }
             other => die(&format!("unknown argument `{other}`")),

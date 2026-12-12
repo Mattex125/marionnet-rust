@@ -42,6 +42,8 @@ pub fn class_of(id: &str) -> Class {
         || id.starts_with("L3-")
         || id.starts_with("K1-")
         || id.starts_with("K2-")
+        || id.starts_with("K3-")
+        || id.starts_with("K4-")
     {
         return Class::Contract;
     }
@@ -132,7 +134,7 @@ pub fn parse(text: &str) -> Result<Vec<Divergence>, String> {
         if !seen.insert(d.id.clone()) {
             return Err(format!("divergences.toml: {} is declared twice", d.id));
         }
-        if class_of(&d.case) == Class::Contract {
+        if class_of(&d.case) == Class::Contract && !waivable(&d.case, &d.observation) {
             return Err(format!(
                 "divergences.toml: {} concerns {}, a contract case: the contract cannot be \
                  waived (COMPATIBILITY.md)",
@@ -158,6 +160,24 @@ pub fn parse(text: &str) -> Result<Vec<Divergence>, String> {
         }
     }
     Ok(f.divergence)
+}
+
+/// The observations of a contract case that may still be declared different: in the live
+/// Kathará cases (K3, K4), what the routing daemons of the guest image decide (the converged
+/// routes, the reachability), as opposed to what the import decides (the state after boot).
+pub const WAIVABLE: &[&str] = &["converged", "reachability"];
+
+pub fn waivable(case: &str, observation: &str) -> bool {
+    (case.starts_with("K3-") || case.starts_with("K4-")) && WAIVABLE.contains(&observation)
+}
+
+/// The declared divergence of `case` for `observation` on `backend`, if any.
+pub fn declared(case: &str, observation: &str, backend: &str) -> Option<&'static Divergence> {
+    divergences().iter().find(|d| {
+        d.case == case
+            && (d.observation == observation || d.observation == "*")
+            && d.backends.iter().any(|b| b == backend)
+    })
 }
 
 pub fn divergences_path() -> PathBuf {

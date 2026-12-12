@@ -16,7 +16,10 @@
 // forwards, no rp_filter, IPv6 off unless asked), every interface up (the relay leaves those
 // without an address down), the files in place, /etc/hosts, the permissions Kathará gives,
 // the environment, shared.startup, <device>.startup, the exec commands, /tmp/EOS. eth42, the
-// management interface of Marionnet, is never touched.
+// interface Marionnet adds towards the host, loses its address before the lab's scripts run:
+// a Kathará device has nothing like it, and the lab's routing daemons would announce its
+// network (`redistribute connected`) to the whole lab. Marionnet's own channel to the guest
+// (hostfs, mconsole) does not use it.
 
 /// What the script of one device is made of.
 pub struct Device<'a> {
@@ -67,7 +70,7 @@ pub fn boot_sh(d: &Device) -> String {
         &mut s,
         "# the image's own network management, which Kathará's containers do not have",
     );
-    lab(&mut s, "if command -v systemctl >/dev/null 2>&1; then");
+    lab(&mut s, "if [ -d /run/systemd/system ]; then");
     lab(&mut s, "  systemctl stop systemd-networkd-wait-online.service systemd-networkd.service systemd-networkd.socket >/dev/null 2>&1");
     lab(
         &mut s,
@@ -115,6 +118,11 @@ pub fn boot_sh(d: &Device) -> String {
     }
     lab(&mut s, "");
     lab(&mut s, "for i in $IFACES; do ip link set \"$i\" up; done");
+    lab(
+        &mut s,
+        "# Marionnet's interface towards the host: no address, so no route the lab could see",
+    );
+    lab(&mut s, "ip -4 addr flush dev eth42 2>/dev/null");
     if let Some(b) = d.bridged {
         lab(
             &mut s,
@@ -222,6 +230,60 @@ pub fn shutdown_sh(kathara_name: &str) -> String {
     )
 }
 
+/// `systemctl` and `service` for a guest without systemd: what the lab's scripts ask of
+/// Kathará's images (`systemctl start quagga` above all). Quagga as Debian starts it: the daemons
+/// marked in /etc/quagga/daemons, each with its own configuration file, zebra first (guignol's
+/// own init script would start every daemon that has a .conf, and the image has seven). Any
+/// other unit: its /etc/init.d script, under its Debian name or the image's (bind9: named).
+pub const SYSTEMCTL_SH: &str = r#"#!/bin/bash
+# marionnet-kathara systemctl: systemctl and service on a guest without systemd, for the
+# scripts of an imported Kathará lab (marionnet-rs). systemctl ACTION UNIT... | service UNIT ACTION
+if [ "$(basename "$0")" = service ]; then
+  [ $# -ge 2 ] || { echo "Usage: service UNIT ACTION" >&2; exit 1; }
+  set -- "$2" "$1"
+fi
+action=$1; shift
+quagga() {
+  local d v order="zebra bgpd ripd ripngd ospfd ospf6d isisd"
+  case $1 in
+    start)
+      mkdir -p /var/run/quagga /var/log/quagga /var/quagga
+      chown quagga:quagga /var/run/quagga /var/log/quagga /var/quagga 2>/dev/null
+      for d in $order; do
+        v=$(sed -n "s/^[[:space:]]*$d=\([^[:space:]#]*\).*/\1/p" /etc/quagga/daemons 2>/dev/null | tail -n 1)
+        case $v in ''|no) continue ;; esac
+        [ -r /etc/quagga/$d.conf ] || { echo "$d: not started without config file"; continue; }
+        command -v $d >/dev/null 2>&1 || continue
+        pidof $d >/dev/null 2>&1 && continue
+        $d -d -A 127.0.0.1 -f /etc/quagga/$d.conf -i /var/run/quagga/$d.pid -z /var/quagga/zserv.api
+      done ;;
+    stop) for d in $order; do killall $d 2>/dev/null; done; return 0 ;;
+    restart|reload|force-reload) quagga stop; sleep 1; quagga start ;;
+    status|is-active) pidof zebra >/dev/null 2>&1 ;;
+    *) return 0 ;;
+  esac
+}
+rc=0
+case $action in
+  daemon-reload|enable|disable|mask|unmask) exit 0 ;;
+esac
+for unit in "$@"; do
+  u=${unit%.service}
+  if [ "$u" = quagga ]; then quagga "$action" || rc=$?; continue; fi
+  s=""
+  for n in "$u" $(case $u in bind9) echo named ;; esac); do
+    [ -x /etc/init.d/$n ] && { s=/etc/init.d/$n; break; }
+  done
+  if [ -z "$s" ]; then
+    echo "Failed to $action $u.service: Unit $u.service not found." >&2
+    rc=5; continue
+  fi
+  case $action in is-active) action=status ;; esac
+  $s "$action" || rc=$?
+done
+exit $rc
+"#;
+
 /// The script the relay sources (the machine's startup script in the project).
 pub fn rc_script(d: &Device) -> String {
     let mut s = String::new();
@@ -243,7 +305,7 @@ pub fn rc_script(d: &Device) -> String {
     // the shutdown hook, for each init: systemd (trixie), sysv (wheezy), buildroot's rcK, which
     // calls the S??* scripts with `stop` in reverse order (guignol)
     s.push_str(
-        "if command -v systemctl >/dev/null 2>&1; then\n\
+        "if [ -d /run/systemd/system ]; then\n\
          \x20 printf '[Unit]\\nDescription=Kathara shutdown commands\\nAfter=network.target\\n[Service]\\nType=oneshot\\nRemainAfterExit=yes\\nExecStart=/bin/true\\nExecStop=/etc/marionnet-kathara/shutdown.sh\\n[Install]\\nWantedBy=multi-user.target\\n' > /etc/systemd/system/marionnet-kathara-shutdown.service\n\
          \x20 systemctl daemon-reload >/dev/null 2>&1; systemctl start marionnet-kathara-shutdown.service >/dev/null 2>&1\n\
          elif [ -d /etc/rc0.d ]; then\n\
@@ -252,6 +314,22 @@ pub fn rc_script(d: &Device) -> String {
          elif [ -d /etc/init.d ]; then\n\
          \x20 printf '#!/bin/sh\\n[ \"$1\" = stop ] && /etc/marionnet-kathara/shutdown.sh\\nexit 0\\n' > /etc/init.d/S99marionnet-kathara\n\
          \x20 chmod 755 /etc/init.d/S99marionnet-kathara\n\
+         fi\n",
+    );
+    // `systemctl start quagga` and the like, on a guest without systemd (guignol, wheezy):
+    // Kathará's images answer them, so the lab's scripts use them
+    s.push_str(
+        "if [ ! -d /run/systemd/system ]; then\n\
+         \x20 for t in /usr/bin/systemctl /usr/sbin/service; do\n\
+         \x20   if [ ! -e $t ] || grep -q 'marionnet-kathara systemctl' $t 2>/dev/null; then\n\
+         \x20     cat > $t <<'MRN_KATHARA_SYSTEMCTL'\n",
+    );
+    s.push_str(SYSTEMCTL_SH);
+    s.push_str(
+        "MRN_KATHARA_SYSTEMCTL\n\
+         \x20     chmod 755 $t\n\
+         \x20   fi\n\
+         \x20 done\n\
          fi\n",
     );
     s.push_str(": > /etc/marionnet-kathara/lab.tgz\n");
@@ -295,6 +373,7 @@ mod tests {
             ("rc", rc_script(&dev())),
             ("boot", boot_sh(&dev())),
             ("shutdown", shutdown_sh("pc1")),
+            ("systemctl", SYSTEMCTL_SH.to_string()),
         ] {
             let p = dir.path().join(name);
             std::fs::write(&p, &text).unwrap();
@@ -309,13 +388,44 @@ mod tests {
     }
 
     #[test]
-    fn the_device_sysctls_come_after_kathara_s_and_eth42_is_left_alone() {
+    fn the_systemctl_shim_reads_debian_s_daemons_file() {
+        // the line that picks a daemon's value, run on a daemons file of Kathara-Labs' kind
+        let line = SYSTEMCTL_SH
+            .lines()
+            .find(|l| l.contains("v=$(sed"))
+            .unwrap()
+            .trim()
+            .replace("/etc/quagga/daemons", "\"$F\"");
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("daemons");
+        std::fs::write(
+            &f,
+            "# comment\nzebra=yes\nbgpd=no\n  ospfd=yes # spaces\nripd=5\nripd=no\n",
+        )
+        .unwrap();
+        let out = std::process::Command::new("bash")
+            .arg("-c")
+            .arg(format!(
+                "for d in zebra bgpd ospfd ripd isisd; do {line}; echo \"$d=$v\"; done"
+            ))
+            .env("F", &f)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "zebra=yes\nbgpd=no\nospfd=yes\nripd=no\nisisd=\n"
+        );
+    }
+
+    #[test]
+    fn the_device_sysctls_come_after_kathara_s_and_eth42_is_emptied() {
         let b = boot_sh(&dev());
         let fwd = b.find("net.ipv4.ip_forward=1").unwrap();
         let own = b.find("net.ipv4.ip_forward=0").unwrap();
         assert!(fwd < own, "the device's own sysctl wins");
         assert!(b.contains("IFACES=\"eth0 eth1\""));
-        assert!(!b.contains("eth42"));
+        assert!(b.contains("ip -4 addr flush dev eth42"));
+        assert!(!b.contains("IFACES=\"eth0 eth1 eth42"));
         assert!(b.contains("export A='it'\\''s'"));
         assert!(b.rfind("touch /tmp/EOS").unwrap() > b.find("startup.log").unwrap());
     }

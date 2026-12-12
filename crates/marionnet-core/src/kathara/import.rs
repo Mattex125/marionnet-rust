@@ -111,6 +111,7 @@ const DEFAULT_IMAGES: &[(&str, &str)] = &[
     ("kathara/frr", "trixie"),
     ("kathara/core", "trixie"),
     ("kathara/bind", "trixie"),
+    ("kathara/apache", "trixie"),
     ("kathara/quagga", "guignol"),
 ];
 /// Images that need what no Marionnet guest has (a P4 switch, an OpenFlow controller...).
@@ -497,6 +498,29 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
                 "exported to the lab's scripts and written to /etc/environment",
             );
         }
+        // systemctl and service on an image without systemd (guignol, wheezy): the shim
+        let scripts: String = [format!("{key}.startup"), "shared.startup".to_string()]
+            .iter()
+            .filter_map(|f| std::fs::read_to_string(lab_dir.join(f)).ok())
+            .collect();
+        let asks_services = scripts
+            .lines()
+            .map(str::trim_start)
+            .filter(|l| !l.starts_with('#'))
+            .any(|l| l.contains("systemctl ") || l.contains("service "));
+        if asks_services && epithet.as_deref().is_some_and(|e| !e.contains("trixie")) {
+            p.report.add(
+                Level::Approximated,
+                Some(&d.name),
+                "systemctl",
+                format!(
+                    "{} has no systemd: systemctl and service are answered by a small script \
+                     (Quagga started as Debian does, from /etc/quagga/daemons; other services \
+                     by their /etc/init.d script)",
+                    epithet.as_deref().unwrap_or("this guest")
+                ),
+            );
+        }
         let (payload, has_hosts) = payload(lab_dir, key, &d.name, &mut p.report)?;
         let ipv6 = d
             .meta
@@ -664,6 +688,14 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
         );
     }
 
+    p.report.add(
+        Level::Approximated,
+        None,
+        "eth42",
+        "Marionnet's interface towards the host loses its address at boot, as a Kathará device \
+         has none (the lab's routing would announce its network): programs of the guests cannot \
+         open windows on the host's display",
+    );
     if lab.dependencies.as_ref().is_some_and(|d| !d.is_empty()) {
         p.report.add(
             Level::Approximated,
