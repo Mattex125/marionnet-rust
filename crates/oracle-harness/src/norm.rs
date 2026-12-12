@@ -50,6 +50,9 @@ fn rules() -> &'static Vec<Rule> {
             r("DISPLAY", r"(x11_display_number=')[0-9]+\.[0-9]+", true),
             // NAT bridges are named after the owner pid and an instance number
             r("BRIDGE", r"\bmnbr[0-9]+(?:-[0-9]+)?\b", false),
+            // the NAT gate's state directory is named after the run user's uid, which differs
+            // from host to host
+            r("RUNUID", r"(/run/marionnet-natbridge/)[0-9]+", true),
             r("UMID", r"\buml-[0-9]+\b", false),
             r("NONCE", r"\bid=[0-9A-Za-z._-]+", false),
             r("BLINK", r"\.marionnet-blinker-server-socket-[A-Za-z0-9]+", false),

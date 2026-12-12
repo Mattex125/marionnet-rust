@@ -237,8 +237,8 @@
     [
       "rm",
       "-f",
-      "/run/marionnet-natbridge/30033/<BRIDGE#1>.pid",
-      "/run/marionnet-natbridge/30033/<BRIDGE#1>.leases"
+      "/run/marionnet-natbridge/<RUNUID#1>/<BRIDGE#1>.pid",
+      "/run/marionnet-natbridge/<RUNUID#1>/<BRIDGE#1>.leases"
     ],
     [
       "rm",

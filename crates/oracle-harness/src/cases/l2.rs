@@ -1044,9 +1044,11 @@ fn scrub_switch_info(v: &Value) -> Value {
             let t = regex::Regex::new(r"\bage [0-9]+")
                 .unwrap()
                 .replace_all(&t, "age <n>");
-            let t = regex::Regex::new(r"\b(pkts|bytes|endpoint ID)( +)[0-9]+")
+            // vde_switch right-aligns the counters: the padding grows with the number of
+            // digits, which follows the traffic, so it goes with the number
+            let t = regex::Regex::new(r"\b(pkts|bytes|endpoint ID) +[0-9]+")
                 .unwrap()
-                .replace_all(&t, "$1$2<n>");
+                .replace_all(&t, "$1 <n>");
             Value::String(t.to_string())
         }
         x => x.clone(),
