@@ -29,6 +29,7 @@ pub mod events;
 pub mod history;
 pub mod host;
 pub mod inventory;
+pub mod kathara;
 pub mod layout;
 pub mod life;
 pub mod model;

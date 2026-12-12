@@ -11,7 +11,9 @@
 #   lab.conf (LabParser; without it an IOError, or with --force-lab the folders: FolderParser),
 #   lab.dep (DepParser, then Lab.apply_dependencies), an empty lab (EmptyLabError),
 #   lab.links (LinksParser, then Lab.assign_link_meta without `external`),
-#   lab.ext (ExtParser), the clash of the two, and the external links attached.
+#   lab.ext (ExtParser), the clash of the two, the external links attached, and the integrity
+#   check that the deploy repeats (DockerManager.deploy_lab: Lab.check_integrity, where the
+#   point-to-point and bridge-only rules of the collision domains are enforced).
 # Left out on purpose: lstart's platform and root checks for external links (they concern
 # the host, not the lab) and everything that starts containers.
 #
@@ -20,7 +22,15 @@
 #      or {"ok": false, "error": {"class": ..., "message": ...}, "warnings": [...]}
 import json
 import logging
+import re
 import sys
+
+
+def canonical_message(m):
+    """The few messages that depend on the Python version, not on Kathará: 3.13 adds
+    `, got N` to the unpacking errors that 3.12 words without it."""
+    return re.sub(r"too many values to unpack \(expected (\d+), got \d+\)",
+                  r"too many values to unpack (expected \1)", m)
 
 
 class Collect(logging.Handler):
@@ -94,19 +104,24 @@ def load(path, force_lab):
     externals = {**ext_links, **link_ext}
     if externals:
         lab.attach_external_links(externals)
+    lab.check_integrity()
     return lab, dependencies
 
 
-def main():
-    path = sys.argv[1]
-    force_lab = "--force-lab" in sys.argv[2:]
+def dump(lab_dir, force_lab):
+    """The canonical JSON of one lab (as a dict)."""
+    import os
     handler = Collect()
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(logging.WARNING)
+    here = os.getcwd()
     out = {}
+    # in the lab's folder, as a student runs `kathara lstart`: relative volume paths are
+    # resolved from there
+    os.chdir(lab_dir)
     try:
-        lab, dependencies = load(path, force_lab)
+        lab, dependencies = load(".", force_lab)
         out["ok"] = True
         out["lab"] = {k: getattr(lab, k) for k in
                       ("name", "description", "version", "author", "email", "web")}
@@ -127,8 +142,26 @@ def main():
     except BaseException as e:  # noqa: BLE001 -- the error IS the observation
         if isinstance(e, (KeyboardInterrupt, SystemExit)):
             raise
-        out = {"ok": False, "error": {"class": type(e).__name__, "message": str(e)}}
+        out = {"ok": False,
+               "error": {"class": type(e).__name__, "message": canonical_message(str(e))}}
+    finally:
+        os.chdir(here)
     out["warnings"] = handler.messages
+    return out
+
+
+def main():
+    # dump_model.py LAB_DIR [--force-lab]        one lab, pretty-printed
+    # dump_model.py --batch < LIST               one `DIR[<TAB>--force-lab]` per line in,
+    #                                            one JSON per line out (the fuzzing)
+    if sys.argv[1:] == ["--batch"]:
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            d, *flags = line.rstrip("\n").split("\t")
+            sys.stdout.write(json.dumps(dump(d, "--force-lab" in flags), ensure_ascii=False) + "\n")
+        return
+    out = dump(sys.argv[1], "--force-lab" in sys.argv[2:])
     json.dump(out, sys.stdout, indent=2, ensure_ascii=False, sort_keys=False)
     sys.stdout.write("\n")
 
