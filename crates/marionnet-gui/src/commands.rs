@@ -17,6 +17,7 @@ const INSTALLER: &str = include_str!("../../../host/marionnet-install.sh");
 pub const USAGE: &str = "usage: marionnet doctor
        marionnet images list [--from URL|DIR]
        marionnet images fetch [--system] [--all] [--only PATTERN]... [--from URL|DIR] [--dry-run]
+       marionnet import-kathara LAB_FOLDER|LAB.zip [-o PROJECT.mar] [--force-lab] [--force]
        marionnet --version";
 
 const IMAGES_HELP: &str = "marionnet images: the UML kernels and guest filesystems.
@@ -41,7 +42,81 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         }
         Some("doctor") => Some(run_doctor(&args[1..])),
         Some("images") => Some(images(&args[1..])),
+        Some("import-kathara") => Some(import_kathara(&args[1..])),
         _ => None,
+    }
+}
+
+/// `marionnet import-kathara LAB [-o OUT] [--force-lab] [--force]`: a Kathará lab (its
+/// folder, or the .zip the official labs come in) as a Marionnet project.
+fn import_kathara(args: &[String]) -> i32 {
+    let mut src: Option<PathBuf> = None;
+    let mut out: Option<PathBuf> = None;
+    let mut opts = marionnet_core::kathara::import::Options {
+        images: marionnet_core::kathara::import::user_images(),
+        ..Default::default()
+    };
+    let mut force = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--output" => out = it.next().map(PathBuf::from),
+            "--force-lab" => opts.force_lab = true,
+            "--force" => force = true,
+            "-h" | "--help" => {
+                println!(
+                    "marionnet import-kathara LAB_FOLDER|LAB.zip [-o PROJECT.mar] [--force-lab] [--force]\n\n\
+                     A Kathará lab as a Marionnet project: every device a machine, every collision\n\
+                     domain a cable or a hub, the lab's files and scripts run at boot as Kathará runs\n\
+                     them. What does not translate is listed, never dropped silently.\n\n\
+                     \x20 -o PROJECT.mar  where to write it (default: the lab's name, here)\n\
+                     \x20 --force-lab     a lab without lab.conf: one device per folder (kathara lstart -F)\n\
+                     \x20 --force         replace PROJECT.mar if it exists\n\n\
+                     Images: kathara/base, frr and core run on the Debian trixie guest, kathara/quagga\n\
+                     on guignol; ~/.config/marionnet/kathara-images.conf (lines `image = epithet`)\n\
+                     chooses otherwise."
+                );
+                return 0;
+            }
+            x if !x.starts_with('-') && src.is_none() => src = Some(PathBuf::from(x)),
+            x => {
+                eprintln!("marionnet import-kathara: unknown argument `{x}`\n{USAGE}");
+                return 2;
+            }
+        }
+    }
+    let Some(src) = src else {
+        eprintln!("marionnet import-kathara: which lab?\n{USAGE}");
+        return 2;
+    };
+    let out = out.unwrap_or_else(|| {
+        let stem = src
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "lab".into());
+        PathBuf::from(format!("{stem}.mar"))
+    });
+    let out = std::path::absolute(&out).unwrap_or(out);
+    if out.exists() {
+        if !force {
+            eprintln!(
+                "marionnet import-kathara: {} exists (--force replaces it)",
+                out.display()
+            );
+            return 1;
+        }
+        let _ = std::fs::remove_file(&out);
+    }
+    match marionnet_core::kathara::import::import(&src, &out, &opts) {
+        Ok(report) => {
+            print!("{}", report.text());
+            println!("Project: {}", out.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("marionnet import-kathara: {e}");
+            1
+        }
     }
 }
 

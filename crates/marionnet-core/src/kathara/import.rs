@@ -1,0 +1,833 @@
+// Importing a Kathará lab: from the lab read by `kathara::load` to an ordinary .mar project.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The result is a plain v3 project, which the original Marionnet opens and runs as well: every
+// device becomes a machine, every collision domain a cable (two members) or a hub (the
+// default collision domain of Kathará 3.9.0 is a VDE switch in hub mode: measured), the
+// lab's files and scripts travel inside each machine's startup script (kathara::script).
+// Everything is done with the verbs of the control channel, so that the core checks every
+// step as it checks a user's, and nothing new enters the model.
+//
+// What does not translate is never dropped silently: it is in the report, with the device,
+// the option and why (Translated, Approximated, Unsupported).
+
+use super::script;
+use super::Lab;
+use crate::inventory::Inventory;
+use crate::model::Kind;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Translated,
+    Approximated,
+    Unsupported,
+}
+
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub level: Level,
+    pub device: Option<String>,
+    pub what: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Report {
+    pub lab: String,
+    pub items: Vec<Item>,
+    /// Kathará name -> project name, where they differ
+    pub renamed: Vec<(String, String)>,
+}
+
+impl Report {
+    fn add(&mut self, level: Level, device: Option<&str>, what: &str, detail: impl Into<String>) {
+        self.items.push(Item {
+            level,
+            device: device.map(String::from),
+            what: what.into(),
+            detail: detail.into(),
+        });
+    }
+    pub fn count(&self, level: Level) -> usize {
+        self.items.iter().filter(|i| i.level == level).count()
+    }
+    /// The report as JSON (the control channel's reply, the tests).
+    pub fn json(&self) -> serde_json::Value {
+        let level = |l: Level| match l {
+            Level::Translated => "translated",
+            Level::Approximated => "approximated",
+            Level::Unsupported => "unsupported",
+        };
+        serde_json::json!({
+            "lab": self.lab,
+            "renamed": self.renamed.iter().map(|(k, m)| serde_json::json!({"kathara": k, "machine": m})).collect::<Vec<_>>(),
+            "items": self.items.iter().map(|i| serde_json::json!({
+                "level": level(i.level), "device": i.device, "what": i.what, "detail": i.detail,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// The report as text, for a person.
+    pub fn text(&self) -> String {
+        let mut out = format!("Kathará lab \"{}\" imported.\n", self.lab);
+        for (k, m) in &self.renamed {
+            out.push_str(&format!("  renamed: device {k} is the machine {m}\n"));
+        }
+        for level in [Level::Approximated, Level::Unsupported] {
+            let items: Vec<&Item> = self.items.iter().filter(|i| i.level == level).collect();
+            if items.is_empty() {
+                continue;
+            }
+            out.push_str(match level {
+                Level::Approximated => "Approximated:\n",
+                _ => "Not supported (left out):\n",
+            });
+            for i in items {
+                let who = i
+                    .device
+                    .as_deref()
+                    .map(|d| format!("{d}: "))
+                    .unwrap_or_default();
+                out.push_str(&format!("  - {who}{}: {}\n", i.what, i.detail));
+            }
+        }
+        out.push_str(&format!(
+            "{} translated, {} approximated, {} not supported.\n",
+            self.count(Level::Translated),
+            self.count(Level::Approximated),
+            self.count(Level::Unsupported)
+        ));
+        out
+    }
+}
+
+/// The images of Kathará and the guest filesystems of Marionnet that stand for them: by a
+/// word of the filesystem's name, looked up in the installed inventory. A user's table
+/// (`~/.config/marionnet/kathara-images.conf`, lines `image = epithet`) comes first.
+const DEFAULT_IMAGES: &[(&str, &str)] = &[
+    ("kathara/base", "trixie"),
+    ("kathara/frr", "trixie"),
+    ("kathara/core", "trixie"),
+    ("kathara/bind", "trixie"),
+    ("kathara/quagga", "guignol"),
+];
+/// Images that need what no Marionnet guest has (a P4 switch, an OpenFlow controller...).
+const UNSUPPORTED_IMAGES: &[&str] = &["kathara/p4", "kathara/sdn", "kathara/pox", "kathara/ryu"];
+
+/// The most interfaces a Marionnet machine has (Kind::port_bounds).
+const MAX_INTERFACES: usize = 8;
+/// A hub's ports.
+const HUB_PORTS_MAX: usize = 16;
+/// The files of one device, compressed, beyond which the import stops: they travel inside
+/// the project's startup script, which the original's editor shows.
+pub const PAYLOAD_MAX: usize = 1024 * 1024;
+
+#[derive(Debug, Default, Clone)]
+pub struct Options {
+    /// `kathara lstart -F`: the devices from the folders when there is no lab.conf
+    pub force_lab: bool,
+    /// image -> epithet, before the defaults
+    pub images: Vec<(String, String)>,
+}
+
+/// What to do to build the project.
+#[derive(Debug, Default)]
+pub struct Plan {
+    pub verbs: Vec<String>,
+    /// (machine, startup script)
+    pub scripts: Vec<(String, String)>,
+    pub report: Report,
+}
+
+/// Names valid for Marionnet (ocaml::identifierp) and unique in the project.
+#[derive(Default)]
+struct Names(Vec<String>);
+
+impl Names {
+    fn take(&mut self, wanted: &str) -> String {
+        let mut base: String = wanted
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if !base.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            base = format!("k{base}");
+        }
+        let mut name = base.clone();
+        let mut n = 2;
+        while self.0.contains(&name) {
+            name = format!("{base}_{n}");
+            n += 1;
+        }
+        self.0.push(name.clone());
+        name
+    }
+}
+
+/// `mem` of Kathará (a number and b, k, m or g) in MiB.
+fn mem_mib(v: &str) -> Option<i64> {
+    let v = v.trim().to_ascii_lowercase();
+    let (num, unit) = v.split_at(v.find(|c: char| !c.is_ascii_digit()).unwrap_or(v.len()));
+    let n: i64 = num.parse().ok()?;
+    let bytes = match unit {
+        "b" | "" => n,
+        "k" => n * 1024,
+        "m" => n * 1024 * 1024,
+        "g" => n * 1024 * 1024 * 1024,
+        _ => return None,
+    };
+    Some((bytes + 1024 * 1024 - 1) / (1024 * 1024))
+}
+
+/// The epithet of the installed filesystem standing for `image`.
+fn epithet_for(image: &str, inv: &Inventory, opts: &Options) -> Option<String> {
+    let image = image.split('@').next().unwrap_or(image);
+    let image = image.rsplit_once(':').map(|(i, _)| i).unwrap_or(image);
+    if let Some((_, e)) = opts.images.iter().find(|(i, _)| i == image) {
+        return inv
+            .machine
+            .filesystems
+            .iter()
+            .any(|f| &f.epithet == e)
+            .then(|| e.clone());
+    }
+    let word = DEFAULT_IMAGES
+        .iter()
+        .find(|(i, _)| *i == image)
+        .map(|(_, w)| *w)?;
+    let mut found: Vec<&String> = inv
+        .machine
+        .filesystems
+        .iter()
+        .map(|f| &f.epithet)
+        .filter(|e| e.contains(word))
+        .collect();
+    found.sort();
+    found.last().map(|e| e.to_string())
+}
+
+/// The user's image table, if any.
+pub fn user_images() -> Vec<(String, String)> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return vec![];
+    };
+    let cfg = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(home).join(".config"));
+    std::fs::read_to_string(cfg.join("marionnet/kathara-images.conf"))
+        .map(|t| {
+            t.lines()
+                .filter(|l| !l.trim().starts_with('#'))
+                .filter_map(|l| l.split_once('='))
+                .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The files of one device, as a base64 tar.gz: its folder, its scripts, shared's.
+fn payload(
+    lab_dir: &Path,
+    key: &str,
+    name_in_lab: &str,
+    report: &mut Report,
+) -> Result<(String, bool), String> {
+    let mut members: Vec<String> = vec![];
+    for f in [
+        key.to_string(),
+        format!("{key}.startup"),
+        format!("{key}.shutdown"),
+        "shared.startup".into(),
+        "shared.shutdown".into(),
+        "shared".into(),
+    ] {
+        if lab_dir.join(&f).exists() {
+            members.push(f);
+        }
+    }
+    let has_hosts = lab_dir.join(key).join("etc/hosts").is_file();
+    if members.is_empty() {
+        return Ok((String::new(), has_hosts));
+    }
+    let out = std::process::Command::new("tar")
+        .arg("czf")
+        .arg("-")
+        .arg("-C")
+        .arg(lab_dir)
+        .args([
+            "--exclude=*.pcap",
+            "--exclude=*.pcapng",
+            "--owner=0",
+            "--group=0",
+        ])
+        .args(&members)
+        .output()
+        .map_err(|e| format!("cannot run tar: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cannot pack the files of {name_in_lab}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    if out.stdout.len() > PAYLOAD_MAX {
+        return Err(format!(
+            "the files of {name_in_lab} weigh {} KiB compressed, more than the {} KiB a startup \
+             script can carry",
+            out.stdout.len() / 1024,
+            PAYLOAD_MAX / 1024
+        ));
+    }
+    if members.iter().any(|m| m == "shared") {
+        report.add(
+            Level::Approximated,
+            Some(name_in_lab),
+            "shared/",
+            "copied into /shared of each device at boot: not a folder they share while running",
+        );
+    }
+    use base64::Engine;
+    Ok((
+        base64::engine::general_purpose::STANDARD.encode(&out.stdout),
+        has_hosts,
+    ))
+}
+
+/// The plan of the project for `lab` (read from `lab_dir`).
+pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Result<Plan, String> {
+    let lab_name = lab.name.clone().unwrap_or_else(|| {
+        std::fs::canonicalize(lab_dir)
+            .ok()
+            .and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| "lab".into())
+    });
+    let mut p = Plan {
+        report: Report {
+            lab: lab_name.clone(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut names = Names::default();
+    let fallback = inv.machine.default_filesystem.clone();
+
+    // devices first: their names are the ones a student types
+    let mut machine_of: Vec<(String, String)> = vec![];
+    for (key, d) in &lab.devices.0 {
+        let n = names.take(&d.name);
+        if n != d.name {
+            p.report.renamed.push((d.name.clone(), n.clone()));
+        }
+        machine_of.push((key.clone(), n));
+    }
+    let machine = |key: &str| -> &str {
+        machine_of
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, m)| m.as_str())
+            .unwrap()
+    };
+
+    let bridged: Vec<&String> = lab
+        .devices
+        .0
+        .iter()
+        .filter(|(_, d)| d.meta.other.get("bridged") == Some(&serde_json::Value::Bool(true)))
+        .map(|(k, _)| k)
+        .collect();
+
+    for (key, d) in &lab.devices.0 {
+        let m = machine(key);
+        let is_bridged = bridged.contains(&key);
+        let ports = d.interfaces.len() + usize::from(is_bridged);
+        if ports > MAX_INTERFACES {
+            return Err(format!(
+                "device {} has {ports} interfaces: a Marionnet machine has at most \
+                 {MAX_INTERFACES}",
+                d.name
+            ));
+        }
+        // image and memory
+        let image = d
+            .meta
+            .other
+            .get("image")
+            .and_then(|v| v.as_str())
+            .unwrap_or("kathara/base");
+        if UNSUPPORTED_IMAGES.iter().any(|u| image.starts_with(u)) {
+            return Err(format!(
+                "device {} runs {image}, which needs what no Marionnet guest has",
+                d.name
+            ));
+        }
+        let epithet = match epithet_for(image, inv, opts) {
+            Some(e) => {
+                p.report.add(
+                    Level::Translated,
+                    Some(&d.name),
+                    "image",
+                    format!("{image} -> {e}"),
+                );
+                Some(e)
+            }
+            None => {
+                p.report.add(
+                    Level::Approximated,
+                    Some(&d.name),
+                    "image",
+                    format!(
+                        "no installed guest stands for {image}: the default one ({})",
+                        fallback.as_deref().unwrap_or("none installed")
+                    ),
+                );
+                fallback.clone()
+            }
+        };
+        let suggested = epithet
+            .as_deref()
+            .and_then(|e| inv.machine.memory_suggested_of(e))
+            .unwrap_or(0);
+        let mem = match d.meta.other.get("mem").and_then(|v| v.as_str()) {
+            None => None,
+            Some(v) => match mem_mib(v) {
+                Some(x) if x >= suggested.max(8) && x <= 1024 => Some(x),
+                Some(x) => {
+                    let y = x.clamp(suggested.max(8), 1024);
+                    p.report.add(
+                        Level::Approximated,
+                        Some(&d.name),
+                        "mem",
+                        format!("{v} ({x} MiB) is {y} MiB: a guest boots with 8 to 1024 MiB, this image with at least {suggested}"),
+                    );
+                    Some(y)
+                }
+                None => {
+                    p.report.add(
+                        Level::Unsupported,
+                        Some(&d.name),
+                        "mem",
+                        format!("`{v}` is not a size: the default memory"),
+                    );
+                    None
+                }
+            },
+        };
+        let mut v = format!("add machine {m} --ports={}", ports.max(1));
+        if let Some(x) = mem {
+            v.push_str(&format!(" --memory={x}"));
+        }
+        p.verbs.push(v);
+        if let Some(e) = &epithet {
+            p.verbs.push(format!("set {m} distrib {e}"));
+            if let Some(k) = inv.machine.default_kernel_of(e) {
+                p.verbs.push(format!("set {m} kernel {k}"));
+            }
+        }
+        for i in &d.interfaces {
+            if let Some(mac) = &i.mac {
+                p.verbs.push(format!(
+                    "ifconfig-set {m} eth{} mac-address {}",
+                    i.num,
+                    mac.to_ascii_lowercase()
+                ));
+            }
+        }
+        // what the startup script carries, and what it cannot
+        for (k, v) in &d.meta.other.0 {
+            let v = v
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| v.to_string());
+            match k.as_str() {
+                "image" | "mem" | "bridged" | "ipv6" => {}
+                "cpus" | "shell" | "num_terms" | "entrypoint" | "args" | "privileged" => {
+                    p.report.add(
+                        Level::Unsupported,
+                        Some(&d.name),
+                        k,
+                        format!("`{v}`: no Marionnet equivalent"),
+                    )
+                }
+                _ => p.report.add(
+                    Level::Unsupported,
+                    Some(&d.name),
+                    k,
+                    format!("`{v}`: an option Kathará keeps but does not use"),
+                ),
+            }
+        }
+        for (what, n) in [
+            ("port", d.meta.ports.len()),
+            ("ulimit", d.meta.ulimits.0.len()),
+            ("volume", d.meta.volumes.0.len()),
+        ] {
+            if n > 0 {
+                p.report.add(
+                    Level::Unsupported,
+                    Some(&d.name),
+                    what,
+                    "no Marionnet equivalent",
+                );
+            }
+        }
+        if !d.meta.envs.0.is_empty() {
+            p.report.add(
+                Level::Approximated,
+                Some(&d.name),
+                "env",
+                "exported to the lab's scripts and written to /etc/environment",
+            );
+        }
+        let (payload, has_hosts) = payload(lab_dir, key, &d.name, &mut p.report)?;
+        let ipv6 = d
+            .meta
+            .other
+            .get("ipv6")
+            .and_then(|v| v.as_str())
+            .and_then(|v| super::py::strtobool(v).ok())
+            .unwrap_or(false);
+        let dev = script::Device {
+            kathara_name: &d.name,
+            lab_name: &lab_name,
+            interfaces: d.interfaces.len(),
+            bridged: is_bridged.then_some(d.interfaces.len()),
+            ipv6,
+            sysctls: d
+                .meta
+                .sysctls
+                .0
+                .iter()
+                .map(|(k, v)| {
+                    format!(
+                        "{k}={}",
+                        v.as_str()
+                            .map(String::from)
+                            .unwrap_or_else(|| v.to_string())
+                    )
+                })
+                .collect(),
+            envs: d.meta.envs.0.clone(),
+            exec_commands: d.meta.exec_commands.clone(),
+            payload_base64: payload,
+            has_hosts,
+        };
+        p.scripts.push((m.to_string(), script::rc_script(&dev)));
+    }
+
+    // the collision domains: a cable for two members, a hub otherwise
+    let mut cable = 0;
+    let mut next_cable = |names: &mut Names| {
+        cable += 1;
+        names.take(&format!("c{cable}"))
+    };
+    for (_, cd) in &lab.collision_domains.0 {
+        let ends: Vec<(String, String)> = lab
+            .devices
+            .0
+            .iter()
+            .flat_map(|(key, d)| {
+                d.interfaces
+                    .iter()
+                    .filter(|i| i.cd == cd.name)
+                    .map(move |i| (machine(key).to_string(), format!("eth{}", i.num)))
+            })
+            .collect();
+        let hub_wanted = cd.ctype.as_deref() == Some("hub") || ends.len() != 2;
+        match cd.ctype.as_deref() {
+            Some("bridge") => p.report.add(
+                Level::Approximated,
+                None,
+                &format!("collision domain {}", cd.name),
+                "type bridge (a learning Linux bridge) becomes a hub, which floods",
+            ),
+            _ => p.report.add(
+                Level::Translated,
+                None,
+                &format!("collision domain {}", cd.name),
+                if hub_wanted { "a hub" } else { "a cable" },
+            ),
+        }
+        if cd.ageing_time.is_some() || cd.group_fwd_mask.is_some() {
+            p.report.add(
+                Level::Unsupported,
+                None,
+                &format!("collision domain {}", cd.name),
+                "ageing_time and group_fwd_mask: no Marionnet equivalent",
+            );
+        }
+        if !cd.external.is_empty() {
+            p.report.add(
+                Level::Unsupported,
+                None,
+                &format!("collision domain {}", cd.name),
+                "external host interfaces (lab.ext / lab.links): left out",
+            );
+        }
+        if !hub_wanted {
+            let c = next_cable(&mut names);
+            // two machines: the same polarity (MDI), so a crossover cable
+            p.verbs.push(format!(
+                "connect {c} {}:{} {}:{} --crossover",
+                ends[0].0, ends[0].1, ends[1].0, ends[1].1
+            ));
+            continue;
+        }
+        // hubs in a chain: each holds up to 14 members, its last port leads to the next one
+        let base = names.take(&format!("cd_{}", cd.name));
+        let per_hub = HUB_PORTS_MAX - 2;
+        let chunks: Vec<&[(String, String)]> = if ends.is_empty() {
+            vec![&[]]
+        } else {
+            ends.chunks(per_hub).collect()
+        };
+        let mut prev: Option<String> = None;
+        for (k, chunk) in chunks.iter().enumerate() {
+            let h = if k == 0 {
+                base.clone()
+            } else {
+                names.take(&format!("{base}_{}", k + 1))
+            };
+            let chained = k + 1 < chunks.len();
+            let ports = if chained || prev.is_some() {
+                HUB_PORTS_MAX
+            } else {
+                chunk.len().max(Kind::Hub.port_bounds().0 as usize)
+            };
+            p.verbs.push(format!("add hub {h} --ports={ports}"));
+            for (j, (m, port)) in chunk.iter().enumerate() {
+                let c = next_cable(&mut names);
+                p.verbs
+                    .push(format!("connect {c} {m}:{port} {h}:port{}", j + 1));
+            }
+            if let Some(ph) = &prev {
+                // two hubs: the same polarity (MDI-X), so a crossover cable
+                let c = next_cable(&mut names);
+                p.verbs.push(format!(
+                    "connect {c} {ph}:port{HUB_PORTS_MAX} {h}:port{} --crossover",
+                    HUB_PORTS_MAX - 1
+                ));
+            }
+            prev = Some(h);
+        }
+    }
+
+    // the bridged devices share one world gateway, as they share Docker's network in Kathará
+    if !bridged.is_empty() {
+        if bridged.len() > HUB_PORTS_MAX {
+            return Err(format!(
+                "{} bridged devices: a world gateway has {HUB_PORTS_MAX} ports",
+                bridged.len()
+            ));
+        }
+        let g = names.take("kathara_bridged");
+        p.verbs.push(format!(
+            "add world_gateway {g} --ports={}",
+            bridged
+                .len()
+                .clamp(Kind::WorldGateway.port_bounds().0 as usize, HUB_PORTS_MAX)
+        ));
+        for (j, key) in bridged.iter().enumerate() {
+            let d = lab.devices.get(key).unwrap();
+            let c = next_cable(&mut names);
+            p.verbs.push(format!(
+                "connect {c} {}:eth{} {g}:port{}",
+                machine(key),
+                d.interfaces.len(),
+                j + 1
+            ));
+        }
+        p.report.add(
+            Level::Approximated,
+            None,
+            "bridged",
+            "the devices reach the host's network through a world gateway (its own addresses and \
+             DHCP), not Docker's",
+        );
+    }
+
+    if lab.dependencies.as_ref().is_some_and(|d| !d.is_empty()) {
+        p.report.add(
+            Level::Approximated,
+            None,
+            "lab.dep",
+            "the boot order is not enforced: the devices start together",
+        );
+    }
+    Ok(p)
+}
+
+/// Build the project `out` (an absolute .mar path) on `server`, from `plan`. `work` holds
+/// the script files the `rc-set` verbs read.
+pub fn run(
+    server: &crate::control::Server,
+    plan: &Plan,
+    out: &Path,
+    work: &Path,
+    readme: &str,
+) -> Result<(), String> {
+    let call = |line: &str| -> Result<(), String> {
+        let (r, _) = server.dispatch(line);
+        if r.is_ok() {
+            Ok(())
+        } else {
+            let v = r.to_value();
+            Err(format!(
+                "`{line}`: {}",
+                v.get("detail")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("refused")
+            ))
+        }
+    };
+    std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
+    call(&format!("new {}", out.display()))?;
+    let result = (|| {
+        for v in &plan.verbs {
+            call(v)?;
+        }
+        for (m, text) in &plan.scripts {
+            let f = work.join(format!("{m}.rc"));
+            std::fs::write(&f, text).map_err(|e| e.to_string())?;
+            call(&format!("rc-set {m} --from={} --enable", f.display()))?;
+        }
+        let doc = work.join("kathara-lab.txt");
+        std::fs::write(&doc, readme).map_err(|e| e.to_string())?;
+        let mut st = server.lock();
+        crate::api::import_document(&mut st, &doc);
+        drop(st);
+        call("save")
+    })();
+    let _ = server.dispatch("close --no-save");
+    result
+}
+
+/// The lab's folder: `src` itself, or the one folder holding a lab.conf inside a .zip (the
+/// official labs are distributed so), unpacked under `scratch`.
+pub fn lab_folder(src: &Path, scratch: &Path) -> Result<PathBuf, String> {
+    if src.is_dir() {
+        return Ok(src.to_path_buf());
+    }
+    let is_zip = src
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if !is_zip {
+        return Err(format!(
+            "{} is neither a lab's folder nor a .zip of one",
+            src.display()
+        ));
+    }
+    let dest = scratch.join("unzipped");
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    let out = std::process::Command::new("unzip")
+        .arg("-q")
+        .arg(src)
+        .arg("-d")
+        .arg(&dest)
+        .output()
+        .map_err(|e| format!("cannot run unzip (install it to import a .zip): {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "cannot unpack {}: {}",
+            src.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let mut found = vec![];
+    let mut stack = vec![dest];
+    while let Some(d) = stack.pop() {
+        if d.join("lab.conf").is_file() {
+            found.push(d.clone());
+        }
+        if let Ok(rd) = std::fs::read_dir(&d) {
+            for e in rd.flatten() {
+                let n = e.file_name();
+                if e.path().is_dir() && n != "__MACOSX" && !n.to_string_lossy().starts_with('.') {
+                    stack.push(e.path());
+                }
+            }
+        }
+    }
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(format!("{} holds no lab.conf", src.display())),
+        n => Err(format!(
+            "{} holds {n} labs: unpack it and import the folder of one",
+            src.display()
+        )),
+    }
+}
+
+/// Import the lab in `src` (a folder, or a .zip of one) as the project `out` (absolute).
+pub fn import(src: &Path, out: &Path, opts: &Options) -> Result<Report, String> {
+    if !out.is_absolute() {
+        return Err(format!("{} is not an absolute path", out.display()));
+    }
+    let scratch = std::env::temp_dir().join(format!("marionnet-kathara-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let dir = lab_folder(src, &scratch)?;
+        let loaded = super::load(&dir, opts.force_lab);
+        let lab = loaded.lab.map_err(|e| {
+            format!(
+                "Kathará would refuse this lab too ({}): {}",
+                e.class, e.message
+            )
+        })?;
+        let inv = std::sync::Arc::new(Inventory::discover());
+        let plan = plan(&lab, &dir, &inv, opts)?;
+        let mut readme = plan.report.text();
+        readme.push_str("\nFrom the lab's lab.conf:\n");
+        for (k, v) in [
+            ("description", &lab.description),
+            ("version", &lab.version),
+            ("author", &lab.author),
+            ("email", &lab.email),
+            ("web", &lab.web),
+        ] {
+            if let Some(v) = v {
+                readme.push_str(&format!("  {k}: {v}\n"));
+            }
+        }
+        for w in &loaded.warnings {
+            readme.push_str(&format!("  Kathará's warning: {w}\n"));
+        }
+        let server = crate::control::Server::new(crate::project::State::new(inv))
+            .map_err(|e| format!("cannot start a session: {e}"))?;
+        run(&server, &plan, out, &scratch.join("scripts"), &readme)?;
+        Ok(plan.report)
+    })();
+    let _ = std::fs::remove_dir_all(&scratch);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_made_valid_and_unique() {
+        let mut n = Names::default();
+        assert_eq!(n.take("pc1"), "pc1");
+        assert_eq!(n.take("1r"), "k1r");
+        assert_eq!(n.take("_y"), "k_y");
+        assert_eq!(n.take("pc1"), "pc1_2");
+        assert_eq!(n.take("cd_città"), "cd_citt_");
+    }
+
+    #[test]
+    fn memory_sizes() {
+        assert_eq!(mem_mib("128m"), Some(128));
+        assert_eq!(mem_mib("1g"), Some(1024));
+        assert_eq!(mem_mib("1536k"), Some(2));
+        assert_eq!(mem_mib("x"), None);
+        assert_eq!(mem_mib("12t"), None);
+    }
+}
