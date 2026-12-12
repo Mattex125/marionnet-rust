@@ -670,6 +670,8 @@ pub fn run(
     out: &Path,
     work: &Path,
     readme: &str,
+    new_line: &str,
+    keep_open: bool,
 ) -> Result<(), String> {
     let call = |line: &str| -> Result<(), String> {
         let (r, _) = server.dispatch(line);
@@ -686,7 +688,8 @@ pub fn run(
         }
     };
     std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
-    call(&format!("new {}", out.display()))?;
+    let _ = out;
+    call(new_line)?;
     let result = (|| {
         for v in &plan.verbs {
             call(v)?;
@@ -703,7 +706,9 @@ pub fn run(
         drop(st);
         call("save")
     })();
-    let _ = server.dispatch("close --no-save");
+    if !keep_open || result.is_err() {
+        let _ = server.dispatch("close --no-save");
+    }
     result
 }
 
@@ -764,14 +769,48 @@ pub fn lab_folder(src: &Path, scratch: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Import the lab in `src` (a folder, or a .zip of one) as the project `out` (absolute).
+/// Import the lab in `src` (a folder, or a .zip of one) as the project `out` (absolute), in a
+/// session of its own (the command line).
 pub fn import(src: &Path, out: &Path, opts: &Options) -> Result<Report, String> {
     if !out.is_absolute() {
         return Err(format!("{} is not an absolute path", out.display()));
     }
-    let scratch = std::env::temp_dir().join(format!("marionnet-kathara-{}", std::process::id()));
+    let inv = std::sync::Arc::new(Inventory::discover());
+    let server = crate::control::Server::new(crate::project::State::new(inv.clone()))
+        .map_err(|e| format!("cannot start a session: {e}"))?;
+    import_into(
+        &server,
+        &inv,
+        src,
+        out,
+        opts,
+        &format!("new {}", out.display()),
+        false,
+    )
+}
+
+/// Import into `server`: `new_line` is the `new` request that starts the project (with the
+/// policy for the project open before); with `keep_open` the imported project stays open (the
+/// control verb `import-kathara`), else it is closed once saved. A failed import leaves no
+/// project open and no `out` behind (unless `out` was there before).
+pub fn import_into(
+    server: &crate::control::Server,
+    inv: &std::sync::Arc<Inventory>,
+    src: &Path,
+    out: &Path,
+    opts: &Options,
+    new_line: &str,
+    keep_open: bool,
+) -> Result<Report, String> {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let scratch = std::env::temp_dir().join(format!(
+        "marionnet-kathara-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+    let existed = out.exists();
     let result = (|| {
         let dir = lab_folder(src, &scratch)?;
         let loaded = super::load(&dir, opts.force_lab);
@@ -781,8 +820,7 @@ pub fn import(src: &Path, out: &Path, opts: &Options) -> Result<Report, String> 
                 e.class, e.message
             )
         })?;
-        let inv = std::sync::Arc::new(Inventory::discover());
-        let plan = plan(&lab, &dir, &inv, opts)?;
+        let plan = plan(&lab, &dir, inv, opts)?;
         let mut readme = plan.report.text();
         readme.push_str("\nFrom the lab's lab.conf:\n");
         for (k, v) in [
@@ -799,12 +837,21 @@ pub fn import(src: &Path, out: &Path, opts: &Options) -> Result<Report, String> 
         for w in &loaded.warnings {
             readme.push_str(&format!("  Kathará's warning: {w}\n"));
         }
-        let server = crate::control::Server::new(crate::project::State::new(inv))
-            .map_err(|e| format!("cannot start a session: {e}"))?;
-        run(&server, &plan, out, &scratch.join("scripts"), &readme)?;
+        run(
+            server,
+            &plan,
+            out,
+            &scratch.join("scripts"),
+            &readme,
+            new_line,
+            keep_open,
+        )?;
         Ok(plan.report)
     })();
     let _ = std::fs::remove_dir_all(&scratch);
+    if result.is_err() && !existed {
+        let _ = std::fs::remove_file(out);
+    }
     result
 }
 

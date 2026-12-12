@@ -29,6 +29,27 @@ pub enum J {
     O(Vec<(String, J)>),
 }
 
+impl J {
+    fn from_value(v: &serde_json::Value) -> J {
+        use serde_json::Value as V;
+        match v {
+            V::Null => J::Null,
+            V::Bool(b) => J::B(*b),
+            V::Number(n) => n
+                .as_i64()
+                .map(J::I)
+                .unwrap_or_else(|| J::F(n.as_f64().unwrap_or(0.0))),
+            V::String(s) => J::S(s.clone()),
+            V::Array(a) => J::L(a.iter().map(J::from_value).collect()),
+            V::Object(o) => J::O(
+                o.iter()
+                    .map(|(k, v)| (k.clone(), J::from_value(v)))
+                    .collect(),
+            ),
+        }
+    }
+}
+
 fn js(s: impl Into<String>) -> J {
     J::S(s.into())
 }
@@ -230,6 +251,8 @@ fn arities() -> Vec<(&'static str, Arity)> {
         ("wait", ar(1, 1, false, "wait <component> (--state=on|off|sleeping | --ready) [--timeout=<s>]")),
         ("wait-all", ar(0, 0, false, "wait-all --state=on|off|sleeping [--timeout=<s>]")),
         ("quit", ar(0, 0, false, "quit")),
+        // extensions of the port (the original's 44 above stay as they are: COMPATIBILITY.md)
+        ("import-kathara", ar(2, 2, false, "import-kathara <lab folder|lab .zip> <absolute path of the new .mar> [--force-lab] [--force] [--save|--no-save]")),
     ];
     for t in TRANSITIONS {
         let s: &'static str = Box::leak(format!("{t} <component>").into_boxed_str());
@@ -543,6 +566,30 @@ impl Server {
                         self.cmd_new(policy, &r.arg(0), timeout)
                     }
                 }
+            },
+            "import-kathara" => match r.opts.iter().find(|(k, _)| {
+                !["timeout", "force-lab", "force", "save", "no-save"].contains(&k.as_str())
+            }) {
+                Some((k, _)) => bad(format!(
+                    "no option --{k} here; syntax: {}",
+                    syntax_of("import-kathara")
+                )),
+                None => match (r.has("save"), r.has("no-save")) {
+                    (true, true) => bad("--save and --no-save cannot be given together"),
+                    (sv, ns) => self.cmd_import_kathara(
+                        &r.arg(0),
+                        &r.arg(1),
+                        r.has("force-lab"),
+                        r.has("force"),
+                        if sv {
+                            " --save"
+                        } else if ns {
+                            " --no-save"
+                        } else {
+                            ""
+                        },
+                    ),
+                },
             },
             "save" => self.cmd_save(None),
             "save-as" => self.cmd_save(Some(r.arg(0))),
@@ -1881,6 +1928,67 @@ impl Server {
             "waited" => J::F(now() - t0),
             "notifications" => jnotifications(&st.notes.since(since)),
         ])
+    }
+
+    /// Import a Kathará lab (its folder, or a .zip of one) as the new project `out`, saved and
+    /// left open, as after `new`; `policy` (`""`, `" --save"`, `" --no-save"`) leaves the open
+    /// project as `new` does. `out` is replaced if it exists. The verb `import-kathara` and the
+    /// window's File menu.
+    pub fn import_kathara(
+        &self,
+        src: &Path,
+        out: &Path,
+        force_lab: bool,
+        policy: &str,
+    ) -> Result<crate::kathara::import::Report, String> {
+        let inv = self.st().inv.clone();
+        let opts = crate::kathara::import::Options {
+            force_lab,
+            images: crate::kathara::import::user_images(),
+        };
+        crate::kathara::import::import_into(
+            self,
+            &inv,
+            src,
+            out,
+            &opts,
+            &format!("new {}{policy}", out.display()),
+            true,
+        )
+    }
+
+    /// `import-kathara`: see [`Server::import_kathara`]; the reply carries the import report.
+    fn cmd_import_kathara(
+        &self,
+        src: &str,
+        out: &str,
+        force_lab: bool,
+        force: bool,
+        policy: &str,
+    ) -> Reply {
+        for p in [src, out] {
+            if !p.starts_with('/') {
+                return bad(format!("an absolute path is required (got {})", q(p)));
+            }
+        }
+        if !Path::new(src).exists() {
+            return bad(format!("no such file or folder: {}", q(src)));
+        }
+        if Path::new(out).exists() && !force {
+            return bad(format!("{} exists: --force replaces it", q(out)));
+        }
+        match self.import_kathara(Path::new(src), Path::new(out), force_lab, policy) {
+            Err(e) => err("import_failed", e),
+            Ok(report) => {
+                let st = self.st();
+                ok(fields![
+                    "file" => js(out),
+                    "nodes" => J::I(st.net.nodes.len() as i64),
+                    "runnable" => J::B(st.runnable()),
+                    "report" => J::from_value(&report.json()),
+                ])
+            }
+        }
     }
 
     fn cmd_save(&self, filename: Option<String>) -> Reply {

@@ -33,7 +33,7 @@ libs=$(cd "$stage/shlibs" && dpkg-shlibdeps -O \
 # 32-bit program, and apt leaves a recommendation out when it would have to upgrade an
 # installed package for it (seen on Ubuntu 26.04: libc6-i386 2.43-2ubuntu2.8 wants libc6
 # of the same version, the system had 2.43-2ubuntu2.7, and the routers could not start)
-runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, bash, curl, ca-certificates, xz-utils, libc6-i386"
+runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, bash, curl, ca-certificates, xz-utils, libc6-i386, tar, gzip, unzip"
 size=$(du -sk "$stage/root" | cut -f1)
 mkdir -p "$stage/root/DEBIAN"
 cat > "$stage/root/DEBIAN/control" <<CONTROL

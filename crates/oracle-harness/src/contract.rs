@@ -53,6 +53,38 @@ pub fn is_native(id: &str) -> bool {
     NATIVE_CASES.contains(&id)
 }
 
+/// Control verbs the port adds to the original's 44. The contract keeps the original's
+/// vocabulary unchanged and lets new verbs be added: where a reply lists every verb (`help`,
+/// the `unknown_command` detail), these are taken out before the comparison, so the original's
+/// part of the list must still be identical.
+pub const EXTENSION_VERBS: &[&str] = &["import-kathara"];
+
+/// Take the extension verbs out of a control reply (see [`EXTENSION_VERBS`]).
+pub fn strip_extension_verbs(reply: &mut Value) {
+    if let Some(cmds) = reply.get_mut("commands").and_then(Value::as_array_mut) {
+        let before = cmds.len();
+        cmds.retain(|c| {
+            !c.get("verb")
+                .and_then(Value::as_str)
+                .is_some_and(|v| EXTENSION_VERBS.contains(&v))
+        });
+        let removed = (before - cmds.len()) as i64;
+        if let Some(n) = reply.get("count").and_then(Value::as_i64) {
+            reply["count"] = Value::from(n - removed);
+        }
+    }
+    if let Some(d) = reply.get("detail").and_then(Value::as_str) {
+        if let Some(i) = d.find("known commands: ") {
+            let (head, list) = d.split_at(i + "known commands: ".len());
+            let kept: Vec<&str> = list
+                .split(", ")
+                .filter(|v| !EXTENSION_VERBS.contains(v))
+                .collect();
+            reply["detail"] = Value::from(format!("{head}{}", kept.join(", ")));
+        }
+    }
+}
+
 /// One declared difference from the original.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]

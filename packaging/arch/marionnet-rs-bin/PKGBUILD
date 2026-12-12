@@ -11,7 +11,8 @@ arch=('x86_64')
 url="https://github.com/Mattex125/marionnet-rust"
 license=('GPL-2.0-or-later')
 depends=('gtk4' 'libadwaita' 'gtksourceview5' 'cairo' 'pango' 'glib2'
-         'vde2' 'xterm' 'graphviz' 'inetutils' 'iproute2' 'sudo' 'bash' 'curl' 'ca-certificates' 'xz')
+         'vde2' 'xterm' 'graphviz' 'inetutils' 'iproute2' 'sudo' 'bash' 'curl' 'ca-certificates' 'xz'
+         'tar' 'gzip' 'unzip')
 optdepends=('lib32-glibc: the 32-bit kernels of the router images (enable [multilib])'
             'dnsmasq: DHCP on the NAT bridge'
             'iptables: the NAT bridge')

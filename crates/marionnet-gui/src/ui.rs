@@ -294,6 +294,7 @@ impl Ui {
         let s1 = gio::Menu::new();
         s1.append(Some("New…"), Some("win.new"));
         s1.append(Some("Open…"), Some("win.open"));
+        s1.append(Some("Import Kathará Lab…"), Some("win.import-kathara"));
         let s2 = gio::Menu::new();
         s2.append(Some("Save"), Some("win.save"));
         s2.append(Some("Save As…"), Some("win.save-as"));
@@ -910,6 +911,11 @@ impl Ui {
                 }
             });
         });
+        add("import-kathara", None, false, |ui, _| {
+            glib::spawn_future_local(async move {
+                ui.import_kathara().await;
+            });
+        });
         add("open-at", string, false, |ui, p| {
             glib::spawn_future_local(async move {
                 if let Some(p) = p {
@@ -1112,6 +1118,94 @@ impl Ui {
         }
         let r = self.link.request(format!("open {}", path.display())).await;
         self.report(&r);
+    }
+
+    /// File → Import Kathará Lab: the lab (a folder or a .zip), the project to make of it, then
+    /// the import report before the project is shown.
+    pub async fn import_kathara(&self) {
+        let d = adw::AlertDialog::new(
+            Some("Import a Kathará lab"),
+            Some(
+                "The lab becomes a new Marionnet project: each device a machine, the collision \
+                 domains cables and hubs, the lab's files and startup scripts run by each \
+                 machine at boot. Is the lab a folder or a .zip?",
+            ),
+        );
+        d.add_responses(&[
+            ("cancel", "Cancel"),
+            ("zip", ".zip…"),
+            ("folder", "Folder…"),
+        ]);
+        d.set_response_appearance("folder", adw::ResponseAppearance::Suggested);
+        d.set_default_response(Some("folder"));
+        d.set_close_response("cancel");
+        let kind = self.ask(d).await;
+        let fd = gtk::FileDialog::builder()
+            .title("Kathará Lab")
+            .modal(true)
+            .build();
+        let src = match kind.as_str() {
+            "folder" => fd.select_folder_future(Some(&self.window)).await,
+            "zip" => {
+                let filter = gtk::FileFilter::new();
+                filter.set_name(Some("Kathará labs (.zip)"));
+                filter.add_pattern("*.zip");
+                let filters = gio::ListStore::new::<gtk::FileFilter>();
+                filters.append(&filter);
+                fd.set_filters(Some(&filters));
+                fd.open_future(Some(&self.window)).await
+            }
+            _ => return,
+        };
+        let Some(src) = src.ok().and_then(|f| f.path()) else {
+            return;
+        };
+        let stem = src
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "lab".into());
+        let Some(out) = self
+            .choose_path("Save the Imported Project", &format!("{stem}.mar"), "mar")
+            .await
+        else {
+            return;
+        };
+        let Some(policy) = self.leave_policy().await else {
+            return;
+        };
+        let (s2, o2) = (src.clone(), out.clone());
+        let r = self
+            .link
+            .with_server(move |s| {
+                s.import_kathara(&s2, &o2, false, policy)
+                    .map(|rep| rep.text())
+            })
+            .await;
+        match r {
+            Some(Ok(text)) => {
+                let d = adw::AlertDialog::new(Some("Kathará lab imported"), None);
+                let label = gtk::Label::builder()
+                    .label(format!("{text}Project: {}", out.display()))
+                    .xalign(0.0)
+                    .wrap(true)
+                    .selectable(true)
+                    .build();
+                let sw = gtk::ScrolledWindow::builder()
+                    .child(&label)
+                    .min_content_height(240)
+                    .min_content_width(520)
+                    .build();
+                d.set_extra_child(Some(&sw));
+                d.add_responses(&[("ok", "OK")]);
+                let _ = self.ask(d).await;
+            }
+            Some(Err(e)) => {
+                let d = adw::AlertDialog::new(Some("The lab was not imported"), Some(&e));
+                d.add_responses(&[("ok", "OK")]);
+                let _ = self.ask(d).await;
+            }
+            None => self.toast("the core is gone"),
+        }
     }
 
     pub async fn save_as(&self, path: &Path) {

@@ -1606,7 +1606,8 @@ fn l1_18(ctx: &mut Ctx) -> R {
     let mut out = vec![];
     let mut n = normalizer(&s);
     for r in &reqs {
-        let rep = s.ctl(r)?;
+        let mut rep = s.ctl(r)?;
+        crate::contract::strip_extension_verbs(&mut rep.json);
         out.push(n.json(&json!({"request": r, "reply": rep.json})));
     }
     ensure!(s.is_alive(), "the session died during the contract run");

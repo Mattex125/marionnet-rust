@@ -115,6 +115,7 @@ pub fn package(f: Family, what: &str) -> &'static str {
         ("curl", _) => "curl",
         ("xz", Family::Debian) => "xz-utils",
         ("xz", _) => "xz",
+        ("unzip", _) => "unzip",
         _ => "",
     }
 }
@@ -213,6 +214,12 @@ fn programs() -> Vec<(&'static str, Vec<String>, Level, &'static str)> {
             Level::Warn,
             "no tap: the guests cannot reach the host, no NAT or LAN bridge",
         ),
+        (
+            "unzip",
+            vec!["unzip".into()],
+            Level::Warn,
+            "a Kathará lab's .zip cannot be imported (its unpacked folder still can)",
+        ),
     ]
 }
 
@@ -276,6 +283,7 @@ fn progs_label(what: &str) -> &str {
         "dot" => "Graphviz (automatic layout)",
         "ip" => "iproute2 (taps)",
         "sudo" => "sudo (privileged helpers)",
+        "unzip" => "unzip (Kathará .zip labs)",
         _ => what,
     }
 }
