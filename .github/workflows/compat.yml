@@ -234,15 +234,17 @@ jobs:
           # the drift run plays the contract cases only, and only against the original
           if [[ $DRIFT == true && $BACKEND != oracle ]]; then echo "drift: oracle only"; exit 0; fi
           rounds=1; [[ $LEVEL == L3 ]] && rounds=2
-          levels=$LEVEL
-          # with L1, the Kathará import on the port and the GUI: its projects opened by the
-          # original (K2-03 needs it, so it runs here and not in the k1 job)
+          rc=0
+          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" "$LEVEL" "$rounds" || rc=1
+          # after L1, the Kathará import on the port and the GUI, with its projects opened by
+          # the original (K2-03 needs it, so it runs here and not in the k1 job). Apart from
+          # L1, so that no two sessions of the original overlap across the two levels
           if [[ $LEVEL == L1 && $BACKEND != oracle && $DRIFT != true ]]; then
-            levels=L1,K2
             eval "$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache" | sed 's/^/export /')"
+            sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" \
+              MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh "$BACKEND" K2 || rc=1
           fi
-          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" MRN_KATHARA_PYTHON="${MRN_KATHARA_PYTHON:-}" \
-            MRN_KATHARA_LABS="${MRN_KATHARA_LABS:-}" bash ci/suite.sh "$BACKEND" "$levels" "$rounds"
+          exit $rc
       - name: The original's own differences, as a warning
         if: matrix.backend == 'oracle' && steps.suite.outcome == 'failure'
         env:
