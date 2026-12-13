@@ -280,9 +280,6 @@ jobs:
           - { name: "K4 (try 2)", levels: K4, filter: "K4-" }
           - { name: "K4 (try 3)", levels: K4, filter: "K4-" }
     name: kathara-live (${{ matrix.name }})
-    # K4 has not run yet on a runner (trixie cannot start on this repository's development
-    # host): until it has been green once, its failures warn instead of blocking
-    continue-on-error: ${{ matrix.levels == 'K4' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
