@@ -38,6 +38,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # the caches of the original and of the images are gigabytes, restored by up to nine jobs
+  # at once: a download that stalls is given up after 4 minutes (not 10), and restored again
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: "4"
 
 jobs:
   # Is there anything to check beyond the documents, and is this a heavy tier?
@@ -196,13 +199,29 @@ jobs:
         with:
           name: bin
           path: bin
-      - uses: actions/cache/restore@v4
+      - id: oracle1
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/oracle.tar.zst
+          key: ${{ needs.oracle.outputs.key }}
+      - name: Restore again (a stalled download times out)
+        if: steps.oracle1.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
           fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
+      - id: images1
+        uses: actions/cache/restore@v4
+        continue-on-error: true
         if: matrix.level == 'L3'
+        with:
+          path: ${{ runner.temp }}/images.tar.zst
+          key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
+      - name: Restore again (a stalled download times out)
+        if: steps.images1.outputs.cache-hit != 'true' && matrix.level == 'L3'
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
@@ -286,12 +305,28 @@ jobs:
         with:
           name: bin
           path: bin
-      - uses: actions/cache/restore@v4
+      - id: oracle2
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/oracle.tar.zst
+          key: ${{ needs.oracle.outputs.key }}
+      - name: Restore again (a stalled download times out)
+        if: steps.oracle2.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
           fail-on-cache-miss: true
-      - uses: actions/cache/restore@v4
+      - id: images2
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/images.tar.zst
+          key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
+      - name: Restore again (a stalled download times out)
+        if: steps.images2.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
