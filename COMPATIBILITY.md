@@ -114,8 +114,14 @@ left out. Declared:
 |---|---|---|
 | D-01, D-02 | K3-12 (BGP multi-homed stub) | A router's best BGP path has a next hop reachable only through another BGP route: Debian's Quagga keeps it and installs nothing, guignol's falls back to the eBGP path, so two routers reach one more address in Marionnet |
 
-Two official labs are left out of the comparison: the BGP transit labs that redistribute BGP
-into RIP. The "nondeterministic" one shows, by design, a choice that changes from one start to
+Marionnet's UML kernels (6.12.95, both builds) lack some of what Kathará's containers get from
+the host's kernel: multipath routing, IP-in-IP and GRE tunnels, VXLAN, policy routing
+(`ip rule`). Multipath only changes which next hop carries the traffic (above); for the others,
+the import's report names every device whose scripts use them, and those commands fail.
+
+Three official labs are left out of the comparison. One builds its BGP sessions over IP-in-IP
+tunnels, which the guests cannot create. The other two are the BGP transit labs that
+redistribute BGP into RIP. The "nondeterministic" one shows, by design, a choice that changes from one start to
 the next; on the "deterministic" one Kathará also gave different routes on two starts, and
 where its starts agree two routers reach one more address in Marionnet, a difference not yet
 explained.

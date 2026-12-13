@@ -300,6 +300,48 @@ fn payload(
     ))
 }
 
+/// What a device's commands need of the kernel that Marionnet's UML kernels (6.12.95, i386
+/// and x86_64) are built without: (what, the missing option).
+fn kernel_needs(commands: &[String]) -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![];
+    let any = |f: &dyn Fn(&[&str]) -> bool| {
+        commands.iter().any(|c| {
+            let t: Vec<&str> = c.split_whitespace().collect();
+            f(&t)
+        })
+    };
+    let after = |t: &[&str], k: &str| -> Option<String> {
+        t.iter()
+            .position(|x| *x == k)
+            .and_then(|i| t.get(i + 1))
+            .map(|x| x.to_ascii_lowercase())
+    };
+    let is_ip = |t: &[&str]| t.first().is_some_and(|c| *c == "ip" || c.ends_with("/ip"));
+    if any(&|t| {
+        is_ip(t)
+            && (after(t, "mode").is_some_and(|m| ["ipip", "gre", "ip6ip6"].contains(&m.as_str()))
+                || after(t, "type")
+                    .is_some_and(|m| ["ipip", "gre", "gretap", "erspan"].contains(&m.as_str())))
+    }) {
+        out.push((
+            "IP-in-IP or GRE tunnels",
+            "CONFIG_NET_IPIP, CONFIG_NET_IPGRE",
+        ));
+    }
+    if any(&|t| is_ip(t) && after(t, "type").is_some_and(|m| m == "vxlan")) {
+        out.push(("VXLAN", "CONFIG_VXLAN"));
+    }
+    if any(&|t| {
+        is_ip(t) && t.contains(&"route") && t.iter().filter(|x| **x == "nexthop").count() > 1
+    }) {
+        out.push(("multipath routes", "CONFIG_IP_ROUTE_MULTIPATH"));
+    }
+    if any(&|t| is_ip(t) && t.get(1).is_some_and(|x| *x == "rule")) {
+        out.push(("policy routing (ip rule)", "CONFIG_IP_MULTIPLE_TABLES"));
+    }
+    out
+}
+
 /// The plan of the project for `lab` (read from `lab_dir`).
 pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Result<Plan, String> {
     let lab_name = lab.name.clone().unwrap_or_else(|| {
@@ -518,6 +560,24 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
                      (Quagga started as Debian does, from /etc/quagga/daemons; other services \
                      by their /etc/init.d script)",
                     epithet.as_deref().unwrap_or("this guest")
+                ),
+            );
+        }
+        // what the lab's commands ask of the kernel, and Marionnet's UML kernels lack
+        let commands: Vec<String> = scripts
+            .lines()
+            .chain(d.meta.exec_commands.iter().map(String::as_str))
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.starts_with('#'))
+            .collect();
+        for (what, missing) in kernel_needs(&commands) {
+            p.report.add(
+                Level::Unsupported,
+                Some(&d.name),
+                "kernel",
+                format!(
+                    "the lab's scripts use {what}, which the kernel of Marionnet's guests does \
+                     not have ({missing}): those commands fail"
                 ),
             );
         }
@@ -903,6 +963,38 @@ pub fn import_into(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_guests_kernel_lacks_is_found_in_the_commands() {
+        let c = |v: &[&str]| -> Vec<&'static str> {
+            kernel_needs(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+                .into_iter()
+                .map(|(w, _)| w)
+                .collect()
+        };
+        assert_eq!(
+            c(&["ip tunnel add r1r2 mode ipip remote 2.2.2.2 local 1.1.1.1 ttl 10"]),
+            ["IP-in-IP or GRE tunnels"]
+        );
+        assert_eq!(
+            c(&["ip link add vx0 type vxlan id 10 dstport 4789"]),
+            ["VXLAN"]
+        );
+        assert_eq!(
+            c(&["ip route add 10.0.0.0/8 nexthop via 1.1.1.1 nexthop via 2.2.2.2"]),
+            ["multipath routes"]
+        );
+        assert_eq!(
+            c(&["ip rule add from 10.0.0.0/8 table 10"]),
+            ["policy routing (ip rule)"]
+        );
+        assert!(c(&[
+            "ip tunnel add t0 mode sit remote 1.1.1.1",
+            "ip route add default via 10.0.0.1",
+            "ip address add 10.0.0.2/24 dev eth0"
+        ])
+        .is_empty());
+    }
 
     #[test]
     fn names_are_made_valid_and_unique() {

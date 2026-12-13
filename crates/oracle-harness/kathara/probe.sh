@@ -10,6 +10,9 @@ echo "### hostname"; hostname
 echo "### addr"; ip -4 -o addr show 2>/dev/null
 echo "### link"; ip -o link show 2>/dev/null
 echo "### route"; ip -4 route show 2>/dev/null
+# FRR installs its routes on nexthop objects (`nhid N`), whose next hops `ip route` does not
+# print on a kernel without multipath routing (Marionnet's): the objects themselves
+echo "### nexthop"; ip nexthop show 2>/dev/null
 echo "### sysctl"
 for k in net.ipv4.ip_forward net.ipv4.conf.all.rp_filter net.ipv4.conf.default.rp_filter \
          net.ipv4.icmp_ratelimit $(echo "$extra" | tr ',' ' ' | sed 's/^none$//'); do

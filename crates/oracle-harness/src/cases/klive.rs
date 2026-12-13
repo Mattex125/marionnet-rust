@@ -281,10 +281,61 @@ fn iface_of(line: &str) -> Option<String> {
     Some(name.split('@').next()?.to_string())
 }
 
+/// The next hops of the nexthop objects (`ip nexthop show`): id -> next hops. A group lists
+/// its members' ids (`group 11/12`, or `group 11,1/12,1` with weights).
+fn nexthop_objects(lines: &[String]) -> BTreeMap<String, Vec<String>> {
+    let mut single: BTreeMap<String, String> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for line in lines {
+        let t: Vec<&str> = line.split_whitespace().collect();
+        let after = |k: &str| {
+            t.iter()
+                .position(|x| *x == k)
+                .and_then(|i| t.get(i + 1))
+                .copied()
+        };
+        let Some(id) = after("id") else { continue };
+        if let Some(g) = after("group") {
+            let members = g
+                .split('/')
+                .map(|m| m.split(',').next().unwrap_or(m).to_string())
+                .collect();
+            groups.insert(id.to_string(), members);
+        } else if let Some(dev) = after("dev") {
+            let hop = match after("via") {
+                Some(via) => format!("via {via} dev {dev}"),
+                None => format!("dev {dev}"),
+            };
+            single.insert(id.to_string(), hop);
+        }
+    }
+    let mut out: BTreeMap<String, Vec<String>> = single
+        .iter()
+        .map(|(k, v)| (k.clone(), vec![v.clone()]))
+        .collect();
+    for (id, members) in groups {
+        let hops: Vec<String> = members
+            .iter()
+            .filter_map(|m| single.get(m).cloned())
+            .collect();
+        if hops.len() == members.len() {
+            out.insert(id, hops);
+        }
+    }
+    out
+}
+
+/// A route whose next hops are a nexthop object that could not be read.
+const UNREAD_GROUP: &str = "(nexthop group)";
+
 /// The routes of `ip -4 route show`, as compared: destination, then each next hop (gateway,
-/// interface; several for a multipath route, whose next hops follow on lines of their own);
-/// and whether a routing daemon made it. Metrics and the rest are left out.
-fn routes(lines: &[String]) -> Vec<(String, Vec<String>, bool)> {
+/// interface; several for a multipath route, whose next hops follow on lines of their own, or
+/// come from its nexthop object); and whether a routing daemon made it. Metrics and the rest
+/// are left out.
+fn routes(
+    lines: &[String],
+    objects: &BTreeMap<String, Vec<String>>,
+) -> Vec<(String, Vec<String>, bool)> {
     let mut out: Vec<(String, Vec<String>, bool)> = vec![];
     for line in lines {
         let t: Vec<&str> = line.split_whitespace().collect();
@@ -301,12 +352,23 @@ fn routes(lines: &[String]) -> Vec<(String, Vec<String>, bool)> {
         });
         if *first == "nexthop" {
             if let (Some(last), Some(h)) = (out.last_mut(), hop) {
-                last.1.push(h);
+                last.1.retain(|x| x != UNREAD_GROUP);
+                if !last.1.contains(&h) {
+                    last.1.push(h);
+                }
             }
             continue;
         }
         let dynamic = after("proto").is_some_and(|p| DYNAMIC_PROTOS.contains(&p));
-        out.push((first.to_string(), hop.into_iter().collect(), dynamic));
+        let hops = match (hop, after("nhid")) {
+            (Some(h), _) => vec![h],
+            (None, Some(id)) => objects
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| vec![UNREAD_GROUP.to_string()]),
+            (None, None) => vec![],
+        };
+        out.push((first.to_string(), hops, dynamic));
     }
     out
 }
@@ -350,14 +412,16 @@ fn normalize(text: &str, ifaces: &[String], all_routes: bool) -> Value {
             a.sort_by(|x, y| x.as_str().cmp(&y.as_str()));
         }
     }
-    let routes: BTreeSet<String> = routes(&get("route"))
+    let objects = nexthop_objects(&get("nexthop"));
+    let routes: BTreeSet<String> = routes(&get("route"), &objects)
         .into_iter()
         .filter(|(_, hops, dynamic)| {
             (all_routes || !dynamic)
                 && hops.iter().any(|h| {
-                    ifaces
-                        .iter()
-                        .any(|i| h.split_whitespace().last() == Some(i))
+                    h == UNREAD_GROUP
+                        || ifaces
+                            .iter()
+                            .any(|i| h.split_whitespace().last() == Some(i))
                 })
         })
         .map(|(dst, mut hops, _)| {
@@ -517,6 +581,11 @@ enum Source {
 
 /// Labs a case leaves out of the comparison, each with its reason.
 const OUT_OF_REACH: &[(&str, &str)] = &[
+    (
+        "main-labs/interdomain-routing/quagga/bgp-transit-as/kathara-lab_bgp-transit-as-tunnel-ipip",
+        "its BGP runs over IP-in-IP tunnels, which Marionnet's UML kernels do not have \
+         (CONFIG_NET_IPIP; the import's report says so): the tunnels are never created",
+    ),
     (
         "main-labs/interdomain-routing/quagga/bgp-transit-as/kathara-lab_bgp-transit-as-redistribute-bgp-deterministic",
         "Kathará itself gave different routes on two starts of it (measured on 12 December 2026), \
@@ -947,6 +1016,33 @@ cases! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routes_on_nexthop_objects_are_read_through_them() {
+        let text = "### route\n10.0.1.0/24 nhid 18 proto ospf metric 20 \n\
+                    100.0.0.0/30 nhid 10 via 10.0.0.1 dev eth0 proto ospf metric 20 \n\
+                    10.0.3.0/24 nhid 99 proto ospf metric 20 \n\
+                    ### nexthop\nid 10 via 10.0.0.1 dev eth0 scope link proto zebra \n\
+                    id 11 via 10.0.0.2 dev eth0 scope link proto zebra \n\
+                    id 12 via 10.0.2.2 dev eth1 scope link proto zebra \n\
+                    id 18 group 11/12 proto zebra \n### end\n";
+        let two = vec!["eth0".to_string(), "eth1".to_string()];
+        assert_eq!(
+            normalize(text, &two, true)["routes"],
+            json!([
+                "10.0.1.0/24 via 10.0.0.2 dev eth0 + via 10.0.2.2 dev eth1",
+                "10.0.3.0/24 (nexthop group)",
+                "100.0.0.0/30 via 10.0.0.1 dev eth0"
+            ])
+        );
+        // Kathará's way: the group's next hops printed under the route
+        let kathara = "### route\n10.0.1.0/24 nhid 23 proto ospf metric 20 \n\
+                       \tnexthop via 10.0.0.2 dev eth0 weight 1 \n\tnexthop via 10.0.2.2 dev eth1 weight 1 \n### end\n";
+        assert_eq!(
+            normalize(kathara, &two, true)["routes"],
+            json!(["10.0.1.0/24 via 10.0.0.2 dev eth0 + via 10.0.2.2 dev eth1"])
+        );
+    }
 
     #[test]
     fn a_route_kathara_chooses_differently_is_left_out() {
