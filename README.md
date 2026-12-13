@@ -2,15 +2,26 @@
 
 # Marionnet
 
-**A virtual network laboratory.** Draw a network of Linux machines, routers, switches, hubs
-and cables, press *Start All*, and it runs: every machine is a real Linux system (User-Mode
-Linux) with its own console, every cable a link whose loss, delay and errors you can set. It
-is made for learning networking: addressing, routing, VLANs, NAT, services, failures.
+**A universal network laboratory: one simulator for the labs of Marionnet and of Kathará.**
+Draw a network of Linux machines, routers, switches, hubs and cables, or open a lab someone
+already wrote for either tool, press *Start All*, and it runs: every machine is a real Linux
+system (User-Mode Linux) with its own console, every cable a link whose loss, delay and errors
+you can set. It is made for learning networking: addressing, routing, VLANs, NAT, services,
+failures.
 
-This is a Rust port of [Marionnet](https://www.marionnet.org), easy to install on a modern
-Linux, with a new GTK 4 interface. Projects (`.mar`) open in both, including the ones saved
-by older Marionnet versions (1.x), and the original's guest images, scripts and control
-protocol are used unchanged.
+It reads both formats:
+
+- **[Marionnet](https://www.marionnet.org) projects** (`.mar`), natively. This is a Rust port of
+  Marionnet, easy to install on a modern Linux, with a new GTK 4 interface. Projects open in
+  both, including the ones saved by older Marionnet versions (1.x), and the original's guest
+  images, scripts and control protocol are used unchanged.
+- **[Kathará](https://www.kathara.org) labs** (a folder with its `lab.conf`, or the `.zip` the
+  official labs come in), imported into a project: each device becomes a machine, each
+  collision domain a cable or a hub, and the lab's files and startup scripts run at boot as
+  Kathará runs them. No Docker needed. See [Kathará labs](#kathará-labs).
+
+Both are held to their original: the CI checks this program against the real Marionnet and
+against Kathará itself, on their own labs ([COMPATIBILITY.md](COMPATIBILITY.md)).
 
 ![A small lab running: two subnets, a router and a way out to the Internet](assets/screenshots/running.png)
 
@@ -27,6 +38,7 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
 - [Install](#install)
 - [Guest images: what the machines boot](#guest-images-what-the-machines-boot)
 - [How it is used](#how-it-is-used)
+- [Kathará labs](#kathará-labs)
 - [When something does not work](#when-something-does-not-work)
 - [Repository layout](#repository-layout)
 - [Roadmap](#roadmap)
@@ -46,6 +58,8 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
   templates of components to reuse across projects.
 - **Breaking on purpose**: loss, duplication, flipped bits and delay on any card or cable.
 - **Snapshots**: every machine's disk keeps its states; start again from any of them.
+- **Kathará labs**: imported from their folder or `.zip`, with a report of what was translated,
+  approximated or left out.
 - **Exam mode**, a scriptable control socket (the original's protocol, so existing lab
   scripts keep working), and light or dark style as your desktop is.
 
@@ -279,6 +293,47 @@ those versions cannot read, so save under another name to keep the original.
 The [user guide](USER-GUIDE.md) tells the rest: projects, snapshots, templates, exam mode,
 keyboard shortcuts, scripting the lab through its control socket.
 
+## Kathará labs
+
+A [Kathará](https://www.kathara.org) lab (a folder with a `lab.conf`, its devices' folders and
+`.startup` scripts) becomes an ordinary Marionnet project. In the window: **File → Import
+Kathará Lab…**, then the folder or the `.zip`, then where to save the project. In a terminal:
+
+```bash
+marionnet import-kathara kathara-lab_ospf.zip -o ospf.mar
+```
+
+The official labs ([Kathara-Labs](https://github.com/KatharaFramework/Kathara-Labs)) import as
+they are distributed, `.zip` included. What happens:
+
+| In the Kathará lab | In the project |
+|---|---|
+| a device | a machine with as many cards: `kathara/quagga` on guignol, the routers' system (Quagga is there), `kathara/base`, `core`, `frr`, `bind`, `apache` on Debian trixie (FRR, Bind, Apache are there) |
+| a collision domain | a cable between two devices, a hub for more (chained past 14) |
+| `CD/MAC`, `mem`, `sysctl`, `env`, `exec`, `ipv6` | the card's MAC, the memory, and the startup script |
+| the device's folder, `shared/`, `.startup`, `.shutdown` | carried in the machine's startup script and run at boot in Kathará's order, with its logs and its `/tmp/EOS`; the `.shutdown` scripts run on *Stop* |
+| `systemctl start quagga` on an image without systemd | answered as Debian does: the daemons marked in `/etc/quagga/daemons` |
+| `bridged=true` | a world gateway (the way out to the Internet, DHCP) |
+| `LAB_DESCRIPTION`, `LAB_AUTHOR`... | the project's document, with the import's report |
+
+The **report**, printed and kept in the project, lists everything as *translated*,
+*approximated* or *not supported*: nothing is dropped silently. The import refuses, with the
+reason, a lab Kathará itself refuses, a device with more than 8 interfaces, and images no guest
+can stand for (P4, SDN controllers). What the guests' kernels lack is named per device: tunnels
+(IP-in-IP, GRE), VXLAN, multipath routes, `ip rule`. A device's other images can be pointed at
+an installed one in `~/.config/marionnet/kathara-images.conf`, one `image = distribution` per
+line (for example `kathara/mytools = debian-trixie-16341`).
+
+The project is a normal `.mar`: it opens in the original Marionnet too. Scripts can import
+through the control socket (`import-kathara <lab> <project.mar>`).
+
+How close it comes is measured, not promised: the CI reads every official lab with Kathará's
+own parser and ours (identical on all of them and on thousands of generated ones), then starts
+28 labs (27 official ones and one of ours) in Kathará and in Marionnet and compares every
+device: addresses, routes, the files that landed, the daemons running, and a ping from every
+device to every address. The few differences that remain come from the guests' routing
+daemons and kernels, and are listed in [COMPATIBILITY.md](COMPATIBILITY.md).
+
 ## When something does not work
 
 ```bash
@@ -301,16 +356,16 @@ in the window: main menu, **System Check**.
 
 | Path | What is there |
 |---|---|
-| `crates/marionnet-core/` | the engine, without any GUI: the network model, the `.mar` projects (and the formats of Marionnet 1.x), the processes of a simulation (UML, VDE), the control socket, `doctor`; also the headless server `marionnet-rs` |
+| `crates/marionnet-core/` | the engine, without any GUI: the network model, the `.mar` projects (and the formats of Marionnet 1.x), the Kathará lab reader and import (`kathara/`), the processes of a simulation (UML, VDE), the control socket, `doctor`; also the headless server `marionnet-rs` |
 | `crates/marionnet-gui/` | the application `marionnet`: the GTK 4 / libadwaita window, the canvas, the inspector and the tables; its `doctor` and `images` commands; GUI tests under Xvfb |
-| `crates/oracle-harness/` | the differential test suite (`mrn-suite`) that compares the port with the original Marionnet: cases, goldens, fixtures |
+| `crates/oracle-harness/` | the differential test suite (`mrn-suite`) that compares the port with the original Marionnet and the Kathará import with Kathará: cases, goldens, fixtures |
 | `host/` | the original Marionnet's privileged helpers and image installer, unmodified (provenance and digests in `host/README.md`) |
 | `scripts/` | `install.sh` (installs a build), `marionnet_telnet.sh` (the routers' terminals) |
 | `packaging/` | the `.deb`, the tarball, the Arch PKGBUILDs, the `slirpvde` build, and the install test run in containers |
 | `data/` | the desktop entry, the `.mar` file type, the icons |
 | `assets/` | the README's pictures |
 | `oracle/` | how to build the original Marionnet used as the test oracle |
-| `.github/workflows/` | CI (lint, tests, the suite's first level, the GUI) and packages (build, install checks on four distributions, releases) |
+| `.github/workflows/` | CI (lint, tests, the suite's first level, the GUI), compatibility (against the original Marionnet and against Kathará, see [COMPATIBILITY.md](COMPATIBILITY.md)) and packages (build, install checks on four distributions, releases) |
 
 Building, testing and releasing are described in [DEVELOPMENT.md](DEVELOPMENT.md).
 
@@ -322,10 +377,12 @@ Building, testing and releasing are described in [DEVELOPMENT.md](DEVELOPMENT.md
 - A ready virtual machine (Debian 13 with everything installed) for older Linux, Windows and
   Intel Macs, if it is needed.
 - The packages in the AUR, and an APT repository if a lab asks for one.
+- Perhaps the other way round: a project saved as a Kathará lab.
 
 ## Licence and credits
 
 GPL-2.0-or-later (see `LICENSE` and `NOTICE`). Marionnet is by Jean-Vincent Loddo, Luca Saiu
 and the Marionnet contributors; this port reuses its privileged helpers, its image installer
-and its guest images unchanged. The icon is an illustration by Mattex125 (CC-BY-SA 4.0, see
+and its guest images unchanged. Kathará is by the Kathará team (Roma Tre University); no part of
+it is in this repository: the tests fetch it, and its labs, at pinned versions. The icon is an illustration by Mattex125 (CC-BY-SA 4.0, see
 `NOTICE`), with Tux after Larry Ewing.
