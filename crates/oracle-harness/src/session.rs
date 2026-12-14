@@ -371,10 +371,23 @@ impl Session {
     pub fn ok(&self, line: &str) -> Result<Reply, String> {
         self.client.ok(line).map_err(|e| self.whose(e))
     }
-    /// A transport failure names the backend of the session: a case may drive both.
+    /// A transport failure names the backend of the session (a case may drive both), says
+    /// whether its process still runs, and gives the end of its stderr: why it stopped.
     fn whose(&self, e: String) -> String {
         if e.starts_with("no reply") || e.contains("connection") {
-            format!("[{} session] {e}", self.backend.name())
+            let state = if pid_alive(self.pid) {
+                "still running"
+            } else {
+                "gone"
+            };
+            let stderr = fs::read_to_string(self.dir.join("session.stderr")).unwrap_or_default();
+            let lines: Vec<&str> = stderr.lines().collect();
+            let tail = lines[lines.len().saturating_sub(12)..].join("\n    ");
+            format!(
+                "[{} session] {e} (its process is {state}; the end of its stderr:\n    {})",
+                self.backend.name(),
+                if tail.is_empty() { "(empty)" } else { &tail }
+            )
         } else {
             e
         }

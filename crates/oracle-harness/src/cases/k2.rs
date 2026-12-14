@@ -759,6 +759,25 @@ fn k2_01(ctx: &mut Ctx) -> R {
     r
 }
 
+/// The project `p` as the original sees it, opened in its session `o` (as `name`).
+fn original_view(o: &Session, p: &Path, name: &str) -> Result<Value, Fault> {
+    let copy = super::common::copy_into(o, p, name)?;
+    let r = o.ctl(&format!("open {} --timeout=60", copy.display()))?;
+    if !r.ok() {
+        return fail(format!("refused by the original: {}", r.raw));
+    }
+    // the original's GTK thread can stall on a big project (as the suite's retry knows)
+    let v = snapshot(o).or_else(|e| match e {
+        Fault::Fail(m) if m.contains("the GTK main thread did not answer within") => {
+            std::thread::sleep(Duration::from_secs(5));
+            snapshot(o)
+        }
+        e => Err(e),
+    })?;
+    o.ok("close --no-save")?;
+    Ok(v)
+}
+
 fn corpus() -> Result<Vec<Lab>, Fault> {
     let Some(labs) = k1::corpus() else {
         return skip("Kathara-Labs not fetched: MRN_KATHARA_LABS (ci/fetch-kathara.sh)");
@@ -798,10 +817,10 @@ fn k2_03(ctx: &mut Ctx) -> R {
         goldens_checked: 0,
         diverged: vec![],
     };
-    let o = oracle_ctx.launch_default()?;
+    let mut o = oracle_ctx.launch_default()?;
     let mut problems = vec![];
     for p in &projects {
-        let copy = super::common::copy_into(&o, p, &p.file_name().unwrap().to_string_lossy())?;
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
         let r = s.ctl(&format!("open {} --timeout=60", p.display()))?;
         if !r.ok() {
             problems.push(format!("{}: reopened by the port: {}", p.display(), r.raw));
@@ -809,35 +828,29 @@ fn k2_03(ctx: &mut Ctx) -> R {
         }
         let ours = snapshot(&s)?;
         s.ok("close --no-save")?;
-        let r = o.ctl(&format!("open {} --timeout=60", copy.display()))?;
-        if !r.ok() {
-            problems.push(format!(
-                "{}: refused by the original: {}",
-                p.display(),
-                r.raw
-            ));
-            continue;
-        }
-        // the original's GTK thread can stall on a big project (as the suite's retry knows)
-        let theirs = match snapshot(&o).or_else(|e| match e {
-            Fault::Fail(m) if m.contains("the GTK main thread did not answer within") => {
-                std::thread::sleep(Duration::from_secs(5));
-                snapshot(&o)
+        // the original's view; if its session dies on the way (a crash of the original, rare
+        // and not reproduced), the project is opened once more in a new session, and the
+        // crash, with the end of its stderr, stays in the case's notes
+        let mut theirs = original_view(&o, p, &name);
+        if let Err(Fault::Fail(m)) = &theirs {
+            if m.contains("[oracle session]") {
+                ctx.note(format!(
+                    "{name}: the original stopped once, opened again in a new session: {m}"
+                ));
+                o = oracle_ctx.launch_default()?;
+                theirs = original_view(&o, p, &name);
             }
-            e => Err(e),
-        }) {
+        }
+        let theirs = match theirs {
             Ok(v) => v,
             Err(e) => {
-                problems.push(format!(
-                    "{}: the original, once it opened the project ({}), stopped answering: {}",
-                    p.display(),
-                    r.raw,
-                    fault_text(e)
-                ));
-                break;
+                problems.push(format!("{}: {}", p.display(), fault_text(e)));
+                if !o.is_alive() {
+                    break;
+                }
+                continue;
             }
         };
-        o.ok("close --no-save")?;
         if ours != theirs {
             problems.push(format!(
                 "{}: the original sees another project:\n{}",
