@@ -172,19 +172,21 @@ jobs:
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
+          lookup-only: true
       - uses: actions/cache/restore@v6
         if: steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
-          fail-on-cache-miss: true
       - name: Fetch the images (cache miss only)
         if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          ORACLE_COMMIT_INPUT: ${{ needs.plan.outputs.oracle_commit }}
         run: |
-          zstd -dc "$RUNNER_TEMP/oracle.tar.zst" | sudo tar -C / -xf -
-          sudo bash ci/fetch-images.sh
-          sudo tar -C / --sparse -cf - opt/oracle/images | zstd -T0 -q -o "$RUNNER_TEMP/images.tar.zst"
-          ls -lh "$RUNNER_TEMP/images.tar.zst"
+          [[ -z $ORACLE_COMMIT_INPUT ]] || export ORACLE_COMMIT=$ORACLE_COMMIT_INPUT
+          bash ci/ensure-tarball.sh oracle
+          bash ci/ensure-tarball.sh images
 
   contract:
     needs: [plan, build, oracle, images]
@@ -211,10 +213,10 @@ jobs:
       - name: Restore again (a stalled download times out)
         if: steps.oracle1.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
-          fail-on-cache-miss: true
       - id: images1
         uses: actions/cache/restore@v6
         continue-on-error: true
@@ -225,10 +227,18 @@ jobs:
       - name: Restore again (a stalled download times out)
         if: steps.images1.outputs.cache-hit != 'true' && matrix.level == 'L3'
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
-          fail-on-cache-miss: true
+      - name: What the cache did not give back, from the source
+        env:
+          ORACLE_COMMIT_INPUT: ${{ needs.plan.outputs.oracle_commit }}
+          WANT_IMAGES: ${{ matrix.level == 'L3' }}
+        run: |
+          [[ -z $ORACLE_COMMIT_INPUT ]] || export ORACLE_COMMIT=$ORACLE_COMMIT_INPUT
+          bash ci/ensure-tarball.sh oracle
+          [[ $WANT_IMAGES != true ]] || bash ci/ensure-tarball.sh images
       - name: The original, its gates and the run user
         env:
           ORACLE_COMMIT_INPUT: ${{ needs.plan.outputs.oracle_commit }}
@@ -320,10 +330,10 @@ jobs:
       - name: Restore again (a stalled download times out)
         if: steps.oracle2.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
-          fail-on-cache-miss: true
       - id: images2
         uses: actions/cache/restore@v6
         continue-on-error: true
@@ -333,10 +343,18 @@ jobs:
       - name: Restore again (a stalled download times out)
         if: steps.images2.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v6
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
-          fail-on-cache-miss: true
+      - name: What the cache did not give back, from the source
+        env:
+          ORACLE_COMMIT_INPUT: ${{ needs.plan.outputs.oracle_commit }}
+          WANT_IMAGES: ${{ 'true' }}
+        run: |
+          [[ -z $ORACLE_COMMIT_INPUT ]] || export ORACLE_COMMIT=$ORACLE_COMMIT_INPUT
+          bash ci/ensure-tarball.sh oracle
+          [[ $WANT_IMAGES != true ]] || bash ci/ensure-tarball.sh images
       - name: The images, the gates and the run user
         run: |
           grep -q ' amx_tile' /proc/cpuinfo && echo "CPU with AMX: trixie cannot start here" || echo "CPU without AMX"
