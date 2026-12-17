@@ -411,7 +411,7 @@ impl Session {
     /// A transport failure names the backend of the session (a case may drive both), says
     /// whether its process still runs, and gives the end of its stderr: why it stopped.
     fn whose(&self, e: String) -> String {
-        if e.starts_with("no reply") || e.contains("connection") {
+        if e.starts_with("no reply") || e.starts_with("sending") || e.contains("connection") {
             let state = if pid_alive(self.pid) {
                 "still running"
             } else {

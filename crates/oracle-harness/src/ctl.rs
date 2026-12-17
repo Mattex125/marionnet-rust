@@ -4,12 +4,19 @@
 //
 // Protocol (oracle: bin/control_server.ml): one request = one line of text, one reply = one
 // line of JSON, `{"ok":true,...}` or `{"ok":false,"error":<code>,"detail":<text>,...}`.
-// One connection per request, exactly as the oracle's own client (`mrnctl`) does.
+// One connection per session, kept open between requests: the servers read request after
+// request on it (the oracle's `session` loop, `serve::session`), and dispatch from global
+// state only. A connection per request, as `mrnctl` does, made the original create a thread
+// per request; under the load of a snapshot (tens of requests in a row, beside a GUI) it now
+// and then closed one unanswered or let its GTK thread fall 30 s behind (quirk Q-43). After
+// any failure the connection is dropped and the next request opens a new one, so a reply
+// that comes late can never be read as the answer to the next request.
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// A reply of the channel, parsed.
@@ -34,9 +41,11 @@ impl Reply {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Client {
     pub socket: PathBuf,
+    /// The open connection, between two requests.
+    conn: Mutex<Option<BufReader<UnixStream>>>,
 }
 
 /// The read deadline of the project verbs (see `Client::request`).
@@ -59,6 +68,7 @@ impl Client {
     pub fn new(socket: impl AsRef<Path>) -> Self {
         Client {
             socket: socket.as_ref().to_path_buf(),
+            conn: Mutex::new(None),
         }
     }
 
@@ -96,20 +106,37 @@ impl Client {
         if line.contains('\n') {
             return Err("a request is one line".into());
         }
-        let mut s = UnixStream::connect(&self.socket)
-            .map_err(|e| format!("connect {}: {e}", self.socket.display()))?;
-        s.set_read_timeout(Some(timeout)).ok();
-        s.set_write_timeout(Some(Duration::from_secs(10))).ok();
-        s.write_all(line.as_bytes()).map_err(|e| e.to_string())?;
-        s.write_all(b"\n").map_err(|e| e.to_string())?;
-        s.flush().ok();
-        let mut r = BufReader::new(s);
+        let mut slot = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        // the connection is put back only after a complete reply
+        let mut r = match slot.take() {
+            Some(r) => r,
+            None => BufReader::new(
+                UnixStream::connect(&self.socket)
+                    .map_err(|e| format!("connect {}: {e}", self.socket.display()))?,
+            ),
+        };
+        r.get_ref().set_read_timeout(Some(timeout)).ok();
+        r.get_ref()
+            .set_write_timeout(Some(Duration::from_secs(10)))
+            .ok();
+        let mut bytes = line.as_bytes().to_vec();
+        bytes.push(b'\n');
+        r.get_mut()
+            .write_all(&bytes)
+            .map_err(|e| format!("sending `{line}`: {e}"))?;
         let mut buf = Vec::new();
         r.read_until(b'\n', &mut buf)
             .map_err(|e| format!("no reply to `{line}` within {timeout:?}: {e}"))?;
         if buf.is_empty() {
             return Err(format!("connection closed without a reply to `{line}`"));
         }
+        if buf.last() != Some(&b'\n') {
+            return Err(format!(
+                "the reply to `{line}` ended before its end of line"
+            ));
+        }
+        *slot = Some(r);
+        drop(slot);
         let raw = String::from_utf8_lossy(&buf)
             .trim_end_matches('\n')
             .to_string();
