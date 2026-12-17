@@ -157,7 +157,10 @@ impl State {
         self.root_basename = None;
         if let Some(w) = self.working_dir.take() {
             // `reset_and_remove_the_project_working_directory`
-            crate::uml::system(&format!("rm -rf '{}'", w.display()));
+            crate::uml::system(&format!(
+                "rm -rf {}",
+                crate::uml::quote(&w.display().to_string())
+            ));
         }
         self.point_network_at_root();
     }
@@ -339,6 +342,28 @@ impl State {
                 self.net.import_in_progress = false;
             }
         }
+        // a project whose files are named outside its own folder is not opened
+        let unsafe_names = self.net.unsafe_file_names();
+        if !unsafe_names.is_empty() {
+            self.net.reset();
+            self.close();
+            self.notes.push(
+                "error",
+                "Failed loading the project",
+                &format!(
+                    "The project names files outside its own folder ({}): opening it could \
+                     read, write or delete other files of this computer.\n\n{}",
+                    unsafe_names
+                        .iter()
+                        .map(|n| format!("{n:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    well_formed_body(filename)
+                ),
+                vec![],
+            );
+            return;
+        }
         // the GUI's positions: an unreadable file is left as it is (and the project has none)
         self.net.layout = std::fs::read(paths.layout())
             .ok()
@@ -434,7 +459,10 @@ impl State {
         };
         let paths = mar::ProjectPaths::new(&pwd, &root);
         // the progress bar of the oracle measures the project first
-        crate::uml::run(&format!("du -sk '{}'", pwd.display()));
+        crate::uml::run(&format!(
+            "du -sk {}",
+            crate::uml::quote(&pwd.display().to_string())
+        ));
         self.net.save_rc_files();
         let write = |p: PathBuf, text: String| std::fs::write(p, ocaml_text_bytes(&text));
         let _ = std::fs::create_dir_all(paths.root.join("netmodel"));

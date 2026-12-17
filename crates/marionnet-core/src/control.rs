@@ -1758,15 +1758,15 @@ impl Server {
                 ),
             );
         }
-        let status = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!(
-                "(mkdir -p '{}' && cp --sparse=always '{}' '{}')",
-                variant_dir.display(),
-                cow_full.display(),
-                target.display()
-            ))
-            .status();
+        // no shell: the names come from the project and the request
+        let status = std::fs::create_dir_all(&variant_dir).and_then(|()| {
+            std::process::Command::new("cp")
+                .arg("--sparse=always")
+                .arg("--")
+                .arg(&cow_full)
+                .arg(&target)
+                .status()
+        });
         match status {
             Ok(s) if s.success() => {
                 let bytes = std::fs::metadata(&target)

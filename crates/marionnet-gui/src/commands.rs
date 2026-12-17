@@ -9,7 +9,7 @@
 //! the places `marionnet` looks in (`inventory::installation_prefixes`).
 
 use marionnet_core::doctor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const INSTALLER: &str = include_str!("../../../host/marionnet-install.sh");
@@ -97,18 +97,42 @@ fn import_kathara(args: &[String]) -> i32 {
         PathBuf::from(format!("{stem}.mar"))
     });
     let out = std::path::absolute(&out).unwrap_or(out);
-    if out.exists() {
-        if !force {
+    if out.exists() && !force {
+        eprintln!(
+            "marionnet import-kathara: {} exists (--force replaces it)",
+            out.display()
+        );
+        return 1;
+    }
+    // the project is made beside its destination, under the same name, and replaces an
+    // existing one only once the import succeeded: a refused lab leaves the old one as it was
+    let parent = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let staging = match tempfile::Builder::new()
+        .prefix(".marionnet-import-")
+        .tempdir_in(parent)
+    {
+        Ok(d) => d,
+        Err(e) => {
             eprintln!(
-                "marionnet import-kathara: {} exists (--force replaces it)",
-                out.display()
+                "marionnet import-kathara: cannot write in {}: {e}",
+                parent.display()
             );
             return 1;
         }
-        let _ = std::fs::remove_file(&out);
-    }
-    match marionnet_core::kathara::import::import(&src, &out, &opts) {
+    };
+    let staged = staging.path().join(out.file_name().unwrap_or_default());
+    match marionnet_core::kathara::import::import(&src, &staged, &opts) {
         Ok(report) => {
+            if let Err(e) = std::fs::rename(&staged, &out) {
+                eprintln!(
+                    "marionnet import-kathara: cannot write {}: {e}",
+                    out.display()
+                );
+                return 1;
+            }
             print!("{}", report.text());
             println!("Project: {}", out.display());
             0

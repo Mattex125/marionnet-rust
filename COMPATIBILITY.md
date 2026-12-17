@@ -31,6 +31,9 @@ corner case of the original is reproduced. There the port may improve on the ori
 - waits and timings imitated from the original (a stop artificially lasting 2.5 s);
 - bugs of the original, for example `save-as` into a missing directory answering "saved"
   without writing anything, or a cable's minimum/maximum delay applied as min ± max;
+- projects that name files outside their own folder (a startup script or a disk state called
+  `../x` or `/home/…`) are refused at opening, where the original would read, write or delete
+  those files;
 - features the original does not have. The Kathará import is one, but it is not free: its
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.
@@ -52,9 +55,11 @@ control connection without answering while its process runs on (seen twice in a 
 runs, in the middle of a snapshot of tens of requests), a request that only reads is sent once
 more. Anything that changes a project is never sent twice.
 
-Features the original lacks are tested by **native** cases, whose expected results are
-recorded from the port (`mrn-suite record --backend rust --native`) and kept apart, in
-`crates/oracle-harness/golden-native/`, each with a note saying who recorded it.
+A feature the original lacks, with no other reference either, would be tested by a **native**
+case, whose expected results are recorded from the port (`mrn-suite record --backend rust
+--native`) and kept apart, in `crates/oracle-harness/golden-native/`, each with a note saying
+who recorded it. There is none so far: the Kathará import, the one such feature, is measured
+against Kathará itself (below).
 
 ## Kathará
 

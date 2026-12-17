@@ -98,13 +98,17 @@ jobs:
           name: dist
           path: dist/
       - name: The AUR recipes, with their checksums and .SRCINFO
+        # pipefail: a failed download must not become the checksum of nothing
+        shell: bash
         env:
           VERSION: ${{ needs.build.outputs.version }}
           REPO: ${{ github.repository }}
         run: |
           tarball="dist/marionnet-rs-$VERSION-x86_64-linux.tar.gz"
           bin_sum=$(sha256sum "$tarball" | cut -d' ' -f1)
-          src_sum=$(curl -fsSL "https://github.com/$REPO/archive/refs/tags/v$VERSION.tar.gz" | sha256sum | cut -d' ' -f1)
+          curl -fsSL --retry 3 -o source.tar.gz "https://github.com/$REPO/archive/refs/tags/v$VERSION.tar.gz"
+          [[ -s source.tar.gz ]] || { echo "the source archive of v$VERSION is empty" >&2; exit 1; }
+          src_sum=$(sha256sum source.tar.gz | cut -d' ' -f1)
           mkdir -p aur
           for p in marionnet-rs marionnet-rs-bin; do
             mkdir -p "aur/$p"

@@ -47,7 +47,8 @@ fi
 
 # Kathará is prepared as the invoking user (its cache lives in their home), then handed over
 if [[ $levels == *K* ]]; then
-  eval "$(bash "$here/ci/fetch-kathara.sh" | sed 's/^/export /')"
+  kvars=$(bash "$here/ci/fetch-kathara.sh")   # a failed fetch stops here (set -e)
+  eval "$(sed 's/^/export /' <<<"$kvars")"
 fi
 
 rc=0

@@ -1406,9 +1406,15 @@ impl Network {
     }
 
     fn read_rc_file(&mut self, i: usize, quagga: Option<usize>, basename: &str) {
-        let content = std::fs::read(self.states_dir().join(basename))
-            .map(|b| ocaml::string_of_bytes(&b))
-            .unwrap_or_default();
+        // a name that leads out of the project is not read (and the project is refused:
+        // `unsafe_file_names`)
+        let content = if plain_file_name(basename) {
+            std::fs::read(self.states_dir().join(basename))
+                .map(|b| ocaml::string_of_bytes(&b))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let n = &mut self.nodes[i];
         let rc = match quagga {
             Some(qi) => Some(&mut n.quagga[qi].rc),
@@ -1637,6 +1643,24 @@ impl Network {
             out.push((qg.rc.file.clone(), qg.rc.content.clone()));
         }
         out
+    }
+
+    /// The file names the project gives (startup scripts, disk states) that are not plain
+    /// names of files of its own folder: a project naming `/home/…/x` or `../x` would make
+    /// opening, saving or deleting a component read, write or delete that file.
+    pub fn unsafe_file_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = vec![];
+        for n in &self.nodes {
+            if let Some(rc) = &n.rc {
+                names.push(rc.file.clone());
+            }
+            names.extend(n.quagga.iter().map(|q| q.rc.file.clone()));
+        }
+        names.extend(self.history_file_names());
+        names.retain(|f| !f.is_empty() && !plain_file_name(f));
+        names.sort();
+        names.dedup();
+        names
     }
 
     /// Write every rc file, and remove the `rc_config.*` files nobody owns any more.
@@ -1903,4 +1927,38 @@ pub fn temporary_directory() -> PathBuf {
         }
     }
     PathBuf::from("/tmp")
+}
+
+/// A plain name of a file in a directory: not empty, no `/`, not `.` or `..`, no control
+/// character.
+pub fn plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod plain_names {
+    use super::plain_file_name;
+
+    #[test]
+    fn only_plain_names_of_files_are_plain() {
+        for ok in ["rc_config.266080001", "machine-m1.cow", "a b", "x..y"] {
+            assert!(plain_file_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../x",
+            "/etc/passwd",
+            "a/b",
+            "x\ny",
+            "x';touch PWNED;'/",
+        ] {
+            assert!(!plain_file_name(bad), "{bad:?}");
+        }
+    }
 }

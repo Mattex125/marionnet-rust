@@ -9,8 +9,9 @@ whole suite exactly. Since then the rule is the **compatibility contract** of
 [COMPATIBILITY.md](COMPATIBILITY.md): the contract cases (project files both ways, the control
 channel, what the guests see, the calls to the privileged helpers) must match the original
 exactly; the other cases may differ when the difference is declared in
-`crates/oracle-harness/divergences.toml`, and are then reported `DIVERGED`. Features the
-original lacks have native cases, recorded from the port.
+`crates/oracle-harness/divergences.toml`, and are then reported `DIVERGED`. A feature the
+original lacks is measured against another reference where there is one (the Kathará import,
+against Kathará); otherwise it would have native cases, recorded from the port (none so far).
 
 ## Crates
 
@@ -153,11 +154,13 @@ Three levels: **L1** (`.mar` format and control-channel contract, no process), *
 **L3** (real UML guests: reachability, routing, VLANs, STP, NAT, defects, history…), and the
 Kathará levels, compared live with Kathará: **K1** (its lab reader), **K2** (the import,
 without guests), **K3** and **K4** (labs started in Kathará and in the port, the devices
-compared; K4 needs a CPU without AMX). L1 and L2 run in parallel; L3 runs sequentially. Goldens are recorded from the oracle
+compared; K4 needs a CPU without AMX). L1, L2, K1 and K2 run in parallel; L3, K3 and K4 run
+sequentially. Goldens are recorded from the oracle
 (`mrn-suite record`) and stored, normalized, under `crates/oracle-harness/golden/`; the goldens
-of native cases are recorded from the port (`mrn-suite record --backend rust --native`) under
-`crates/oracle-harness/golden-native/`. Outcomes: `PASS`, `DIVERGED` (a difference declared in
-`divergences.toml`, allowed on non-contract cases only), `FAIL`, `SKIP`.
+of native cases, when there are any, are recorded from the port (`mrn-suite record --backend
+rust --native`) under `crates/oracle-harness/golden-native/`. Outcomes: `PASS`, `DIVERGED` (a difference declared in
+`divergences.toml`, allowed on non-contract cases, and on the routes and pings of K3/K4),
+`FAIL`, `SKIP`.
 
 On hosts whose CPU has AMX (Intel Sapphire Rapids and later), the published x86_64 UML kernel
 cannot run guests; the i386 guest images cover the L3 topologies, and the one case that needs

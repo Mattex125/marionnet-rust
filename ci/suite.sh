@@ -30,7 +30,14 @@ chmod -R a+rX "$work"
 # the unprivileged user the sessions run as (ci/setup-oracle.sh makes it too)
 id mrn >/dev/null 2>&1 || useradd -m -s /bin/bash mrn
 if [[ $levels == *K* && -z ${MRN_KATHARA_PYTHON:-} ]]; then
-  eval "$(bash "$here/ci/fetch-kathara.sh" | sed 's/^/export /')"
+  # in two steps: inside $(…) piped into eval a failing fetch would go unnoticed (set -e does
+  # not see it), and every K case would then SKIP, green
+  kvars=$(bash "$here/ci/fetch-kathara.sh")
+  eval "$(sed 's/^/export /' <<<"$kvars")"
+fi
+if [[ $levels == *K* && -z ${MRN_KATHARA_PYTHON:-} ]]; then
+  echo "ci/suite.sh: K levels asked for, but no Kathará (MRN_KATHARA_PYTHON)" >&2
+  exit 1
 fi
 # the host settings L2 and L3 were recorded with (mrn-suite checks them)
 if [[ $levels == *L2* || $levels == *L3* || $levels == *K3* || $levels == *K4* ]]; then

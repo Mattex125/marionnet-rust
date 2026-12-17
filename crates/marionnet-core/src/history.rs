@@ -103,6 +103,14 @@ impl Network {
         Some(cow)
     }
 
+    /// Every file name of the history (empty ones included).
+    pub fn history_file_names(&self) -> Vec<String> {
+        preorder(&self.history.rows)
+            .into_iter()
+            .map(|r| r.str(FILE).to_string())
+            .collect()
+    }
+
     pub fn history_row_of_cow(&self, cow: &str) -> Option<Row> {
         preorder(&self.history.rows)
             .into_iter()

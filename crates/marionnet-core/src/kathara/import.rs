@@ -176,15 +176,17 @@ impl Names {
 fn mem_mib(v: &str) -> Option<i64> {
     let v = v.trim().to_ascii_lowercase();
     let (num, unit) = v.split_at(v.find(|c: char| !c.is_ascii_digit()).unwrap_or(v.len()));
-    let n: i64 = num.parse().ok()?;
-    let bytes = match unit {
-        "b" | "" => n,
-        "k" => n * 1024,
-        "m" => n * 1024 * 1024,
-        "g" => n * 1024 * 1024 * 1024,
+    // wide enough for any number of digits a size could have; beyond, it is no size
+    let n: u128 = num.parse().ok()?;
+    let mul: u128 = match unit {
+        "b" | "" => 1,
+        "k" => 1 << 10,
+        "m" => 1 << 20,
+        "g" => 1 << 30,
         _ => return None,
     };
-    Some((bytes + 1024 * 1024 - 1) / (1024 * 1024))
+    let mib = n.saturating_mul(mul).div_ceil(1 << 20);
+    Some(i64::try_from(mib).unwrap_or(i64::MAX))
 }
 
 /// The epithet of the installed filesystem standing for `image`.
@@ -350,6 +352,11 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
             .and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned()))
             .unwrap_or_else(|| "lab".into())
     });
+    // it goes into comments of the startup script (a folder's name may hold a newline)
+    let lab_name: String = lab_name
+        .chars()
+        .map(|c| if c.is_control() { '_' } else { c })
+        .collect();
     let mut p = Plan {
         report: Report {
             lab: lab_name.clone(),
@@ -907,14 +914,13 @@ pub fn import_into(
     new_line: &str,
     keep_open: bool,
 ) -> Result<Report, String> {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let scratch = std::env::temp_dir().join(format!(
-        "marionnet-kathara-{}-{}",
-        std::process::id(),
-        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+    // a fresh directory of ours (random name, mode 0700), removed when dropped: on a shared
+    // computer nobody else can prepare it in advance
+    let scratch_dir = tempfile::Builder::new()
+        .prefix("marionnet-kathara-")
+        .tempdir()
+        .map_err(|e| format!("cannot make a temporary directory: {e}"))?;
+    let scratch = scratch_dir.path().to_path_buf();
     let existed = out.exists();
     let result = (|| {
         let dir = lab_folder(src, &scratch)?;
@@ -953,7 +959,7 @@ pub fn import_into(
         )?;
         Ok(plan.report)
     })();
-    let _ = std::fs::remove_dir_all(&scratch);
+    drop(scratch_dir);
     if result.is_err() && !existed {
         let _ = std::fs::remove_file(out);
     }
@@ -994,6 +1000,14 @@ mod tests {
             "ip address add 10.0.0.2/24 dev eth0"
         ])
         .is_empty());
+    }
+
+    #[test]
+    fn a_huge_memory_size_is_capped_not_overflowed() {
+        assert_eq!(mem_mib("99999999999g"), Some(99999999999 * 1024));
+        assert_eq!(mem_mib("99999999999999999999999999999g"), Some(i64::MAX));
+        assert_eq!(mem_mib("9".repeat(60).as_str()), None);
+        assert_eq!(mem_mib("1b"), Some(1));
     }
 
     #[test]

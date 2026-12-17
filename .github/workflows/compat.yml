@@ -24,7 +24,7 @@ on:
     inputs:
       levels:
         description: "levels of the heavy jobs"
-        default: "L1,L2,L3"
+        default: "L1,L2,L3,K3,K4"
       oracle_commit:
         description: "the original's commit (empty: the pinned one)"
         default: ""
@@ -101,7 +101,10 @@ jobs:
         run: cargo build --release -p oracle-harness -p marionnet-core
       - name: K1 and K2 — Kathará's lab reader and the import, against Kathará itself
         run: |
-          eval "$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache" | sed 's/^/export /')"
+          # in two steps: a failing fetch must fail the step (inside $(…) piped into eval it would
+          # not, and every K case would SKIP green)
+          kvars=$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache")
+          eval "$(sed 's/^/export /' <<<"$kvars")"
           sudo env "PATH=$PATH" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" MRN_KATHARA_LABS="$MRN_KATHARA_LABS" \
             bash ci/suite.sh rust K1,K2
 
@@ -260,7 +263,10 @@ jobs:
           # the original (K2-03 needs it, so it runs here and not in the k1 job). Apart from
           # L1, so that no two sessions of the original overlap across the two levels
           if [[ $LEVEL == L1 && $BACKEND != oracle && $DRIFT != true ]]; then
-            eval "$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache" | sed 's/^/export /')"
+            # in two steps: a failing fetch must fail the step (inside $(…) piped into eval it would
+            # not, and every K case would SKIP green)
+            kvars=$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache")
+            eval "$(sed 's/^/export /' <<<"$kvars")"
             sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" \
               MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh "$BACKEND" K2 || rc=1
           fi
@@ -345,7 +351,10 @@ jobs:
           LEVELS_INPUT: ${{ github.event.inputs.levels }}
         run: |
           if [[ -n $LEVELS_INPUT && ,$LEVELS_INPUT, != *,$LEVELS,* ]]; then echo "not asked for"; exit 0; fi
-          eval "$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache" | sed 's/^/export /')"
+          # in two steps: a failing fetch must fail the step (inside $(…) piped into eval it would
+          # not, and every K case would SKIP green)
+          kvars=$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache")
+          eval "$(sed 's/^/export /' <<<"$kvars")"
           rc=0
           sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" \
             MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh rust "$LEVELS" 1 -- \
