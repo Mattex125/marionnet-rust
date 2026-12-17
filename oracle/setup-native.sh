@@ -33,8 +33,8 @@ OPAM_PACKAGES="dune dune-site camlp4 camlp-streams inotify lablgtk3 lablgtk3-sou
 log() { printf '\n=== [%s] %s\n' "$(date +%T)" "$*"; }
 
 log "apt packages"
-apt-get update -q
-apt-get install -y -q --no-install-recommends $APT_BUILD $APT_RUNTIME $APT_HARNESS $APT_GUI
+apt-get -o Acquire::Retries=5 update -q
+apt-get -o Acquire::Retries=5 install -y -q --no-install-recommends $APT_BUILD $APT_RUNTIME $APT_HARNESS $APT_GUI
 
 log "oracle user ($ORACLE_USER)"
 id "$ORACLE_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$ORACLE_USER"
@@ -53,7 +53,13 @@ opam switch export --full --freeze "$ORACLE_ROOT/opam-switch.lock" 2>/dev/null |
 
 log "private clone of the oracle at $ORACLE_COMMIT"
 if [[ ! -d $ORACLE_ROOT/src/.git ]]; then
-  git clone -q "$ORACLE_SRC_ORIGIN" "$ORACLE_ROOT/src"
+  # Launchpad's git can fail now and then: three tries, a partial clone removed each time
+  for i in 1 2 3; do
+    git clone -q "$ORACLE_SRC_ORIGIN" "$ORACLE_ROOT/src" && break
+    rm -rf "$ORACLE_ROOT/src"
+    ((i < 3)) || { log "cloning $ORACLE_SRC_ORIGIN failed three times"; exit 1; }
+    sleep $((20 * i))
+  done
 fi
 git -C "$ORACLE_ROOT/src" checkout -q "$ORACLE_COMMIT"
 test "$(git -C "$ORACLE_ROOT/src" rev-parse HEAD)" = "$ORACLE_COMMIT"
@@ -71,7 +77,7 @@ make install-privileged-gates USER="$ORACLE_USER" || true
 # it would enslave the host NIC of the test machine).
 /usr/local/bin/marionnet-sudoers.sh install --enable-natbridge "$ORACLE_USER"
 # 32-bit UML kernels (router image guignol): opt-in in the oracle Makefile, needed by L3.
-dpkg --add-architecture i386 && apt-get update -q && apt-get install -y -q libc6:i386
+dpkg --add-architecture i386 && apt-get -o Acquire::Retries=5 update -q && apt-get -o Acquire::Retries=5 install -y -q libc6:i386
 /usr/local/bin/marionnet-sudoers.sh check --explain || true
 
 log "/dev/net/tun"

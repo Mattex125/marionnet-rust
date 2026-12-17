@@ -18,14 +18,14 @@ if ! "$venv/bin/python" -c 'import Kathara' 2>/dev/null \
    || [[ $("$venv/bin/pip" show kathara 2>/dev/null | sed -n 's/^Version: //p') != "${KATHARA_PIP#*==}" ]]; then
   rm -rf "$venv"
   python3 -m venv "$venv"
-  "$venv/bin/pip" install -q "$KATHARA_PIP" >&2
+  "$here/ci/retry.sh" 3 "$venv/bin/pip" install -q "$KATHARA_PIP" >&2
 fi
 labs="$cache/kathara-labs-$KATHARA_LABS_COMMIT"
 if [[ ! -f $labs/.complete-files ]]; then
   rm -rf "$labs"
   # one shallow pack without the big blobs (slides), then the lab files out of it
   git -c gc.auto=0 init -q "$labs"
-  git -C "$labs" -c gc.auto=0 fetch -q --depth 1 --filter=blob:limit=256k \
+  "$here/ci/retry.sh" 3 git -C "$labs" -c gc.auto=0 fetch -q --depth 1 --filter=blob:limit=256k \
     "$KATHARA_LABS_REPO" "$KATHARA_LABS_COMMIT" >&2
   git -C "$labs" ls-tree -r -z --name-only "$KATHARA_LABS_COMMIT" \
     | grep -zviE '\.(pdf|pptx?|docx?|odp|png|jpe?g|gif|svg|zip|tar|tgz|gz)$' \

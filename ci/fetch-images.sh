@@ -9,5 +9,6 @@ set -euo pipefail
 (($#)) || set -- linux-6.12.95 guignol wheezy trixie
 only=()
 for p in "$@"; do only+=(--only "$p"); done
-bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt/oracle/images \
-  --yes "${only[@]}"
+here=$(cd "$(dirname "$0")/.." && pwd)
+"$here/ci/retry.sh" 3 bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only \
+  --prefix /opt/oracle/images --yes "${only[@]}"

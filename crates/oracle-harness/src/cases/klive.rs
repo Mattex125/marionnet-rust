@@ -150,12 +150,24 @@ struct KatharaLab {
 }
 
 impl KatharaLab {
+    /// `lstart`, three times at most: it pulls the lab's images from Docker Hub and installs
+    /// Kathará's network plugin, which the network can make fail now and then; a half-started
+    /// lab is cleaned before each new try.
     fn start(dir: PathBuf) -> Result<KatharaLab, Fault> {
         let lab = KatharaLab { dir };
         let d = lab.dir.display().to_string();
-        let _ = kathara(&lab.dir, &["lclean", "-d", &d], 300);
-        kathara(&lab.dir, &["lstart", "--noterminals", "-d", &d], 900)?;
-        Ok(lab)
+        let mut last = None;
+        for i in 1..=3u64 {
+            let _ = kathara(&lab.dir, &["lclean", "-d", &d], 300);
+            match kathara(&lab.dir, &["lstart", "--noterminals", "-d", &d], 900) {
+                Ok(_) => return Ok(lab),
+                Err(e) => last = Some(e),
+            }
+            if i < 3 {
+                std::thread::sleep(Duration::from_secs(20 * i));
+            }
+        }
+        Err(last.unwrap())
     }
 }
 

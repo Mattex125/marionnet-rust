@@ -18,7 +18,7 @@ jobs:
   lint-and-test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Pinned: a new toolchain brings new lints, and they should arrive by a deliberate bump.
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -26,7 +26,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4 and libadwaita (the GUI crate is part of the workspace)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -34,17 +34,30 @@ jobs:
       - name: Unit and property tests
         run: cargo test --workspace --release
 
+  # The dependencies against the RustSec advisories: a .mar is untrusted input, and its
+  # parsers are crates (serde_json among them).
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Known vulnerabilities of the dependencies
+        # the advisory database is fetched from GitHub: a failed fetch is tried again
+        run: ci/retry.sh 3 cargo audit
+
   l1-rust:
     needs: lint-and-test
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: Session dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends xvfb
       - name: "Build (headless: no GTK needed)"
         run: cargo build --release -p marionnet-core -p oracle-harness
       - name: Image skeleton (names and configuration files of the published images)
@@ -55,7 +68,7 @@ jobs:
             MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet" \
             MARIONNET_RS_BIN="$PWD/target/release/marionnet-rs" \
             ./target/release/mrn-suite check --backend rust --level L1 --repeat 2 --out results
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: l1-report
@@ -67,13 +80,13 @@ jobs:
     needs: lint-and-test
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4, libadwaita, Xvfb, Graphviz
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb fonts-cantarell graphviz
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb fonts-cantarell graphviz
       - name: Build
         run: cargo build --release
       - name: Image skeleton (names and configuration files of the published images)
@@ -99,7 +112,7 @@ jobs:
             MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet" \
             MARIONNET_GUI_BIN="$PWD/target/release/marionnet" \
             ./target/release/mrn-suite check --backend gui --level L1 --repeat 2 --out results
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: l1-gui-report

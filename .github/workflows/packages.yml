@@ -22,13 +22,13 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4, libadwaita, GtkSourceView, dpkg-dev
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev
+        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev
       - name: Version (Cargo.toml; a tag must say the same)
         id: version
         run: |
@@ -44,7 +44,7 @@ jobs:
         run: |
           packaging/deb/build-deb.sh "${{ steps.version.outputs.version }}"
           packaging/tarball.sh "${{ steps.version.outputs.version }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -57,8 +57,8 @@ jobs:
       matrix:
         image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "archlinux:latest", "archlinux-source"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
@@ -75,8 +75,8 @@ jobs:
       matrix:
         image: ["ubuntu:24.04", "debian:13", "archlinux:latest"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/
@@ -92,8 +92,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist/

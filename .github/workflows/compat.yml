@@ -51,7 +51,7 @@ jobs:
       oracle_commit: ${{ steps.p.outputs.oracle_commit }}
       drift: ${{ steps.p.outputs.drift }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: p
@@ -90,7 +90,7 @@ jobs:
   k1:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
@@ -113,19 +113,19 @@ jobs:
     if: needs.plan.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4 (the GUI backend)
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+        run: sudo apt-get -o Acquire::Retries=5 update -q && sudo apt-get -o Acquire::Retries=5 install -y -q --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
       - run: cargo build --release
       - name: The executables, for the suite's jobs
         run: |
           mkdir bin
           cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,mrn-suite,mrn-spy,mrn-fake-uml} bin/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin
           path: bin/
@@ -140,13 +140,13 @@ jobs:
     outputs:
       key: ${{ steps.k.outputs.key }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: k
         env:
           COMMIT: ${{ needs.plan.outputs.oracle_commit }}
         run: echo "key=oracle-${COMMIT:-pinned}-${{ hashFiles('oracle/setup-native.sh', 'oracle/opam-switch.lock') }}" >> "$GITHUB_OUTPUT"
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ steps.k.outputs.key }}
@@ -166,13 +166,13 @@ jobs:
     if: needs.plan.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         if: steps.cache.outputs.cache-hit != 'true'
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
@@ -197,26 +197,26 @@ jobs:
         level: [L1, L2, L3]
         backend: [oracle, rust, gui]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: bin
           path: bin
       - id: oracle1
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
       - name: Restore again (a stalled download times out)
         if: steps.oracle1.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
           fail-on-cache-miss: true
       - id: images1
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         continue-on-error: true
         if: matrix.level == 'L3'
         with:
@@ -224,7 +224,7 @@ jobs:
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
       - name: Restore again (a stalled download times out)
         if: steps.images1.outputs.cache-hit != 'true' && matrix.level == 'L3'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
@@ -278,7 +278,7 @@ jobs:
         run: |
           cases=$(jq -r '.[-1][] | select(.outcome=="FAIL") | .id' results/*-oracle-check.json 2>/dev/null | sort -u | tr '\n' ' ')
           echo "::warning title=The original differs from its goldens on this runner ($LEVEL)::${cases:-see the log} (timings of the recording host: COMPATIBILITY.md)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-${{ matrix.level }}-${{ matrix.backend }}
@@ -306,33 +306,33 @@ jobs:
           - { name: "K4 (try 3)", levels: K4, filter: "K4-" }
     name: kathara-live (${{ matrix.name }})
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: bin
           path: bin
       - id: oracle2
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
       - name: Restore again (a stalled download times out)
         if: steps.oracle2.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/oracle.tar.zst
           key: ${{ needs.oracle.outputs.key }}
           fail-on-cache-miss: true
       - id: images2
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
       - name: Restore again (a stalled download times out)
         if: steps.images2.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
@@ -364,7 +364,7 @@ jobs:
             echo "::warning title=$LEVELS did not run here::every case was skipped (for K4: a CPU with AMX); see the other tries"
           fi
           exit $rc
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-kathara-live-${{ strategy.job-index }}
