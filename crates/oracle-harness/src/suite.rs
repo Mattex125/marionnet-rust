@@ -401,16 +401,18 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
 }
 
 /// The failures that are the original's own latency under load, not a verdict (Q-23): its
-/// GTK thread misses the 5 s it gives itself to answer, inside verbs whose `--timeout` means
-/// something else (`wait`): on the oracle backend; or one of its sessions drops a request
-/// unanswered, which the transport names (`[oracle session]`), on any backend (the
-/// interoperability cases run an oracle session beside the backend under test). Only these
-/// get one more try (`run_case`); any other failure stands, and the port's never do.
-fn oracle_latency(backend: &Backend, r: &Result_) -> bool {
+/// GTK thread misses the time it gives itself to answer ("the GTK main thread did not answer
+/// within", a text only the original writes: the port and its GUI never do), or one of its
+/// sessions drops a request unanswered, which the transport names (`[oracle session]`). On
+/// any backend: the interoperability cases run an oracle session beside the backend under
+/// test (L1-20 met the first on the GUI's job, 17 December, the original's GTK thread silent
+/// for 30 s). Only these get one more try (`run_case`); any other failure stands, and the
+/// port's never do.
+fn oracle_latency(_backend: &Backend, r: &Result_) -> bool {
     r.outcome == "FAIL"
-        && ((matches!(backend, Backend::Oracle)
-            && r.detail
-                .contains("the GTK main thread did not answer within"))
+        && (r
+            .detail
+            .contains("the GTK main thread did not answer within")
             || r.detail.contains("[oracle session] no reply to"))
 }
 
@@ -494,7 +496,12 @@ mod tests {
             oracle_latency(&rust, &drop),
             "an oracle session beside the port"
         );
-        assert!(!oracle_latency(&rust, &gtk), "the port is never excused");
+        assert!(
+            oracle_latency(&rust, &gtk),
+            "the original's own words, from its session beside the port"
+        );
+        let ports = failed("[rust session] no reply to `get m1` within 30s");
+        assert!(!oracle_latency(&rust, &ports), "the port is never excused");
         assert!(!oracle_latency(&Backend::Oracle, &real));
         let mut ok = gtk.clone();
         ok.outcome = "PASS".into();
