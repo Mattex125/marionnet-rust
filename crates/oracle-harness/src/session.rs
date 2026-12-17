@@ -134,6 +134,17 @@ pub fn mkdir_owned(p: &Path, env: &Env) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The control verbs that only read the session (sending one twice changes nothing).
+fn only_reads(line: &str) -> bool {
+    let verb = line.split_whitespace().next().unwrap_or("");
+    match verb {
+        "status" | "ls" | "can" | "get" | "rc-get" | "ifconfig" | "defects" | "history"
+        | "documents" | "log" | "switch-info" | "help" => true,
+        "notifications" => !line.contains("--clear"),
+        _ => false,
+    }
+}
+
 pub fn chown_tree(p: &Path, env: &Env) {
     chown(p, env.run_uid, env.run_gid);
     if let Ok(rd) = fs::read_dir(p) {
@@ -366,10 +377,36 @@ impl Session {
     }
 
     pub fn ctl(&self, line: &str) -> Result<Reply, String> {
-        self.client.request(line).map_err(|e| self.whose(e))
+        self.again_if_dropped(line, || self.client.request(line))
+            .map_err(|e| self.whose(e))
     }
     pub fn ok(&self, line: &str) -> Result<Reply, String> {
-        self.client.ok(line).map_err(|e| self.whose(e))
+        self.again_if_dropped(line, || self.client.ok(line))
+            .map_err(|e| self.whose(e))
+    }
+    /// The original, loaded, now and then closes a control connection without answering
+    /// while its process runs on (quirk Q-43: seen twice in a dozen nightly runs, on `ifconfig`,
+    /// `defects`, `rc-get` in the middle of a snapshot of tens of requests). A request that
+    /// only reads is sent once more, on the original's sessions only: the port dropping a
+    /// connection stays a failure, and so does anything that changes the project.
+    fn again_if_dropped(
+        &self,
+        line: &str,
+        send: impl Fn() -> Result<Reply, String>,
+    ) -> Result<Reply, String> {
+        let first = send();
+        match &first {
+            Err(e)
+                if matches!(self.backend, Backend::Oracle)
+                    && e.starts_with("connection closed without a reply")
+                    && only_reads(line)
+                    && pid_alive(self.pid) =>
+            {
+                std::thread::sleep(Duration::from_millis(500));
+                send()
+            }
+            _ => first,
+        }
     }
     /// A transport failure names the backend of the session (a case may drive both), says
     /// whether its process still runs, and gives the end of its stderr: why it stopped.
@@ -564,4 +601,31 @@ pub fn processes_with_marker(id: &str) -> Vec<(u32, String)> {
         }
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::only_reads;
+
+    #[test]
+    fn only_requests_that_read_are_sent_again() {
+        for l in [
+            "get m1",
+            "ifconfig",
+            "defects m1",
+            "rc-get m1 --timeout=30",
+            "notifications",
+        ] {
+            assert!(only_reads(l), "{l}");
+        }
+        for l in [
+            "set m1 memory 64",
+            "save",
+            "start-all",
+            "notifications --clear",
+            "exec m1 ls",
+        ] {
+            assert!(!only_reads(l), "{l}");
+        }
+    }
 }

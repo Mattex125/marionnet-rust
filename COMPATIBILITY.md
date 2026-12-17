@@ -46,7 +46,11 @@ record the original's timings on the host where they were taken (a half-second w
 Q-22; a stop answered 1.5 s late, Q-27): when the original differs from its own goldens
 there, the run shows a warning naming the cases, rather than failing. What blocks is what the
 port and the GUI do against those goldens, and the interoperability cases, which run the
-original live.
+original live. Two tolerances for the original's own behaviour under load, never for the
+port's: when its GTK thread is slow to answer, a case is played once more; when it closes a
+control connection without answering while its process runs on (seen twice in a dozen nightly
+runs, in the middle of a snapshot of tens of requests), a request that only reads is sent once
+more. Anything that changes a project is never sent twice.
 
 Features the original lacks are tested by **native** cases, whose expected results are
 recorded from the port (`mrn-suite record --backend rust --native`) and kept apart, in
