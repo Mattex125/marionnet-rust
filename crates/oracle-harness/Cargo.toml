@@ -30,3 +30,6 @@ path = "src/bin/mrn-spy.rs"
 [[bin]]
 name = "mrn-fake-uml"
 path = "src/bin/mrn-fake-uml.rs"
+
+[dev-dependencies]
+tempfile = { workspace = true }

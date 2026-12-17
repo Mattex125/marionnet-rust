@@ -19,6 +19,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// Whether a kept connection can carry the next request: the server has not closed it (a
+/// read would give end of file) and nothing is waiting on it unread. Checked without
+/// blocking, before anything is written.
+fn still_open(r: &BufReader<UnixStream>) -> bool {
+    use std::io::{ErrorKind, Read};
+    if !r.buffer().is_empty() {
+        return false;
+    }
+    let s = r.get_ref();
+    if s.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let mut byte = [0u8; 1];
+    let open = matches!((&*s).read(&mut byte), Err(e) if e.kind() == ErrorKind::WouldBlock);
+    s.set_nonblocking(false).is_ok() && open
+}
+
 /// A reply of the channel, parsed.
 #[derive(Debug, Clone)]
 pub struct Reply {
@@ -108,7 +125,9 @@ impl Client {
         }
         let mut slot = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         // the connection is put back only after a complete reply
-        let mut r = match slot.take() {
+        // a kept connection the server has closed meanwhile (or that holds bytes nobody asked
+        // for) is not written to: the request goes on a new one, sent exactly once
+        let mut r = match slot.take().filter(still_open) {
             Some(r) => r,
             None => BufReader::new(
                 UnixStream::connect(&self.socket)
@@ -178,5 +197,76 @@ impl Client {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    /// A server that answers one request per connection, then closes it: the kept connection
+    /// is dead at the second request, which must still go through, once.
+    #[test]
+    fn a_connection_closed_by_the_server_is_replaced_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("ctl.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let (s, _) = listener.accept().unwrap();
+                let mut r = BufReader::new(s);
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                seen.push(line.trim_end().to_string());
+                r.get_mut().write_all(b"{\"ok\":true}\n").unwrap();
+                // closed here, when `r` is dropped
+            }
+            seen
+        });
+        let c = Client::new(&sock);
+        assert!(c
+            .request_with_timeout("status", Duration::from_secs(5))
+            .unwrap()
+            .ok());
+        // let the server close its end
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(c
+            .request_with_timeout("list", Duration::from_secs(5))
+            .unwrap()
+            .ok());
+        assert_eq!(server.join().unwrap(), ["status", "list"]);
+    }
+
+    /// A server that keeps the connection: both requests go on the same one.
+    #[test]
+    fn an_open_connection_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("ctl.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let server = std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            let mut r = BufReader::new(s);
+            let mut n = 0;
+            for _ in 0..2 {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                r.get_mut().write_all(b"{\"ok\":true}\n").unwrap();
+                n += 1;
+            }
+            n
+        });
+        let c = Client::new(&sock);
+        assert!(c
+            .request_with_timeout("status", Duration::from_secs(5))
+            .unwrap()
+            .ok());
+        assert!(c
+            .request_with_timeout("list", Duration::from_secs(5))
+            .unwrap()
+            .ok());
+        assert_eq!(server.join().unwrap(), 2);
     }
 }
