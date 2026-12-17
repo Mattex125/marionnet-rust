@@ -67,7 +67,9 @@ The K cases compare with [Kathará](https://www.kathara.org/) itself, live, neve
 recorded from the port: `kathara==3.9.0` and the official labs (Kathara-Labs) at the commit
 pinned in [`crates/oracle-harness/kathara.lock`](crates/oracle-harness/kathara.lock), fetched
 by [`ci/fetch-kathara.sh`](ci/fetch-kathara.sh) and kept out of this repository (they are
-GPL-3.0).
+GPL-3.0). The Docker images the live labs use and Kathará's network plugin are pinned there
+too, by digest ([`ci/pin-kathara.sh`](ci/pin-kathara.sh)): an update on Docker Hub cannot
+move the reference.
 
 - **K1**, the reader: Kathará's own parsers and `marionnet_core::kathara` must give the same
   canonical JSON for the official labs, about 150 hand-made edge cases, and 2000 fuzzed labs

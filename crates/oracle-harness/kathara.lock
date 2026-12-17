@@ -7,5 +7,13 @@ KATHARA_PIP=kathara==3.9.0
 # tests, never copied into this repository
 KATHARA_LABS_REPO=https://github.com/KatharaFramework/Kathara-Labs.git
 KATHARA_LABS_COMMIT=63a2258e0ad6725ce4771f63439c543e5bd12656
-# Docker images, by digest (measured on GitHub's ubuntu-24.04 runner, 12 December 2026)
-KATHARA_BASE_IMAGE=kathara/base@sha256:8a2e70ac8f51bb283b8549fd686f65f9a1ef4487fe2c81849cb74d301e61970b
+# What K3/K4 start in Docker, by digest (Docker Hub, read 17 December 2026): the images the
+# labs name, and Kathará's network plugin. ci/pin-kathara.sh pulls them by digest and gives
+# them the names the labs use; kathara/kathara_cli.py then never asks Docker Hub for newer
+# ones. So an image or plugin updated upstream cannot change the reference under the tests.
+KATHARA_IMAGE_APACHE=kathara/apache:latest@sha256:938d0e3e84ad0cd4afe66ab7eb5f3931ccb1bb3b7f2c1369026d0d2c2dc81979
+KATHARA_IMAGE_BASE=kathara/base:latest@sha256:8a2e70ac8f51bb283b8549fd686f65f9a1ef4487fe2c81849cb74d301e61970b
+KATHARA_IMAGE_CORE=kathara/core:latest@sha256:e360aafd41ad819873a2cc67f202139175002fd3167718c46ac93531c9c518ec
+KATHARA_IMAGE_FRR=kathara/frr:9@sha256:b645f8e7d77ffdb8e1cdf5f642adf758b4bfb42c543545ec9cf5df00add5ea84
+KATHARA_IMAGE_QUAGGA=kathara/quagga:latest@sha256:280919e451f68633ef51f05527bc035ed9404650e374c670ccec695afbc612b9
+KATHARA_PLUGIN=kathara/katharanp_vde:amd64@sha256:fa58730d8a590ada93a69e73fa66cf519009857f53f67dbbaf48c37892ba9577
