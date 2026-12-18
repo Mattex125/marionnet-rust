@@ -139,9 +139,25 @@ pub fn component_mut<'a>(doc: &'a mut Value, name: &str) -> Option<&'a mut Value
 }
 
 /// Names of every component (nodes and cables), from `can`.
+/// The field `key` of the reply `r` to `line`: its absence means the reply answers another
+/// request (the replies are out of step on the connection), which a comparison of two models
+/// would only report as a mysterious difference. Said as such, with the last exchanges.
+fn field_of(s: &Session, line: &str, r: &crate::ctl::Reply, key: &str) -> Result<Value, Fault> {
+    match r.json.get(key) {
+        Some(v) if !v.is_null() => Ok(v.clone()),
+        _ => fail(format!(
+            "the reply to `{line}` on the {} session has no \"{key}\": {}\n\
+             the session's last exchanges, oldest first:\n{}",
+            s.backend.name(),
+            r.raw,
+            s.client.recent()
+        )),
+    }
+}
+
 pub fn component_names(s: &Session) -> Result<Vec<String>, Fault> {
     let r = s.ok("can")?;
-    Ok(r.json["components"]
+    Ok(field_of(s, "can", &r, "components")?
         .as_array()
         .map(|a| {
             a.iter()
@@ -156,17 +172,19 @@ pub fn component_names(s: &Session) -> Result<Vec<String>, Fault> {
 pub fn model_snapshot(s: &Session) -> Result<Value, Fault> {
     let mut gets = serde_json::Map::new();
     for n in component_names(s)? {
-        let r = s.ok(&format!("get {n}"))?;
-        gets.insert(
-            n,
-            json!({"kind": r.json["kind"], "fields": r.json["fields"]}),
-        );
+        let line = format!("get {n}");
+        let r = s.ok(&line)?;
+        let kind = field_of(s, &line, &r, "kind")?;
+        gets.insert(n, json!({"kind": kind, "fields": r.json["fields"]}));
     }
     let mut tv = serde_json::Map::new();
     for t in ["ifconfig", "defects", "history", "documents"] {
-        tv.insert(t.into(), s.ok(t)?.json["rows"].clone());
+        let r = s.ok(t)?;
+        tv.insert(t.into(), field_of(s, t, &r, "rows")?);
     }
-    Ok(json!({ "ls": s.ok("ls")?.json["nodes"], "components": gets, "treeviews": tv }))
+    let r = s.ok("ls")?;
+    let ls = field_of(s, "ls", &r, "nodes")?;
+    Ok(json!({ "ls": ls, "components": gets, "treeviews": tv }))
 }
 
 /// Normalized snapshot.

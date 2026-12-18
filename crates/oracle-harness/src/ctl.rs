@@ -62,8 +62,16 @@ impl Reply {
 pub struct Client {
     pub socket: PathBuf,
     /// The open connection, between two requests.
-    conn: Mutex<Option<BufReader<UnixStream>>>,
+    conn: Mutex<Option<(BufReader<UnixStream>, u64)>>,
+    /// Connections opened so far.
+    connects: std::sync::atomic::AtomicU64,
+    /// The last exchanges (request, reply or error, which connection), for a failure that
+    /// needs them to be understood: `Client::recent`.
+    trail: Mutex<std::collections::VecDeque<String>>,
 }
+
+/// How many exchanges `Client::recent` keeps.
+const TRAIL: usize = 40;
 
 /// The read deadline of the project verbs (see `Client::request`).
 pub const PROJECT_VERB_READ_TIMEOUT: Duration = Duration::from_secs(180);
@@ -86,6 +94,8 @@ impl Client {
         Client {
             socket: socket.as_ref().to_path_buf(),
             conn: Mutex::new(None),
+            trail: Mutex::new(std::collections::VecDeque::new()),
+            connects: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -120,6 +130,29 @@ impl Client {
     }
 
     pub fn request_with_timeout(&self, line: &str, timeout: Duration) -> Result<Reply, String> {
+        let r = self.exchange(line, timeout);
+        let mut t = self.trail.lock().unwrap_or_else(|p| p.into_inner());
+        if t.len() == TRAIL {
+            t.pop_front();
+        }
+        t.push_back(match &r {
+            Ok((reply, conn)) => format!(
+                "[conn {conn}] {line} -> {}",
+                reply.raw.chars().take(160).collect::<String>()
+            ),
+            Err(e) => format!("{line} -> ERROR {e}"),
+        });
+        r.map(|(reply, _)| reply)
+    }
+
+    /// The last exchanges on this client, oldest first: which request got which reply, and on
+    /// which connection (numbered from 1, a new number for each connect).
+    pub fn recent(&self) -> String {
+        let t = self.trail.lock().unwrap_or_else(|p| p.into_inner());
+        t.iter().map(String::as_str).collect::<Vec<_>>().join("\n")
+    }
+
+    fn exchange(&self, line: &str, timeout: Duration) -> Result<(Reply, u64), String> {
         if line.contains('\n') {
             return Err("a request is one line".into());
         }
@@ -127,11 +160,16 @@ impl Client {
         // the connection is put back only after a complete reply
         // a kept connection the server has closed meanwhile (or that holds bytes nobody asked
         // for) is not written to: the request goes on a new one, sent exactly once
-        let mut r = match slot.take().filter(still_open) {
-            Some(r) => r,
-            None => BufReader::new(
-                UnixStream::connect(&self.socket)
-                    .map_err(|e| format!("connect {}: {e}", self.socket.display()))?,
+        let (mut r, conn) = match slot.take().filter(|(r, _)| still_open(r)) {
+            Some(kept) => kept,
+            None => (
+                BufReader::new(
+                    UnixStream::connect(&self.socket)
+                        .map_err(|e| format!("connect {}: {e}", self.socket.display()))?,
+                ),
+                self.connects
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    + 1,
             ),
         };
         r.get_ref().set_read_timeout(Some(timeout)).ok();
@@ -154,14 +192,14 @@ impl Client {
                 "the reply to `{line}` ended before its end of line"
             ));
         }
-        *slot = Some(r);
+        *slot = Some((r, conn));
         drop(slot);
         let raw = String::from_utf8_lossy(&buf)
             .trim_end_matches('\n')
             .to_string();
         let json: Value = serde_json::from_str(&raw)
             .map_err(|e| format!("reply to `{line}` is not JSON ({e}): {raw}"))?;
-        Ok(Reply { raw, json })
+        Ok((Reply { raw, json }, conn))
     }
 
     /// `request` + require `ok:true`.
