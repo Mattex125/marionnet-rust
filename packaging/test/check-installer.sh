@@ -134,7 +134,9 @@ out=$(cat "$log")
 [[ -L /usr/local/bin/marionnet-original && ! -e /usr/local/bin/marionnet ]] \
   || { echo "$out"; fail "the original's marionnet was not renamed after a yes"; }
 [[ $(su student -c "/usr/local/bin/marionnet-original") == original ]] || fail "the renamed original does not run"
-[[ $(su student -c "command -v marionnet") == /usr/bin/marionnet ]] || fail "marionnet is not marionnet-rs"
+# by its real path (on Arch a user's PATH finds it as /usr/sbin/marionnet, the same file)
+first=$(su student -c "command -v marionnet")
+[[ $(readlink -f "$first") == /usr/bin/marionnet ]] || fail "marionnet is not marionnet-rs: $first"
 grep -q "\.bashrc defines 'marionnet' itself" <<<"$out" || { echo "$out"; fail "the alias was not named"; }
 grep -q "with: marionnet\b" <<<"$out" || { echo "$out"; fail "the last line should give the bare name"; }
 sed -i '/^alias marionnet=/d' ~student/.bashrc

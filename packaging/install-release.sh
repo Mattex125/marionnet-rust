@@ -243,8 +243,10 @@ for f in ~/.bashrc ~/.bash_aliases ~/.profile ~/.bash_profile ~/.zshrc; do
 over marionnet-rs. Remove it, or use /usr/bin/marionnet."
   fi
 done
-# the name to give in the messages below: the bare one only if it now starts this one
-if [[ $(type -P marionnet 2>/dev/null) == "$mrn" ]]; then cmd=marionnet; else cmd=$mrn; fi
+# the name to give in the messages below: the bare one only if it now starts this one (by
+# another path to the same file, maybe: on Arch /usr/sbin is /usr/bin, and comes first)
+first=$(type -P marionnet 2>/dev/null || true)
+if [[ -n $first && $(readlink -f "$first") == "$mrn" ]]; then cmd=marionnet; else cmd=$mrn; fi
 
 # the guest images
 report=$("$mrn" doctor 2>&1 || true)
