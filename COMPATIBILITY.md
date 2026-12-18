@@ -3,8 +3,9 @@
 marionnet-rs is a rewrite of [Marionnet](https://www.marionnet.org/) (OCaml). Until its first
 release, the rule was that every part of it reproduces the original exactly, quirks included,
 against expected results recorded from the original only. Now that the port works, the rule is
-narrower and explicit: a **contract**, which the CI checks against the real original on every
-pull request and every push to `main`. Outside the contract the port may differ, but every
+narrower and explicit: a **contract**, which the CI checks against the real original every
+night, on demand, and on every release, which is published only if the contract holds on the
+released commit. Outside the contract the port may differ, but every
 difference is declared, so none happens by accident.
 
 ## The contract: never broken

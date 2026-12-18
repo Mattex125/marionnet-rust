@@ -3,21 +3,26 @@
 # scripts/compat-local.sh runs the same way on a developer's machine.
 #
 # Tiers:
-#  - every push, any branch: K1 (Kathará's lab reader, compared live) and K2 (labs imported
-#    as projects, checked against Kathará's model); a minute;
-#  - the heavy jobs (the original built and played, L1/L2/L3 on the three backends):
-#    pull requests to main, pushes to main, nightly, and on demand on any branch. A change
-#    that touches nothing the suite uses (documents, packaging, the other workflows) skips
-#    them: a push does not even start this workflow (so it cannot cancel a run in progress),
-#    and in a pull request the `compat` job still answers green, so a required check never
-#    waits for nothing.
-#  - with the heavy jobs: K3 and K4, Kathará's labs started live in Kathará and in the port;
+#  - every push (any branch) and pull request: K1 (Kathará's lab reader, compared live) and K2
+#    (labs imported as projects, checked against Kathará's model); a few minutes, blocking,
+#    with ci.yml (fmt, clippy, unit tests, L1 against the goldens, the GUI) and packages.yml.
+#    A push that touches nothing the suite reads (documents, packaging, the other workflows)
+#    does not start this workflow.
+#  - the heavy jobs (the original built and played: L1/L2/L3 on the three backends; K3 and
+#    K4, Kathará's labs started live in Kathará and in the port): nightly, on demand
+#    (workflow_dispatch, any branch), and for a release: packages.yml calls this workflow on
+#    a tag v*, and publishes only if it is green on that very commit. They test against
+#    software and machines this project does not control (the original under load, Docker
+#    Hub, GitHub's runners and caches), so they do not block a push: a failure shows on the
+#    nightly run and is looked into; it blocks a release.
 #  - weekly: the contract cases against the original's latest commit (drift; never blocks).
 name: compat
 
 on:
   push:
-    # what the suite never reads (the same list as the plan job's filter below)
+    # branches only: a tag's run is the one packages.yml calls (workflow_call)
+    branches: ["**"]
+    # what the suite never reads
     paths-ignore:
       - "**.md"
       - "docs/**"
@@ -38,6 +43,15 @@ on:
       oracle_commit:
         description: "the original's commit (empty: the pinned one)"
         default: ""
+  # the release (packages.yml, on a tag): every heavy job, on the tagged commit
+  workflow_call:
+    inputs:
+      levels:
+        type: string
+        default: "L1,L2,L3,K3,K4"
+      oracle_commit:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -53,7 +67,7 @@ env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: "4"
 
 jobs:
-  # Is there anything to check beyond the documents, and is this a heavy tier?
+  # Is this a heavy tier (nightly, on demand, a release), and against which original?
   plan:
     runs-on: ubuntu-24.04
     outputs:
@@ -61,33 +75,22 @@ jobs:
       oracle_commit: ${{ steps.p.outputs.oracle_commit }}
       drift: ${{ steps.p.outputs.drift }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - id: p
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          BEFORE: ${{ github.event.before }}
-          BASE: ${{ github.event.pull_request.base.sha }}
           SCHEDULE: ${{ github.event.schedule }}
-          INPUT_COMMIT: ${{ github.event.inputs.oracle_commit }}
+          INPUT_COMMIT: ${{ inputs.oracle_commit }}
         run: |
           heavy=false; drift=false; commit="$INPUT_COMMIT"
+          # a run called by packages.yml carries the caller's event: the push of a tag
           case $EVENT in
-            pull_request) heavy=true; base=$BASE ;;
-            push) [[ $REF == refs/heads/main ]] && heavy=true; base=$BEFORE ;;
-            schedule|workflow_dispatch) heavy=true; base="" ;;
+            schedule|workflow_dispatch) heavy=true ;;
+            push) [[ $REF == refs/tags/v* ]] && heavy=true ;;
           esac
           if [[ $EVENT == schedule && $SCHEDULE == "41 3 * * 0" ]]; then
             drift=true
             commit=$(git ls-remote https://git.launchpad.net/marionnet refs/heads/master | cut -f1)
-          fi
-          # documents, packaging, the other workflows only: nothing the suite could see
-          if [[ $heavy == true && -n $base && ! $base =~ ^0+$ ]] && git cat-file -e "$base" 2>/dev/null; then
-            if ! git diff --name-only "$base" HEAD | grep -qvE '\.md$|^docs/|^assets/|^packaging/|^\.github/workflows/(ci|packages)\.yml$'; then
-              heavy=false; echo "nothing the suite uses changed: the heavy jobs are skipped"
-            fi
           fi
           if [[ -n $commit && ! $commit =~ ^[0-9a-f]{7,40}$ ]]; then
             echo "::error::not a commit id: $commit"; exit 1
@@ -270,7 +273,7 @@ jobs:
         env:
           LEVEL: ${{ matrix.level }}
           BACKEND: ${{ matrix.backend }}
-          LEVELS_INPUT: ${{ github.event.inputs.levels }}
+          LEVELS_INPUT: ${{ inputs.levels }}
           DRIFT: ${{ needs.plan.outputs.drift }}
         run: |
           if [[ -n $LEVELS_INPUT && ,$LEVELS_INPUT, != *,$LEVEL,* ]]; then echo "not asked for"; exit 0; fi
@@ -376,7 +379,7 @@ jobs:
         env:
           LEVELS: ${{ matrix.levels }}
           FILTER: ${{ matrix.filter }}
-          LEVELS_INPUT: ${{ github.event.inputs.levels }}
+          LEVELS_INPUT: ${{ inputs.levels }}
         run: |
           if [[ -n $LEVELS_INPUT && ,$LEVELS_INPUT, != *,$LEVELS,* ]]; then echo "not asked for"; exit 0; fi
           # in two steps: a failing fetch must fail the step (inside $(…) piped into eval it would

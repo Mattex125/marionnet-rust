@@ -126,13 +126,16 @@ Continuous integration (`.github/workflows/`):
   (its tests and L1 on the `gui` backend, under Xvfb);
 - `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
   own runners:
-  - K1 and K2 on every push (Kathará's lab reader and the import, against Kathará; a
-    minute); K2-03, the imported projects opened by the original, with the heavy jobs, and
-    K3/K4 (Kathará's labs live, in Docker) in jobs of their own;
-  - the heavy jobs on pull requests to `main`, pushes to `main`, nightly and on demand: the
-    original built from Launchpad at the pinned commit, then L1, L2 and L3 (twice) on the
-    oracle, `marionnet-rs` and the GUI, one job each. A change that only touches documents
-    skips them;
+  - K1 and K2 on every push and pull request (Kathará's lab reader and the import, against
+    Kathará; a few minutes); with `ci.yml` and `packages.yml`, what a push must pass;
+  - the heavy jobs nightly, on demand (Actions → compat → Run workflow, any branch), and for
+    every release: the original built from Launchpad at the pinned commit, then L1, L2 and L3
+    (twice) on the oracle, `marionnet-rs` and the GUI, one job each; K2-03 (the imported
+    projects opened by the original); K3/K4 (Kathará's labs live, in Docker). They test
+    against what this project does not control (the original under load, Docker Hub, the
+    runners and their caches), so they do not block a push: a red nightly run is looked into
+    (GitHub mails it); they do block a release (below). Run them on demand before merging
+    anything that touches the core, the harness or the CI scripts;
   - weekly, the same against the original's latest commit, to see a change on its side (it
     reports, never blocks);
 - `packages.yml`: the packages, installed and checked in fresh containers (see Releasing).
@@ -171,12 +174,15 @@ the x86_64 image is reported as SKIP with the reason.
 The `packages` workflow (`.github/workflows/packages.yml`) builds the `.deb` and the binary
 tarball on Ubuntu 24.04, installs and checks them in fresh containers (Ubuntu 24.04 and 26.04,
 Debian 13, Arch from the binary and from the sources), and on a tag `v<version>` (equal to the
-`version` of `Cargo.toml`) publishes the GitHub release: the packages, their version-less
-copies (the README's "latest" links), `SHA256SUMS`, and the AUR recipes with their checksums
-and `.SRCINFO`, ready to be pushed to the AUR.
+`version` of `Cargo.toml`) runs the whole compatibility suite (`compat.yml`, called) on the
+tagged commit, then publishes the GitHub release: the packages, their version-less copies
+(the README's "latest" links), `SHA256SUMS`, and the AUR recipes with their checksums and
+`.SRCINFO`, ready to be pushed to the AUR. Nothing is published unless that suite is green;
+when one of its jobs fails for a reason outside the code (a runner, a cache, a download),
+"Re-run failed jobs" on that run tries it again, and the release follows.
 
-Without a tag the same job runs as a rehearsal on every push, and stops just before
-publishing. To release, in one commit: the new `version` in the root `Cargo.toml`, the
+Without a tag the same job runs as a rehearsal on every push, without the suite, and stops
+just before publishing. To release, in one commit: the new `version` in the root `Cargo.toml`, the
 `Cargo.lock` that goes with it (any plain `cargo build`, or `cargo update -w`, rewrites the
 workspace crates' versions there; the release builds with `--locked` and fails without it),
 and `packaging/release-notes.md`. Once that commit is green on `main`:

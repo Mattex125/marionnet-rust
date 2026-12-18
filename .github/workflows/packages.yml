@@ -1,7 +1,9 @@
 # The packages: built once (on Ubuntu 24.04, the oldest supported Debian-family release),
 # installed and checked in a fresh container of every supported distribution, and, on a tag
-# v<version>, published as a GitHub release with the AUR recipes. Without a tag the release job
-# runs all the same, up to the publication: the path a tag takes is checked at every push.
+# v<version>, published as a GitHub release with the AUR recipes, once the whole compatibility
+# suite (compat.yml, called here: the real original, Kathará, real guests) is green on the
+# tagged commit. Without a tag the release job runs all the same, up to the publication, and
+# without that suite: the path a tag takes is checked at every push.
 name: packages
 
 on:
@@ -10,6 +12,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      compat:
+        description: "also run the whole compatibility suite, as a release does (a rehearsal of the release's whole path; nothing is published without a tag)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -87,8 +94,22 @@ jobs:
           docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD:/src:ro" "${{ matrix.image }}" \
             bash /src/packaging/test/check-installer.sh "${{ needs.build.outputs.version }}"
 
+  # a release only of what passes the whole compatibility suite, on this very commit; when a
+  # job of it fails for a reason outside the code (a runner, a cache, a download), "Re-run
+  # failed jobs" on this run tries it again, and the release follows
+  compat:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.compat
+    uses: ./.github/workflows/compat.yml
+
   release:
-    needs: [build, install, installer]
+    needs: [build, install, installer, compat]
+    # without a tag: the rehearsal, which waits for the suite only when it was asked for
+    if: >-
+      !cancelled()
+      && needs.build.result == 'success' && needs.install.result == 'success'
+      && needs.installer.result == 'success'
+      && (needs.compat.result == 'success'
+          || (needs.compat.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-24.04
     permissions:
       contents: write

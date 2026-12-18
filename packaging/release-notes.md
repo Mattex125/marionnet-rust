@@ -34,7 +34,8 @@ it. A release whose GTK is too old (Ubuntu 22.04) is refused in plain words.
 variant no longer goes through the shell.
 
 **Compatibility, checked continuously.** The CI now runs the real original Marionnet and
-Kathará against marionnet-rs on every change to `main` and every night. The references are
+Kathará against marionnet-rs every night, and before every release: this one was published
+only once that whole suite passed on its commit. The references are
 fixed (the original at its commit; Kathará 3.9.0, its Docker images and network plugin by
 digest), so a result changes only when marionnet-rs does
 ([COMPATIBILITY.md](https://github.com/Mattex125/marionnet-rust/blob/main/COMPATIBILITY.md)).
