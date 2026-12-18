@@ -20,6 +20,10 @@ fn main() {
     if args.iter().any(|a| a == "--help" || a == "-h") {
         usage();
     }
+    if matches!(args.first().map(String::as_str), Some("--version" | "-V")) {
+        println!("marionnet-rs {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let Some(path) = serve::socket_path_of(&args) else {
         usage()
     };

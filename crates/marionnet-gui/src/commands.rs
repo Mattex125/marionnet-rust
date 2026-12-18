@@ -145,6 +145,13 @@ fn import_kathara(args: &[String]) -> i32 {
 }
 
 fn run_doctor(args: &[String]) -> i32 {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "marionnet doctor: checks this computer for Marionnet (guest images, programs, \
+             /dev/tun, the privileged helpers, the display) and says how to fix what is missing"
+        );
+        return 0;
+    }
     if !args.is_empty() {
         eprintln!("marionnet doctor takes no argument\n{USAGE}");
         return 2;

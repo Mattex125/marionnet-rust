@@ -4,7 +4,9 @@ Marionnet is a virtual network laboratory: you draw a network of Linux machines,
 switches, hubs and links to the outside world, then run it. Every machine is a real Linux
 system (User-Mode Linux), every cable a real link with the defects you give it. This is the
 guide of the Rust version's graphical interface, `marionnet`. Its projects are the original
-Marionnet's `.mar` files: both open each other's projects.
+Marionnet's `.mar` files: it opens the original's projects, old formats included, and saves
+them in the current format (v3), which an original Marionnet from August 2026 on opens (an
+older one does not: keep a copy of a project you will take back to it).
 
 ## Installing
 

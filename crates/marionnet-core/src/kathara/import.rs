@@ -931,6 +931,15 @@ pub fn import_into(
                 e.class, e.message
             )
         })?;
+        // every device becomes a machine, which needs a guest image (else the first `add
+        // machine` fails with the model's terse "no filesystem is installed")
+        if !lab.devices.0.is_empty() && inv.machine.epithets().is_empty() {
+            return Err(format!(
+                "no guest image is installed, so the lab's devices cannot become machines: \
+                 run `{} images fetch` first",
+                crate::doctor::command_name()
+            ));
+        }
         let plan = plan(&lab, &dir, inv, opts)?;
         let mut readme = plan.report.text();
         readme.push_str("\nFrom the lab's lab.conf:\n");

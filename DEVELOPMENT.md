@@ -175,7 +175,13 @@ Debian 13, Arch from the binary and from the sources), and on a tag `v<version>`
 copies (the README's "latest" links), `SHA256SUMS`, and the AUR recipes with their checksums
 and `.SRCINFO`, ready to be pushed to the AUR.
 
+Without a tag the same job runs as a rehearsal on every push, and stops just before
+publishing. To release, in one commit: the new `version` in the root `Cargo.toml`, the
+`Cargo.lock` that goes with it (any plain `cargo build`, or `cargo update -w`, rewrites the
+workspace crates' versions there; the release builds with `--locked` and fails without it),
+and `packaging/release-notes.md`. Once that commit is green on `main`:
+
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.2.0 && git push origin v0.2.0
 ```
 
