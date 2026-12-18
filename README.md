@@ -91,7 +91,10 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
 It installs the package of your distribution (Ubuntu, Debian, Mint: the `.deb`; Arch,
 Omarchy, EndeavourOS, Manjaro: a package built with `makepkg`, with the 32-bit C library of
 the routers), asks for your password when it needs it, offers to download the guest images,
-and checks the computer with `marionnet doctor`. Options go after `bash -s --`: `--yes` asks
+and checks the computer with `marionnet doctor`. marionnet-rs becomes the `marionnet`
+command: if an original Marionnet is there, the script says what happens to it (below) and
+asks before touching it. No `curl`? `sudo apt install curl`, or use
+`wget -qO- <the same URL> | bash`. Options go after `bash -s --`: `--yes` asks
 nothing, `--no-images` skips the images, `--system` installs them for every account. The
 script is [`packaging/install-release.sh`](packaging/install-release.sh); read it first if you
 prefer.
@@ -108,19 +111,32 @@ images stay in `~/.local/share/marionnet`; delete that folder too if you want th
 
 ### If you already have the original Marionnet
 
+marionnet-rs is the `marionnet` command: once it is installed, typing `marionnet` should
+start it. What happens to an original Marionnet depends on how it was installed.
+
 - **Installed as a package** (the `marionnet` package, with apt or pacman): the two are
   the same `marionnet` command, so marionnet-rs takes its place. `install.sh` asks first, and
   does nothing if you say no. The original's image packages, your guest images and your
-  projects stay and work with this one, and so does its sudoers rule. To go back, remove
-  marionnet-rs and install the original again.
-- **Built from its sources, in `/usr/local`**: it stays, side by side. Typed in a terminal,
-  `marionnet` starts the original, because `/usr/local/bin` comes first in the `PATH`; the
-  applications menu and `/usr/bin/marionnet` start marionnet-rs (`marionnet doctor` points
-  this out). The guest images in `/usr/local/share/marionnet` serve both. The sudoers rule
-  (`/etc/sudoers.d/marionnet*`) serves one of the two at a time, the one whose
-  `marionnet-sudoers.sh` wrote it last; removing marionnet-rs never takes away the
-  original's. To make `marionnet` start this one, delete the original's command:
-  `sudo rm /usr/local/bin/marionnet /usr/local/bin/marionnet.native` (its images stay).
+  projects stay and work with this one. The privileged helpers are marionnet-rs's from then
+  on: grant them again (`marionnet doctor` gives the command). To go back, swap the two in
+  one step, which keeps the image packages: `sudo apt install marionnet marionnet-rs-`
+  (Arch: build the original's AUR package again; pacman offers to remove marionnet-rs-bin), then grant
+  the original's helpers again.
+- **Built from its sources, in `/usr/local`** (or a launcher of yours in `~/.local/bin` or
+  `~/bin`): it stays. Those folders come before `/usr/bin` in the `PATH`, so typed in a
+  terminal `marionnet` would still start the original. `install.sh` names it and offers to
+  rename it to `marionnet-original` (never to delete it): then `marionnet` starts
+  marionnet-rs, and `marionnet-original` the original. Installed by hand (the `.deb`, the Arch
+  package), the package prints the same advice, and `marionnet doctor` gives the command:
+  `sudo mv /usr/local/bin/marionnet /usr/local/bin/marionnet-original`. The applications menu
+  and `/usr/bin/marionnet` always start marionnet-rs. The guest images in
+  `/usr/local/share/marionnet` serve both. The sudoers rule (`/etc/sudoers.d/marionnet*`)
+  serves one of the two at a time, the one whose `marionnet-sudoers.sh` wrote it last;
+  removing marionnet-rs never takes away the original's.
+- **An alias or a function** named `marionnet` in `~/.bashrc` (or `~/.bash_aliases`,
+  `~/.profile`, `~/.zshrc`) wins over every command: `install.sh` names the file and the line.
+- **A terminal that was open during the installation** may remember where `marionnet` was:
+  open a new one, or run `hash -r` in it.
 - **Projects**: marionnet-rs opens the original's projects, old formats included, and saves
   them in the current format (v3). An original from August 2026 on reads that format; an
   older one, as in many labs, does not. Keep a copy of a project you will take back to an
@@ -349,8 +365,10 @@ in the window: main menu, **System Check**.
   runs guests; `marionnet images fetch --all` adds the Debian wheezy image, which uses it.
 - **No console window on Wayland** (Hyprland, Omarchy, GNOME...): the consoles are xterms,
   which need XWayland.
-- **Another Marionnet starts instead of this one**: an original Marionnet in `/usr/local`
-  comes first in the `PATH`; `marionnet doctor` names it.
+- **Another Marionnet starts instead of this one**: another `marionnet` (an original in
+  `/usr/local`, a launcher in `~/.local/bin`) comes first in the `PATH`;
+  `/usr/bin/marionnet doctor` names it and gives the command that renames it. See "If you
+  already have the original Marionnet".
 
 ## Repository layout
 

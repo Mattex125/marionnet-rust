@@ -1,7 +1,28 @@
+# another `marionnet` earlier in the PATH (an original Marionnet built in /usr/local): named,
+# with the command that renames it (never removed here)
+_marionnet_shadow() {
+  m=marionnet
+  for d in /usr/local/bin /usr/local/sbin; do
+    if [ -e "$d/marionnet" ] || [ -L "$d/marionnet" ]; then
+      m=/usr/bin/marionnet
+      echo "Note: $d/marionnet (another Marionnet, the original?) comes first in the PATH:"
+      echo "  typed in a terminal, 'marionnet' starts that one. To make it start marionnet-rs,"
+      echo "  rename it (it stays usable):  sudo mv $d/marionnet $d/marionnet-original"
+      echo "  or start this one as /usr/bin/marionnet."
+    fi
+  done
+}
+
 post_install() {
+  _marionnet_shadow
+  echo "marionnet-rs is now the 'marionnet' command (in place of an original Marionnet's)."
   echo "Marionnet: the guest images come apart. Open Marionnet, or run"
-  echo "  marionnet images fetch     (for you)  or  sudo marionnet images fetch --system"
-  echo "then 'marionnet doctor' to check the rest (the routers need lib32-glibc, from [multilib])."
+  echo "  $m images fetch     (for you)  or  sudo $m images fetch --system"
+  echo "then '$m doctor' to check the rest (the routers need lib32-glibc, from [multilib])."
+}
+
+post_upgrade() {
+  _marionnet_shadow
 }
 
 # the sudoers rules granting the gates go with them, but only when every gate they name is

@@ -19,6 +19,39 @@ trap 'rm -rf "$stage"' EXIT
 
 DESTDIR="$stage/root" "$here/scripts/install.sh" /usr >/dev/null
 
+# what Debian policy asks of every package's documentation: the copyright file (machine
+# readable, the full license in the system's common-licenses) and a Debian changelog
+doc="$stage/root/usr/share/doc/marionnet-rs"
+cat > "$doc/copyright" <<'COPYRIGHT'
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: marionnet-rs
+Source: https://github.com/Mattex125/marionnet-rust
+
+Files: *
+Copyright: 2026 marionnet-rs contributors
+License: GPL-2+
+
+Files: usr/bin/marionnet-*.sh
+Copyright: 2007-2026 Jean-Vincent Loddo
+           2007-2013 Luca Saiu
+           2023-2026 Université Sorbonne Paris Nord
+License: GPL-2+
+Comment: the original Marionnet's privileged helpers, unmodified; their provenance and
+ digests are in README.host.md and gates.sha256. marionnet-rs as a whole is a rewrite of
+ Marionnet (https://www.marionnet.org): see NOTICE.
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify it under the
+ terms of the GNU General Public License as published by the Free Software Foundation;
+ either version 2 of the License, or (at your option) any later version.
+ .
+ On Debian systems, the complete text of the GNU General Public License version 2 can
+ be found in /usr/share/common-licenses/GPL-2.
+COPYRIGHT
+printf 'marionnet-rs (%s) unstable; urgency=medium\n\n  * Release %s: see https://github.com/Mattex125/marionnet-rust/releases/tag/v%s\n\n -- marionnet-rs contributors <marionnet-rs@users.noreply.github.com>  %s\n' \
+  "$version" "$version" "$version" "$(date -R -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}")" \
+  | gzip -9n > "$doc/changelog.Debian.gz"
+
 # the shared libraries the executables need, at the versions of this build host
 mkdir -p "$stage/shlibs/debian"
 printf 'Source: marionnet-rs\n\nPackage: marionnet-rs\nArchitecture: amd64\n' \
@@ -80,10 +113,23 @@ PRERM
 cat > "$stage/root/DEBIAN/postinst" <<'POSTINST'
 #!/bin/sh
 set -e
-if [ "$1" = configure ] && [ -z "$2" ]; then
-  echo "Marionnet: the guest images come apart. Open Marionnet, or run"
-  echo "  marionnet images fetch     (for you)  or  sudo marionnet images fetch --system"
-  echo "then 'marionnet doctor' to check the rest."
+if [ "$1" = configure ]; then
+  m=marionnet
+  for d in /usr/local/bin /usr/local/sbin; do
+    if [ -e "$d/marionnet" ] || [ -L "$d/marionnet" ]; then
+      m=/usr/bin/marionnet
+      echo "Note: $d/marionnet (another Marionnet, the original?) comes first in the PATH:"
+      echo "  typed in a terminal, 'marionnet' starts that one. To make it start marionnet-rs,"
+      echo "  rename it (it stays usable):  sudo mv $d/marionnet $d/marionnet-original"
+      echo "  or start this one as /usr/bin/marionnet."
+    fi
+  done
+  if [ -z "$2" ]; then
+    echo "marionnet-rs is now the 'marionnet' command (in place of an original Marionnet's)."
+    echo "Marionnet: the guest images come apart. Open Marionnet, or run"
+    echo "  $m images fetch     (for you)  or  sudo $m images fetch --system"
+    echo "then '$m doctor' to check the rest."
+  fi
 fi
 POSTINST
 chmod 0755 "$stage/root/DEBIAN/prerm" "$stage/root/DEBIAN/postinst"

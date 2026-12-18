@@ -368,9 +368,10 @@ pub fn system_check_dialog(parent: &impl IsA<gtk::Widget>) {
         })
         .await
         .unwrap_or_else(|_| "The checks could not run.".into());
+        let m = marionnet_core::doctor::command_name();
         text.buffer().set_text(&format!(
-            "{report}\nThe same report in a terminal: marionnet doctor\n\
-             Guest images: marionnet images fetch (for you) or sudo marionnet images fetch --system,\n\
+            "{report}\nThe same report in a terminal: {m} doctor\n\
+             Guest images: {m} images fetch (for you) or sudo {m} images fetch --system,\n\
              then restart Marionnet.\n"
         ));
     });

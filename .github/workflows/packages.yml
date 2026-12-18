@@ -74,7 +74,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:24.04", "debian:13", "archlinux:latest"]
+        # 22.04: too old (its GTK); the installer must refuse it in words
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13", "archlinux:latest", "ubuntu:22.04"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

@@ -145,6 +145,27 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|p| is_executable(p))
 }
 
+/// How to name this program in an instruction: `marionnet` when typing that starts this one,
+/// its full path (`/usr/bin/marionnet`) when another `marionnet` comes first in the `PATH`
+/// (an original Marionnet in /usr/local would answer the bare name, and not understand).
+pub fn command_name() -> String {
+    let mine = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("marionnet")))
+        .filter(|p| p.is_file());
+    let Some(mine) = mine else {
+        return "marionnet".into();
+    };
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
+    match which("marionnet") {
+        Some(first) if !same(&first, &mine) => mine.display().to_string(),
+        _ => "marionnet".into(),
+    }
+}
+
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -298,7 +319,10 @@ fn check_arch() -> Check {
             "Architecture",
             "x86_64 with AMX (a recent Xeon): the 64-bit UML kernel cannot run guests on it; \
              only the images with the 32-bit kernel do (Debian wheezy, the routers)",
-            Some("marionnet images fetch --all   (adds the wheezy machine image)".into()),
+            Some(format!(
+                "{} images fetch --all   (adds the wheezy machine image)",
+                command_name()
+            )),
         )
     } else if a == "x86_64" {
         Check::ok("Architecture", a)
@@ -322,7 +346,7 @@ fn check_images(f: Family) -> Vec<Check> {
         .parent()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    let fetch = Some("marionnet images fetch".to_string());
+    let fetch = Some(format!("{} images fetch", command_name()));
     let mut out = vec![];
     // a configuration file that sends the search elsewhere (an original Marionnet's)
     for key in [
@@ -482,13 +506,15 @@ fn check_gates() -> Vec<Check> {
     }
 }
 
-/// Another Marionnet (the original, in /usr/local) earlier in the `PATH` than this one: its
-/// `marionnet` is what a terminal starts (the menu entry names this one by its full path), its
-/// gates what a bare `sudo marionnet-sudoers.sh` runs.
+/// Another `marionnet` earlier in the `PATH` than this one (an original Marionnet built in
+/// /usr/local, a launcher in ~/.local/bin or ~/bin): it is what a terminal starts (the menu
+/// entry names this one by its full path); likewise for the gates a bare `sudo
+/// marionnet-sudoers.sh` runs. The fix renames it, never deletes it.
 fn check_shadowing() -> Option<Check> {
     let me = std::env::current_exe().ok()?.canonicalize().ok()?;
     let dir = me.parent()?.to_path_buf();
     let mut found = vec![];
+    let mut renames = vec![];
     for name in ["marionnet", "marionnet-sudoers.sh", "marionnet-tap.sh"] {
         let ours = dir.join(name);
         if !ours.is_file() {
@@ -499,6 +525,16 @@ fn check_shadowing() -> Option<Check> {
             let ours_c = ours.canonicalize().unwrap_or(ours.clone());
             if first_c != ours_c {
                 found.push(format!("{} (not {})", first.display(), ours.display()));
+                let writable = first.parent().is_some_and(|d| {
+                    std::ffi::CString::new(d.as_os_str().as_encoded_bytes())
+                        .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+                });
+                renames.push(format!(
+                    "{}mv {} {}-original",
+                    if writable { "" } else { "sudo " },
+                    first.display(),
+                    first.display()
+                ));
             }
         }
     }
@@ -509,12 +545,12 @@ fn check_shadowing() -> Option<Check> {
         Level::Warn,
         "Another Marionnet",
         format!(
-            "found first in the PATH: {}. It is probably an original Marionnet installed in \
-             /usr/local: typed by name, these commands run it instead of this one. Use the \
-             full paths, or remove the other installation",
+            "found first in the PATH: {}. Typed by name, these commands start that one (an \
+             original Marionnet, or another launcher) instead of this one. Renaming it keeps it \
+             usable under its new name; or type this one's full path",
             found.join(", ")
         ),
-        None,
+        Some(renames.join("; ")),
     ))
 }
 
