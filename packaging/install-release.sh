@@ -171,7 +171,12 @@ case $family in
     if ! grep -q '^\[multilib\]' /etc/pacman.conf; then
       warn "the [multilib] repository is off: the routers' images need its lib32-glibc"
       if ask "Enable [multilib] in /etc/pacman.conf?" y; then
-        $SUDO sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
+        if grep -q '^#\[multilib\]' /etc/pacman.conf; then
+          $SUDO sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
+        else  # no section to uncomment (a trimmed pacman.conf, as Docker's Arch image has)
+          printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' | $SUDO tee -a /etc/pacman.conf >/dev/null
+        fi
+        grep -q '^\[multilib\]' /etc/pacman.conf || die "could not enable [multilib] in /etc/pacman.conf"
       fi
     fi
     extra=()

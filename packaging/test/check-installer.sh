@@ -119,8 +119,13 @@ echo "alias marionnet='echo alias'" >> ~student/.bashrc
 log=$(mktemp)
 chmod 0666 "$log"
 {
-  for _ in $(seq 1 900); do grep -q "Rename /usr/local/bin/marionnet" "$log" && break; sleep 1; done
-  printf 'y\n'
+  # only that question is expected here: any other one gets no answer, and the checks below
+  # fail at once with the transcript
+  for _ in $(seq 1 900); do
+    if grep -q "Rename /usr/local/bin/marionnet" "$log"; then printf 'y\n'; break; fi
+    grep -qE '\? \[(Y/n|y/N)\]' "$log" && break
+    sleep 1
+  done
   sleep 5
 } | su student -c "script -qfec 'bash /src/packaging/install-release.sh --from $files --no-images' $log" \
   >/dev/null 2>&1 || { cat "$log"; fail "install.sh at a terminal failed"; }
