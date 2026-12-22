@@ -147,6 +147,12 @@ def watch_suspension(parent):
             return
         if (state == "T") != frozen:
             frozen = not frozen
+            # podman freezes the processes; the kernel would still answer for the machine (a
+            # ping, say), so its network cards stop too
+            for t in os.listdir(f"/proc/{parent}/task"):
+                for c in open(f"/proc/{parent}/task/{t}/children").read().split():
+                    if open(f"/proc/{c}/comm").read().strip() == "vde_plug2tap":
+                        os.kill(int(c), signal.SIGSTOP if frozen else signal.SIGCONT)
             r = subprocess.run(["podman", "pause" if frozen else "unpause", name], capture_output=True, text=True)
             log("suspended" if frozen else "resumed", r.returncode, r.stderr.strip()[-200:])
         time.sleep(0.05)
