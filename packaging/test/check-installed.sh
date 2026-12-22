@@ -5,7 +5,7 @@
 # only: the filesystems are a gigabyte), the real UML kernels (the i386 one needs the 32-bit C
 # library the package recommends), a headless session that runs a switch with the
 # distribution's VDE, a machine that is a container run by the distribution's Podman (all there
-# is on ARM), and the window under Xvfb.
+# is on ARM), the window under Xvfb, and an upgrade from the first release.
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
@@ -29,11 +29,14 @@ marionnet-sudoers.sh check student || fail "marionnet-sudoers.sh check: the rule
 
 step "the NAT bridge, granted to the student: built with its DHCP server, then taken away"
 if command -v pacman >/dev/null; then pacman -S --noconfirm --needed jq dnsmasq >/dev/null; fi
+nat_bridge() {
+  su student -c 'marionnet-natbridge.sh up --owner-pid $$ --dhcp && ip -br addr show type bridge &&
+      pgrep -a dnsmasq && marionnet-natbridge.sh down --owner-pid $$ && ! pgrep dnsmasq' \
+    || fail "the NAT bridge"
+  ! ip -br link | grep '^mnbr' || fail "a bridge was left"
+}
 marionnet-sudoers.sh install --enable-natbridge student >/dev/null || fail "install --enable-natbridge"
-su student -c 'marionnet-natbridge.sh up --owner-pid $$ --dhcp && ip -br addr show type bridge &&
-    pgrep -a dnsmasq && marionnet-natbridge.sh down --owner-pid $$ && ! pgrep dnsmasq' \
-  || fail "the NAT bridge"
-! ip -br link | grep '^mnbr' || fail "a bridge was left"
+nat_bridge
 su student -c 'marionnet-lanbridge.sh status' || fail "marionnet-lanbridge.sh status"
 marionnet-sudoers.sh uninstall student >/dev/null || fail "marionnet-sudoers.sh uninstall"
 
@@ -160,5 +163,18 @@ else
 fi
 if ls /etc/sudoers.d/marionnet* >/dev/null 2>&1; then fail "the sudoers rules outlived the package"; fi
 [[ ! -e /usr/bin/marionnet ]] || fail "marionnet is still installed"
+
+if [[ $(uname -m) == x86_64 ]] && command -v apt-get >/dev/null; then
+  step "an upgrade from the first release: what was granted stays, and its NAT bridge is repaired"
+  old=marionnet-rs_0.1.0_amd64.deb
+  curl -fsSL --retry 5 --retry-all-errors -o "/tmp/$old" \
+    "https://github.com/Mattex125/marionnet-rust/releases/download/v0.1.0/$old" || fail "no $old"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q "/tmp/$old" >/dev/null
+  marionnet-sudoers.sh install --enable-natbridge student >/dev/null || fail "0.1.0: the grant"
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q "/dist/marionnet-rs_${version}_amd64.deb" >/dev/null
+  [[ $(marionnet --version) == "marionnet $version" ]] || fail "after the upgrade: $(marionnet --version)"
+  marionnet-sudoers.sh check student || fail "the upgrade lost what was granted"
+  nat_bridge
+fi
 
 echo "ALL CHECKS PASSED ($(. /etc/os-release; echo "$PRETTY_NAME"))"
