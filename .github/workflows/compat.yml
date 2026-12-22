@@ -444,6 +444,10 @@ jobs:
         run: |
           if [[ -n $LEVELS_INPUT && ,$LEVELS_INPUT, != *,C,* ]]; then echo "not asked for"; exit 0; fi
           sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container
+          skipped=$(jq -r '[.[-1][] | select(.outcome=="SKIP") | .id] | join(" ")' results/*-containers-check.json)
+          # C-08 wants the original's guests too, which an ARM computer cannot run
+          expected=C-08; [[ $(uname -m) != x86_64 ]] || expected=""
+          [[ $skipped == "$expected" ]] || { echo "::error::skipped: ${skipped:-nothing}; expected: ${expected:-nothing}"; exit 1; }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
