@@ -117,7 +117,13 @@ const DEFAULT_IMAGES: &[(&str, &str, &str)] = &[
     ("kathara/quagga", "guignol", "kathara-quagga"),
 ];
 /// Images that need what no User-Mode Linux guest has (a P4 switch, an OpenFlow controller...).
-const UNSUPPORTED_IMAGES: &[&str] = &["kathara/p4", "kathara/sdn", "kathara/pox", "kathara/ryu"];
+const UNSUPPORTED_IMAGES: &[&str] = &[
+    "kathara/bmv2",
+    "kathara/p4",
+    "kathara/sdn",
+    "kathara/pox",
+    "kathara/ryu",
+];
 
 /// The most interfaces a Marionnet machine has (Kind::port_bounds).
 const MAX_INTERFACES: usize = 8;

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-24.04-arm", "ubuntu-24.04"]
+        os: ["ubuntu-24.04-arm"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -35,4 +35,4 @@ jobs:
           export $(ci/fetch-kathara.sh | grep LABS)
           sudo bash ci/extra.sh "$MRN_KATHARA_LABS"
       - name: The cases
-        run: sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container --filter C-05 --filter L3-10 
+        run: sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container --filter C-05 

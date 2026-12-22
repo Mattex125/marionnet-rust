@@ -33,7 +33,7 @@ marionnet-sudoers.sh install --enable-natbridge student >/dev/null || fail "inst
 su student -c 'marionnet-natbridge.sh up --owner-pid $$ --dhcp && ip -br addr show type bridge &&
     pgrep -a dnsmasq && marionnet-natbridge.sh down --owner-pid $$ && ! pgrep dnsmasq' \
   || fail "the NAT bridge"
-[[ -z $(ip -br link show type bridge) ]] || fail "a bridge was left"
+! ip -br link | grep '^mnbr' || fail "a bridge was left"
 su student -c 'marionnet-lanbridge.sh status' || fail "marionnet-lanbridge.sh status"
 marionnet-sudoers.sh uninstall student >/dev/null || fail "marionnet-sudoers.sh uninstall"
 

@@ -521,8 +521,10 @@ const CHANGES: [(&str, &str, &str); 7] = [
     ),
     (
         "a file of another user's",
-        "useradd -m caio && su caio -c 'echo t > /home/caio/f'",
-        "stat -c %U:%a /home/caio/f | tee /dev/stderr | grep -x caio:644",
+        // (its mode is set, not left to the umask: where the folders of the computer have a
+        // default ACL, as GitHub's runners do, a new file in an image's folder follows that)
+        "useradd -m caio && su caio -c 'echo t > /home/caio/f && chmod 640 /home/caio/f'",
+        "stat -c %U:%a /home/caio/f | tee /dev/stderr | grep -x caio:640",
     ),
     (
         "a setuid program",

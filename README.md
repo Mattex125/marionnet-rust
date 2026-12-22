@@ -301,9 +301,9 @@ marionnet images fetch kathara/bind debian:13
 ```
 
 A project moves freely between a PC and an ARM computer: a distribution that is not installed
-is replaced by the default one, with a notice. Only the saved disks do not cross: a disk belongs
-to the kind of machine that wrote it. The [user guide](USER-GUIDE.md#machines-that-are-containers)
-has the other differences.
+is replaced by the default one, with a notice. Only the saved disks stay behind: the other kind
+of machine cannot read them. The [user guide](USER-GUIDE.md#machines-that-are-containers) has
+the other differences, how to use an image of your own, and a classroom without Internet access.
 
 ### For a computer lab
 
@@ -321,13 +321,16 @@ sudo marionnet-sudoers.sh install --enable-natbridge %students
 The students need nothing else. Keep each session's working files on a local disk: when the
 temporary directory is on a network file system, `marionnet doctor` says so, and
 `MARIONNET_TMPDIR=/tmp` fixes it. A classroom without Internet access installs the images from
-a local copy with `--from /path/to/copy`.
+a local copy with `--from /path/to/copy`. (Containers are each account's own, and are carried
+[another way](USER-GUIDE.md#machines-that-are-containers).)
 
 ### Optional: the guests' way to the host, and the bridges
 
 Machines, routers, switches, hubs, cables and the *world gateway* need no privilege. The
-guests' access to the host (`eth42`, which the containers do not have), the *NAT bridge* and the *LAN bridge* go through small
-privileged helpers of the original Marionnet, which an administrator grants once:
+guests' access to the host (`eth42`, which the containers do not have), the *NAT bridge* and
+the *LAN bridge* go through small privileged helpers of the original Marionnet, which an
+administrator grants once (the bridges also need `jq`, `iptables` and `dnsmasq`: on Ubuntu and
+Debian they come with the package, on Arch `marionnet doctor` asks for them):
 
 ```bash
 sudo marionnet-sudoers.sh install --enable-natbridge "$USER"
@@ -402,12 +405,13 @@ they are distributed, `.zip` included. What happens:
 The **report**, printed and kept in the project, lists everything as *translated*,
 *approximated* or *not supported*: nothing is dropped silently. The import refuses, with the
 reason, a lab Kathará itself refuses, a device with more than 8 interfaces, and images no guest
-can stand for (P4, SDN controllers), unless they are installed as containers
-(`marionnet images fetch kathara/p4`). What the User-Mode Linux kernels lack is named per
-device: tunnels (IP-in-IP, GRE), VXLAN, multipath routes, `ip rule`; with the lab's own images,
-`marionnet images fetch --containers`, nothing is missing. A device's other images can be
-pointed at an installed one in `~/.config/marionnet/kathara-images.conf`, one `image = distribution` per
-line (for example `kathara/mytools = debian-trixie-16341`).
+can stand for: P4 switches, SDN controllers. It names, device by device, what the User-Mode
+Linux kernels lack: tunnels (IP-in-IP, GRE), VXLAN, multipath routes, `ip rule`. On the lab's
+own images nothing is missing, P4 and SDN included: `marionnet images fetch --containers`
+downloads the usual three, `marionnet images fetch kathara/bmv2` the one a lab asks for (the
+import says which). A device's other images can be pointed at an installed distribution in
+`~/.config/marionnet/kathara-images.conf`, one `image = distribution` per line (for example
+`kathara/mytools = debian-trixie-16341`).
 
 The project is a normal `.mar`: it opens in the original Marionnet too. Scripts can import
 through the control socket (`import-kathara <lab> <project.mar>`).
@@ -417,7 +421,8 @@ own parser and ours (identical on all of them and on thousands of generated ones
 28 labs (27 official ones and one of ours) in Kathará and in Marionnet and compares every
 device: addresses, routes, the files that landed, the daemons running, and a ping from every
 device to every address. The few differences that remain come from the guests' routing
-daemons and kernels, and are listed in [COMPATIBILITY.md](COMPATIBILITY.md).
+daemons and kernels, and are listed in [COMPATIBILITY.md](COMPATIBILITY.md). On ARM, where each
+device runs the image it runs in Kathará, 29 labs are compared, and there is none.
 
 ## When something does not work
 
@@ -426,9 +431,9 @@ marionnet doctor
 ```
 
 checks everything the networks need (the images, VDE, xterm, Graphviz, the 32-bit C library of
-the routers, `/dev/net/tun`, the privileged helpers, the working directory, the display) and,
-for each problem, prints the command that fixes it on your distribution. The same report is
-in the window: main menu, **System Check**.
+the routers or, for the containers, Podman and what it needs, `/dev/net/tun`, the privileged
+helpers, the working directory, the display) and, for each problem, prints the command that
+fixes it on your distribution. The same report is in the window: main menu, **System Check**.
 
 - **Machines do not start, routers do**: on a recent Xeon (with AMX) only the 32-bit kernel
   runs guests; `marionnet images fetch --all` adds the Debian wheezy image, which uses it.
@@ -443,16 +448,16 @@ in the window: main menu, **System Check**.
 
 | Path | What is there |
 |---|---|
-| `crates/marionnet-core/` | the engine, without any GUI: the network model, the `.mar` projects (and the formats of Marionnet 1.x), the Kathará lab reader and import (`kathara/`), the processes of a simulation (UML, VDE), the control socket, `doctor`; also the headless server `marionnet-rs` |
+| `crates/marionnet-core/` | the engine, without any GUI: the network model, the `.mar` projects (and the formats of Marionnet 1.x), the Kathará lab reader and import (`kathara/`), the processes of a simulation (UML, VDE), the control socket, `doctor`; also the headless server `marionnet-rs`, and `marionnet-container`, which runs a machine that is a container (`container/`) |
 | `crates/marionnet-gui/` | the application `marionnet`: the GTK 4 / libadwaita window, the canvas, the inspector and the tables; its `doctor` and `images` commands; GUI tests under Xvfb |
 | `crates/oracle-harness/` | the differential test suite (`mrn-suite`) that compares the port with the original Marionnet and the Kathará import with Kathará: cases, goldens, fixtures |
 | `host/` | the original Marionnet's privileged helpers and image installer, unmodified (provenance and digests in `host/README.md`) |
 | `scripts/` | `install.sh` (installs a build), `marionnet_telnet.sh` (the routers' terminals) |
-| `packaging/` | the `.deb`, the tarball, the Arch PKGBUILDs, the `slirpvde` build, and the install test run in containers |
+| `packaging/` | the `.deb`, the tarball, the Arch PKGBUILDs, the `slirpvde` build, Podman's AppArmor profile, and the install test run in containers |
 | `data/` | the desktop entry, the `.mar` file type, the icons |
 | `assets/` | the README's pictures |
 | `oracle/` | how to build the original Marionnet used as the test oracle |
-| `.github/workflows/` | CI (lint, tests, the suite's first level, the GUI), compatibility (against the original Marionnet and against Kathará, see [COMPATIBILITY.md](COMPATIBILITY.md)) and packages (build, install checks on four distributions, releases) |
+| `.github/workflows/` | CI (lint, tests, the suite's first level, the GUI), compatibility (against the original Marionnet and against Kathará, see [COMPATIBILITY.md](COMPATIBILITY.md)) and packages (build, install checks on four distributions, releases); each on PCs and on ARM computers |
 
 Building, testing and releasing are described in [DEVELOPMENT.md](DEVELOPMENT.md).
 
