@@ -1,7 +1,7 @@
 #!/bin/bash
 # lab.sh GROUP — what a Marionnet lab needs, asked of rootless Podman containers plugged into
 # Marionnet's own VDE switches and cables. Run as a user with no privilege at all.
-# GROUP: security base routing cables gateway life scale. One "PASS|FAIL|INFO" line per fact.
+# GROUP: security tools base routing cables gateway life scale. One "PASS|FAIL|INFO" line per fact.
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -u
@@ -67,6 +67,28 @@ security)
   links_same() { [[ $(ip -o link | wc -l) == "$links" ]]; }
   t "the host's network has no new interface" links_same
   ;;
+tools)
+  # Programs a student runs in a machine, against the AppArmor profiles that the computer has
+  # for its own programs of the same path
+  mk m; mk n "$BASE"
+  info "a machine's processes run as: $(x m 'cat /proc/self/attr/current' 2>&1 | tr -d '\0')"
+  info "profiles of the computer: $(ls /etc/apparmor.d 2>/dev/null | grep -vE '^(abi|abstractions|disable|force-complain|local|tunables|apache2.d)$' | wc -l) files"
+  confined() {  # confined MACHINE: every program of the machine whose path has a profile of the computer
+    local paths; paths=$(grep -rhoE '^(profile[[:space:]]+[^[:space:]]+[[:space:]]+)?/[^[:space:]]+' /etc/apparmor.d --include='*' 2>/dev/null | grep -oE '/[^[:space:]]+$' | grep -vE '[*@]' | sort -u)
+    # shellcheck disable=SC2046
+    x "$1" "for p in $(eval echo $(tr '\n' ' ' <<<"$paths")); do [ -f \$p ] && [ -x \$p ] && printf '%s ' \$p; done"
+  }
+  info "programs of kathara/frr with a profile here: $(confined m)"
+  info "programs of kathara/base with a profile here: $(confined n)"
+  label() { x m '(tcpdump -ni lo >/dev/null 2>&1 & echo $! >/tmp/pid; wait) & sleep 1; tr -d "\0" </proc/$(cat /tmp/pid)/attr/current; kill -9 $(cat /tmp/pid)' 2>&1; }
+  info "tcpdump in a machine runs as: $(label)"
+  t "a signal ends tcpdump" x m 'tcpdump -ni lo >/dev/null 2>&1 & p=$!; sleep 1; kill $p || exit 1; for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $p 2>/dev/null || exit 0; sleep 0.2; done; exit 1'
+  t "tcpdump writes a capture where the student likes" x m 'mkdir -p /srv/x && cd /srv/x && (tcpdump -c1 -ni lo -w mycapture >/tmp/o 2>&1 & sleep 1; ping -c2 -i0.2 127.0.0.1 >/dev/null; sleep 1); cat /tmp/o; test -s mycapture && tcpdump -r mycapture'
+  t "dnsmasq with a configuration of its own" x n 'mkdir -p /srv/y && printf "port=5353\nno-resolv\naddress=/lab.test/10.9.8.7\n" > /srv/y/d.conf && (dnsmasq -C /srv/y/d.conf --pid-file=/srv/y/pid) && dig +short +time=2 -p 5353 @127.0.0.1 lab.test | tee /dev/stderr | grep -qx 10.9.8.7'
+  t "named with a zone of its own" x n 'mkdir -p /srv/z && printf "zone \"lab.test\" { type master; file \"/srv/z/db\"; };\noptions { directory \"/srv/z\"; listen-on port 5300 { any; }; pid-file \"/srv/z/pid\"; recursion no; dnssec-validation no; };\n" > /srv/z/named.conf && printf "\$TTL 60\n@ IN SOA ns root 1 60 60 60 60\n@ IN NS ns\nns IN A 10.1.1.1\nwww IN A 10.4.5.6\n" > /srv/z/db && chown -R bind /srv/z && named -u bind -c /srv/z/named.conf; sleep 1.5; dig +short +time=2 -p 5300 @127.0.0.1 www.lab.test | tee /dev/stderr | grep -qx 10.4.5.6'
+  t "ping, as a user of the machine" x m 'useradd -m tizio 2>/dev/null; su tizio -c "ping -c1 -W1 127.0.0.1"'
+  t "less, man-like pagers, ssh-keygen, python3" x m 'echo a | less -F && ssh-keygen -q -t ed25519 -N "" -f /srv/key && python3 -c "print(1)"'
+  ;;
 base)
   sw s && mk a && mk b && plug a eth0 s && plug b eth0 s || { echo "FAIL  $G set-up"; exit 1; }
   addr a eth0 10.0.0.1/24; addr b eth0 10.0.0.2/24
@@ -82,8 +104,27 @@ base)
   t "IPv6 addresses and ping" v6
   ra() { x b 'sysctl -qw net.ipv6.conf.all.forwarding=1; printf "interface eth0 { AdvSendAdvert on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; prefix 2001:db8:5::/64 { }; };\n" > /etc/radvd.conf; radvd -m logfile -l /tmp/r.log' && until_ok 12 x a 'ip -6 addr show eth0 | grep -q 2001:db8:5:'; }
   t "IPv6 autoconfiguration (radvd)" ra
-  vlan() { x a 'ip link add link eth0 name eth0.10 type vlan id 10 && ip addr add 10.10.0.1/24 dev eth0.10 && ip link set eth0.10 up' && x b 'ip link add link eth0 name eth0.10 type vlan id 10 && ip addr add 10.10.0.2/24 dev eth0.10 && ip link set eth0.10 up' && pingok a 10.10.0.2; }
-  t "802.1Q VLAN between two machines" vlan
+  # a tagged frame: a cable carries it, a switch drops it unless it was given that VLAN
+  vlan() { x a "ip link add link $1 name $1.10 type vlan id 10 && ip addr add $2.1/24 dev $1.10 && ip link set $1 up && ip link set $1.10 up" && x b "ip link add link $1 name $1.10 type vlan id 10 && ip addr add $2.2/24 dev $1.10 && ip link set $1 up && ip link set $1.10 up"; }
+  sw cab -hub; plug a eth5 cab; plug b eth5 cab; vlan eth5 10.10.5
+  t "802.1Q VLAN between two machines, on a cable" until_ok 3 pingok a 10.10.5.2
+  sw trunk "-M $W/trunk.mgmt"; plug a eth6 trunk; plug b eth6 trunk; vlan eth6 10.10.6
+  t "802.1Q VLAN: a switch without it drops it" not pingok a 10.10.6.2 1
+  onsw() { python3 - "$W/$1.mgmt" "${@:2}" <<'PY'
+import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(3)
+def reply():
+    b = b""
+    while not b.endswith(b"vde$ "): b += s.recv(4096)
+    return b.decode()
+reply()
+for c in sys.argv[2:]:
+    s.sendall((c + "\n").encode()); r = reply(); print(c, "->", r.strip()[:60])
+    if "1000 Success" not in r: sys.exit(1)
+PY
+  }
+  t "802.1Q VLAN: the switch is told of it, on its console" onsw trunk "vlan/create 10" "vlan/addport 10 1" "vlan/addport 10 2"
+  t "802.1Q VLAN between two machines, through that switch" until_ok 3 pingok a 10.10.6.2
   t "bridge with STP inside a machine" x a 'ip link add br0 type bridge stp_state 1 && ip link set br0 up && ip link del br0'
   t "brctl" x a 'brctl addbr br1 && brctl stp br1 on && brctl delbr br1'
   tun() { local r; x a "ip tunnel add t$1 mode $1 local 10.0.0.1 remote 10.0.0.2 && ip addr add 10.20.0.1/30 dev t$1 && ip link set t$1 up" && x b "ip tunnel add t$1 mode $1 local 10.0.0.2 remote 10.0.0.1 && ip addr add 10.20.0.2/30 dev t$1 && ip link set t$1 up" && pingok a 10.20.0.2; r=$?; x a "ip tunnel del t$1" 2>/dev/null; x b "ip tunnel del t$1" 2>/dev/null; return $r; }

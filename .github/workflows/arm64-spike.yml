@@ -29,12 +29,12 @@ jobs:
       - name: The images, and Podman as this user sees it
         run: sudo ci/arm64-spike/as-student.sh pull.sh
       - name: "Pass A: a freshly started computer, nothing prepared"
-        run: sudo ci/arm64-spike/as-student.sh all.sh log-a security base cables | tee pass-a.txt
-      - name: The kernel modules a package would load at boot
-        run: sudo ci/arm64-spike/modules.sh
-      - name: "Pass B: with those modules"
+        run: sudo ci/arm64-spike/as-student.sh all.sh log-a security tools base cables | tee pass-a.txt
+      - name: What a package would prepare, once
+        run: sudo ci/arm64-spike/prepare.sh
+      - name: "Pass B: with that"
         run: |
-          sudo ci/arm64-spike/as-student.sh all.sh log-b base routing gateway life | tee pass-b.txt
+          sudo ci/arm64-spike/as-student.sh all.sh log-b tools base cables routing gateway life | tee pass-b.txt
           sudo N=20 ci/arm64-spike/as-student.sh all.sh log-b scale | tee -a pass-b.txt
       - name: What the scripts complained of
         if: always()
@@ -42,7 +42,7 @@ jobs:
       - name: The verdict
         if: always()
         run: |
-          { echo "### ${{ matrix.os }}"; echo '```'; echo "-- A: nothing prepared"; cat pass-a.txt; echo "-- B: with the modules"; cat pass-b.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### ${{ matrix.os }}"; echo '```'; echo "-- A: nothing prepared"; cat pass-a.txt; echo "-- B: prepared"; cat pass-b.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           grep -h '^FAIL' pass-b.txt && exit 1
           grep -c '^PASS' pass-b.txt
 
@@ -91,10 +91,10 @@ jobs:
           sudo ci/arm64-spike/setup.sh
           sudo install -m 755 -o studente bin/* /home/studente/spike/
       - run: sudo ci/arm64-spike/as-student.sh pull.sh
-      - run: sudo ci/arm64-spike/modules.sh
+      - run: sudo ci/arm64-spike/prepare.sh
       - name: A laboratory, from start to end
         run: |
-          echo 'xvfb-run -a bash marionnet.sh ./marionnet-rs' | sudo tee /home/studente/spike/lab-in-x.sh >/dev/null
+          printf '#!/bin/bash\nxvfb-run -a bash marionnet.sh ./marionnet-rs\n' | sudo tee /home/studente/spike/lab-in-x.sh >/dev/null; sudo chmod 755 /home/studente/spike/lab-in-x.sh
           sudo VERBOSE=1 ci/arm64-spike/as-student.sh lab-in-x.sh | tee marionnet.txt
           { echo "### marionnet-rs on ${{ matrix.os }}"; echo '```'; grep -E '^(PASS|FAIL|INFO)' marionnet.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           ! grep '^FAIL' marionnet.txt

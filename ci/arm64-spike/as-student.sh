@@ -6,4 +6,4 @@
 set -eu
 exec systemd-run --quiet --pipe --wait --collect --uid=studente -p PAMName=login \
   -p WorkingDirectory=/home/studente/spike -E "N=${N:-}" -E "VERBOSE=${VERBOSE:-}" -- \
-  /usr/bin/env -u XDG_CONFIG_HOME /bin/bash -l "$@"   # the runner sets its own user's for everyone
+  /usr/bin/env -u XDG_CONFIG_HOME /bin/bash -lc 'exec ./"$0" "$@"' "$@"   # the runner sets its own user's for everyone
