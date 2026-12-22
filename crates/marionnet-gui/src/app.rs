@@ -266,6 +266,10 @@ pub fn application(
         if let Some((_, scheme)) = STYLES.iter().find(|(n, _)| *n == saved_style()) {
             adw::StyleManager::default().set_color_scheme(*scheme);
         }
+        // a text to read is not selected as a whole when its dialog opens
+        if let Some(s) = gtk::Settings::default() {
+            s.set_gtk_label_select_on_focus(false);
+        }
         // the xterms of the guests and switches take the window's style
         let sm = adw::StyleManager::default();
         config::set_dark_terminals(sm.is_dark());

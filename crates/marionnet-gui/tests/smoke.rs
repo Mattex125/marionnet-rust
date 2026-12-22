@@ -10,7 +10,8 @@
 use adw::prelude::*;
 use gtk::glib;
 use marionnet_core::control::Server;
-use marionnet_core::inventory::Inventory;
+use marionnet_core::inventory::{Filesystem, Inventory};
+use marionnet_core::model::Kind;
 use marionnet_core::project::State;
 use marionnet_gui::link::CoreLink;
 use marionnet_gui::ui::Ui;
@@ -39,6 +40,24 @@ fn activate(ui: &Ui, action: &str, path: Option<&Path>) {
 
 fn names(ui: &Ui) -> Vec<String> {
     ui.components().into_iter().map(|c| c.name).collect()
+}
+
+/// A project made on a computer with images: a machine and a switch.
+fn project_with_a_machine(file: &Path) {
+    let mut inv = Inventory::default();
+    inv.machine.default_filesystem = Some("there".into());
+    inv.machine.kernels = vec!["there".into()];
+    inv.machine.filesystems = vec![Filesystem {
+        epithet: "there".into(),
+        supported_kernels: vec!["there".into()],
+        ..Default::default()
+    }];
+    let mut st = State::new(Arc::new(inv));
+    st.new_project(file);
+    st.net.new_node(Kind::Machine, "m1", None).unwrap();
+    st.net.new_node(Kind::Switch, "s1", None).unwrap();
+    st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));
+    st.close();
 }
 
 async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
@@ -117,6 +136,45 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
         .await;
     until("the toast", || {
         ui.toasts_shown().iter().any(|t| t == "Something to know")
+    })
+    .await?;
+
+    if ui.window.visible_dialog().is_some() {
+        return Err("a notification that loses nothing opened a dialog".into());
+    }
+
+    // a project that loses something on this computer (here no image is installed) says so in
+    // a dialog, before it can be saved
+    let lossy = dir.join("lossy.mar");
+    project_with_a_machine(&lossy);
+    ui.set_answer(None);
+    activate(&ui, "win.open-at", Some(&lossy));
+    until("what the project lost, in a dialog", || {
+        ui.window.visible_dialog().is_some()
+    })
+    .await?;
+    until("its switch alone, behind the dialog", || {
+        names(&ui) == ["s1"]
+    })
+    .await?;
+    if let Ok(out) = std::env::var("MRN_SMOKE_SHOT") {
+        glib::timeout_future(Duration::from_millis(900)).await;
+        let _ = std::process::Command::new("import")
+            .args(["-window", "root", &out])
+            .status();
+    }
+    // (libadwaita 1.5 ignores a close while the dialog is still appearing)
+    until("the dialog closed", || match ui.window.visible_dialog() {
+        Some(d) => {
+            d.close();
+            false
+        }
+        None => true,
+    })
+    .await?;
+    activate(&ui, "win.open-at", Some(&p2));
+    until("two.mar again", || {
+        ui.project().active && ui.project().file.as_deref() == Some(&p2) && names(&ui) == ["s1"]
     })
     .await?;
 

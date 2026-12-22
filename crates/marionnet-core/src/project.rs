@@ -662,4 +662,27 @@ mod tests {
         goes("trixie-1", uml, "wheezy-1", false);
         goes("kathara-frr", &tar, "kathara-base", false);
     }
+
+    /// Without any image installed the machines cannot be loaded: it is said, since saving
+    /// the project then would lose them.
+    #[test]
+    fn a_project_opened_without_images_says_what_it_lost() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("p.mar");
+        let mut st = State::new(computer(d.path(), "trixie-1", "6.12.95"));
+        st.new_project(&file);
+        st.net.new_node(Kind::Machine, "m1", None).unwrap();
+        st.net.new_node(Kind::Switch, "s1", None).unwrap();
+        st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));
+        st.close();
+        let mut st = State::new(Arc::new(Inventory::default()));
+        st.open_project(&file);
+        let names: Vec<_> = st.net.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["s1"]);
+        let items: Vec<_> = st.notes.list.iter().flat_map(|n| &n.items).collect();
+        assert_eq!(items.len(), 1);
+        assert!(items[0].summary.contains("no image is installed"));
+        assert!(items[0].detail.contains("machine"));
+        st.close();
+    }
 }

@@ -35,6 +35,9 @@ corner case of the original is reproduced. There the port may improve on the ori
 - projects that name files outside their own folder (a startup script or a disk state called
   `../x` or `/home/…`) are refused at opening, where the original would read, write or delete
   those files;
+- what the original leaves unsaid: a project opened where no guest image is installed loses its
+  machines and routers in both, and the port says so, in the window with a dialog, since saving
+  the project then would lose them for good;
 - features the original does not have. The Kathará import is one, but it is not free: its
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.
