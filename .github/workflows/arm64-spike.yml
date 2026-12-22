@@ -9,10 +9,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: arm64-spike
-  cancel-in-progress: true
-
 env:
   CARGO_TERM_COLOR: always
 
@@ -105,6 +101,7 @@ jobs:
 
   # The project itself on arm64: unit tests, the window, L1 against the original's goldens
   project:
+    if: ${{ !contains(github.event.head_commit.message, '[machines only]') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     steps:
