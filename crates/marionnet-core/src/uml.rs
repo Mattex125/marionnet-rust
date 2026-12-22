@@ -428,6 +428,9 @@ impl Uml {
         let control = crate::container::control_dir(&g.working_dir, &g.umid);
         if g.container {
             args.push(format!("control={}", control.display()));
+        } else {
+            // it may have been a container before: what that one complained of is not its own
+            let _ = std::fs::remove_dir_all(&control);
         }
         let mut head: Vec<String> = vec![format!("console_no={}", g.console_no)];
         head.push(format!("numeric_TZ={}", numeric_tz()));
