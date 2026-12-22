@@ -11,6 +11,8 @@ image=${1:?usage: run-in-container.sh IMAGE VERSION}
 version=${2:?usage: run-in-container.sh IMAGE VERSION}
 version=${version#v}
 here=$(cd "$(dirname "$0")/../.." && pwd)
+# Arch: its image lost the capabilities of newuidmap, which a computer has and Podman needs; the
+# package that brings it (shadow) is installed again
 case $image in
   archlinux-source)
     # the marionnet-rs PKGBUILD (built from the sources: Arch's own Rust), with this checkout
@@ -23,6 +25,7 @@ case $image in
       sed -i "/^#\[multilib\]/,/^#Include/ s/^#//" /etc/pacman.conf
       pacman -Syu --noconfirm --needed base-devel rust gtk4 libadwaita gtksourceview5 \
         xorg-server-xvfb xorg-xauth python procps-ng >/dev/null
+      pacman -S --noconfirm shadow >/dev/null
       useradd -m builder
       mkdir /build && cp /src/packaging/arch/marionnet-rs/* /dist/marionnet-rs-$VERSION.tar.gz /build/
       chown -R builder /build
@@ -35,6 +38,7 @@ case $image in
       set -e
       sed -i "/^#\[multilib\]/,/^#Include/ s/^#//" /etc/pacman.conf
       pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb xorg-xauth python procps-ng >/dev/null
+      pacman -S --noconfirm shadow >/dev/null
       useradd -m builder
       mkdir /build && cp /src/packaging/arch/marionnet-rs-bin/* /dist/marionnet-rs-$VERSION-$(uname -m)-linux.tar.gz /build/
       chown -R builder /build

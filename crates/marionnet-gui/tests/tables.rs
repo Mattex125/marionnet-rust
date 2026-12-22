@@ -46,6 +46,11 @@ async fn ok(ui: &Ui, line: &str) -> Result<Value, String> {
     }
 }
 
+/// The tables as they are now: a reading that a newer one overtook has shown nothing.
+async fn load(ui: &Rc<Ui>) {
+    while !ui.load_tables().await {}
+}
+
 fn act(ui: &Ui, action: &str, p: &str) {
     WidgetExt::activate_action(&ui.window, action, Some(&p.to_variant()))
         .unwrap_or_else(|e| panic!("{action}: {e}"));
@@ -133,7 +138,7 @@ async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
     ok(&ui, "save").await?;
 
     // interfaces: a cell of m1 (table), the same on m2 (verb)
-    ui.load_tables().await;
+    load(&ui).await;
     let r = row(&ui.tables.interfaces.rows(), &["m1", "eth0"])?;
     ui.tables.interfaces.edit(&r, 3, "10.0.0.9/24");
     ok(&ui, "ifconfig-set m2 eth0 ipv4-address 10.0.0.9/24").await?;
@@ -153,7 +158,7 @@ async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
         return Err(format!("interfaces: table {a}, verb {b}"));
     }
     // defects: a port direction, and a cable direction
-    ui.load_tables().await;
+    load(&ui).await;
     let r = row(&ui.tables.defects.rows(), &["m1", "eth0", "inward"])?;
     ui.tables.defects.edit(&r, 1, "7");
     let r = row(&ui.tables.defects.rows(), &["c1", "leftward"])?;
@@ -171,13 +176,13 @@ async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
     .await?;
     // the filter: one component
     ui.tables.select_filter("m1");
-    ui.load_tables().await;
+    load(&ui).await;
     if ui.tables.interfaces.rows().iter().any(|r| r.key[0] != "m1") {
         return Err("the filter shows other components".into());
     }
     ui.tables.select_filter("");
     // a snapshot's comment
-    ui.load_tables().await;
+    load(&ui).await;
     let hist = ui.tables.history.rows();
     let some = hist
         .iter()
@@ -195,7 +200,7 @@ async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
     .await?;
     if let Ok(path) = std::env::var("MRN_GUI_SHOT") {
         ui.show_view("defects");
-        ui.load_tables().await;
+        load(&ui).await;
         glib::timeout_future(Duration::from_millis(500)).await;
         let _ = std::process::Command::new("import")
             .args(["-window", "root", &path])
@@ -331,7 +336,7 @@ async fn documents(ui: Rc<Ui>, dir: PathBuf) -> R {
     until_async("the document listed", || {
         let ui = ui.clone();
         async move {
-            ui.load_tables().await;
+            load(&ui).await;
             ui.tables
                 .documents
                 .rows()
@@ -353,7 +358,7 @@ async fn documents(ui: Rc<Ui>, dir: PathBuf) -> R {
     until_async("the document removed", || {
         let ui = ui.clone();
         async move {
-            ui.load_tables().await;
+            load(&ui).await;
             ui.tables.documents.rows().is_empty()
         }
     })
@@ -362,7 +367,7 @@ async fn documents(ui: Rc<Ui>, dir: PathBuf) -> R {
     until_async("imported again", || {
         let ui = ui.clone();
         async move {
-            ui.load_tables().await;
+            load(&ui).await;
             ui.tables.documents.rows().len() == 1
         }
     })

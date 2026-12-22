@@ -130,9 +130,9 @@ pub fn is_here(reference: &str) -> bool {
 }
 
 /// `podman pull`, its progress shown, a few tries: a registry that says "too many requests" or
-/// a network that drops are no reason to start again by hand.
-fn pull(reference: &str) -> bool {
-    for wait in [2, 6, 0] {
+/// a network that drops are no reason to start again by hand. `once`: a single one.
+fn pull(reference: &str, once: bool) -> bool {
+    for wait in if once { &[0][..] } else { &[2, 6, 0] } {
         let done = Command::new("podman")
             .args(["pull", "--", reference])
             .stdin(Stdio::null())
@@ -142,7 +142,7 @@ fn pull(reference: &str) -> bool {
         if done {
             return true;
         }
-        std::thread::sleep(Duration::from_secs(wait));
+        std::thread::sleep(Duration::from_secs(*wait));
     }
     false
 }
@@ -150,15 +150,23 @@ fn pull(reference: &str) -> bool {
 /// Download `image`, unless it is here already, under its usual name.
 fn obtain(image: &str) -> Result<(), String> {
     let full = full_reference(image);
+    // some version of it: `podman load` brought it, on a computer without a network
+    let here = is_here(&full);
     if let Some(k) = known(image) {
         let tested = format!("{}@{}", repository(&full), k.digest);
-        if is_here(&tested) || pull(&tested) {
+        if is_here(&tested) || pull(&tested, here) {
             return podman(&["tag", &tested, &full]).map(|_| ());
         }
-        println!("{image}: the version tested with this release cannot be downloaded");
+        println!(
+            "{image}: the version tested with this release cannot be downloaded{}",
+            if here {
+                ": the one already here stays"
+            } else {
+                ""
+            }
+        );
     }
-    // `podman load` brought it, on a computer without a network
-    if is_here(&full) || pull(&full) {
+    if here || pull(&full, false) {
         Ok(())
     } else {
         Err(format!("{image} cannot be downloaded"))

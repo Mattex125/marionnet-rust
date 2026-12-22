@@ -674,11 +674,14 @@ impl Ui {
     /// Read the tables again (the visible one, or all when `all`).
     pub fn refresh_tables(self: &Rc<Self>) {
         let ui = self.clone();
-        glib::spawn_future_local(async move { ui.load_tables().await });
+        glib::spawn_future_local(async move {
+            ui.load_tables().await;
+        });
     }
 
-    /// Read every table now (tests: then look at the rows).
-    pub async fn load_tables(self: &Rc<Self>) {
+    /// Read every table now. `false`: another reading began meanwhile, and shows its rows in
+    /// place of this one's (tests: read again, then look at the rows).
+    pub async fn load_tables(self: &Rc<Self>) -> bool {
         let t = &self.tables;
         let generation = t.generation.get() + 1;
         t.generation.set(generation);
@@ -719,7 +722,7 @@ impl Ui {
         let mut rows = vec![];
         flatten(&ifc["rows"], &cols, 0, &[], 1, &mut rows);
         if !current() {
-            return;
+            return false;
         }
         t.interfaces.set_rows(keep(rows));
         let mut cols = vec!["Name"];
@@ -728,7 +731,7 @@ impl Ui {
         let mut rows = vec![];
         flatten(&d["rows"], &cols, 0, &[], 1, &mut rows);
         if !current() {
-            return;
+            return false;
         }
         t.defects.set_rows(keep(rows));
         let h = self.link.read_verb("history").await;
@@ -738,7 +741,7 @@ impl Ui {
             r.editable = (0..HISTORY.len()).map(|i| i == 3).collect();
         }
         if !current() {
-            return;
+            return false;
         }
         t.history.set_rows(keep(rows));
         let docs = self
@@ -759,7 +762,7 @@ impl Ui {
             .await
             .unwrap_or_default();
         if !current() {
-            return;
+            return false;
         }
         t.documents.set_rows(
             docs.into_iter()
@@ -771,5 +774,6 @@ impl Ui {
                 })
                 .collect(),
         );
+        true
     }
 }

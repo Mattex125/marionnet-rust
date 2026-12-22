@@ -32,7 +32,13 @@ use std::time::Duration;
 
 /// The images the import refuses: what they need (P4 switches, OpenFlow controllers) no
 /// Marionnet guest has.
-const UNSUPPORTED_IMAGES: &[&str] = &["kathara/p4", "kathara/sdn", "kathara/pox", "kathara/ryu"];
+const UNSUPPORTED_IMAGES: &[&str] = &[
+    "kathara/bmv2",
+    "kathara/p4",
+    "kathara/sdn",
+    "kathara/pox",
+    "kathara/ryu",
+];
 /// The interfaces of a Marionnet machine.
 const MAX_INTERFACES: usize = 8;
 /// The meta-data the translation uses; every other one must be in the report.

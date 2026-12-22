@@ -593,25 +593,28 @@ enum Source {
     Own(&'static str),
 }
 
-/// Labs a case leaves out of the comparison with UML guests, each with its reason.
-const OUT_OF_REACH: &[(&str, &str)] = &[
-    (
-        "main-labs/interdomain-routing/quagga/bgp-transit-as/kathara-lab_bgp-transit-as-tunnel-ipip",
-        "its BGP runs over IP-in-IP tunnels, which Marionnet's UML kernels do not have \
-         (CONFIG_NET_IPIP; the import's report says so): the tunnels are never created",
-    ),
+/// Labs that are no reference: Kathará itself gives different routes from one start to the next.
+const NO_REFERENCE: &[(&str, &str)] = &[
     (
         "main-labs/interdomain-routing/quagga/bgp-transit-as/kathara-lab_bgp-transit-as-redistribute-bgp-deterministic",
-        "Kathará itself gave different routes on two starts of it (measured on 12 December 2026), \
-         and where its starts agree two routers reach 100.0.0.1 only in Marionnet: left out \
-         until Kathará's result is stable and the difference explained",
+        "it redistributes BGP into RIP, where two exits at the same distance are told apart by \
+         which update came first: the routes, and the pings with them, change from one start to \
+         the next in Kathará itself (measured on 12 and 22 December 2026), and between two \
+         containers of the same image",
     ),
     (
-    "main-labs/interdomain-routing/quagga/bgp-transit-as/kathara-lab_bgp-transit-as-redistribute-bgp-nondeterministic",
-    "the lab shows BGP choosing a route by the order the updates arrive: the result changes from \
-     one start to the next, in Kathará too",
+        "main-labs/interdomain-routing/quagga/bgp-transit-as/kathara-lab_bgp-transit-as-redistribute-bgp-nondeterministic",
+        "the lab shows BGP choosing a route by the order the updates arrive: the result changes \
+         from one start to the next, in Kathará too",
     ),
 ];
+
+/// Labs that need what Marionnet's UML kernels do not have: only containers play them.
+const NOT_ON_UML: &[(&str, &str)] = &[(
+    "main-labs/interdomain-routing/quagga/bgp-transit-as/kathara-lab_bgp-transit-as-tunnel-ipip",
+    "its BGP runs over IP-in-IP tunnels, which Marionnet's UML kernels do not have \
+     (CONFIG_NET_IPIP; the import's report says so): the tunnels are never created",
+)];
 
 fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     if matches!(ctx.backend, Backend::Oracle) {
@@ -626,11 +629,10 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
             else {
                 return skip("Kathara-Labs not fetched: MRN_KATHARA_LABS (ci/fetch-kathara.sh)");
             };
-            match OUT_OF_REACH.iter().find(|(l, _)| l == rel) {
-                Some((_, why)) if ctx.env.containers.is_none() => {
-                    return skip(format!("{rel}: {why}"))
-                }
-                _ => {}
+            let uml = ctx.env.containers.is_none();
+            let not_here = NOT_ON_UML.iter().filter(|_| uml);
+            if let Some((_, why)) = NO_REFERENCE.iter().chain(not_here).find(|(l, _)| l == rel) {
+                return skip(format!("{rel}: {why}"));
             }
             PathBuf::from(root).join(rel)
         }

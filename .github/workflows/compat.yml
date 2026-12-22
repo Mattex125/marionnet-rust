@@ -464,7 +464,8 @@ jobs:
         include:
           - { part: 1, filter: "K3-01 K3-02 K3-03 K3-04 K3-05 K3-06" }
           - { part: 2, filter: "K3-07 K3-08 K3-09 K3-10 K3-11 K3-12" }
-          - { part: 3, filter: "K3-13 K3-14 K3-15 K3-16 K3-17 K3-18" }
+          # (K3-15 and K3-16 are skipped everywhere: Kathará itself is not stable on them)
+          - { part: 3, filter: "K3-13 K3-14 K3-17 K3-18" }
           - { part: 4, filter: "K4-01 K4-02 K4-03 K4-04 K4-05 K4-06" }
           - { part: 5, filter: "K4-07 K4-08 K4-09 K4-10 K4-11 K4-12 K4-13" }
     name: kathara-containers (${{ matrix.part }}/5)
