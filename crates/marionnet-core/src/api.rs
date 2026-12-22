@@ -152,24 +152,21 @@ pub fn open_console(server: &crate::control::Server, name: &str) -> Result<Strin
             Kind::Machine => Plan::Mconsole(
                 dev.uml
                     .as_ref()
-                    .map(|u| u.umid.clone())
+                    .map(|u| u.address.clone())
                     .ok_or_else(|| format!("{name} has no guest"))?,
             ),
             Kind::Router => {
-                let ip42 = dev
+                let uml = dev
                     .uml
                     .as_ref()
-                    .map(|u| u.ip42.clone())
                     .ok_or_else(|| format!("{name} has no guest"))?;
-                Plan::Spawn(
-                    sim.spawner.clone(),
-                    vec![
-                        "-T".into(),
-                        format!("{name} Quagga terminal (CISCO-IOS-like ZEBRA)"),
-                        "-e".into(),
-                        format!("marionnet_telnet.sh {ip42} 2601 45"),
-                    ],
-                )
+                let mut args = vec![
+                    "-T".into(),
+                    format!("{name} Quagga terminal (CISCO-IOS-like ZEBRA)"),
+                    "-e".into(),
+                ];
+                args.extend(uml.telnet_words(2601));
+                Plan::Spawn(sim.spawner.clone(), args)
             }
             Kind::Switch => {
                 let m = dev
@@ -190,7 +187,7 @@ pub fn open_console(server: &crate::control::Server, name: &str) -> Result<Strin
         }
     };
     match plan {
-        Plan::Mconsole(umid) => crate::uml::mconsole(&umid, "config con0=xterm", 5.0)
+        Plan::Mconsole(guest) => crate::uml::mconsole(&guest, "config con0=xterm", 5.0)
             .map(|_| format!("the console of {name} is open"))
             .map_err(|e| {
                 format!("the console of {name} could not be opened ({e}): is it still open?")

@@ -2574,7 +2574,10 @@ impl Server {
         let request = dir.join("report.request");
         let answer = dir.join("report.done");
         let report = dir.join("report.md");
-        let _ = std::fs::remove_file(&answer);
+        // both: the guest's root may have left a link to a file of this computer
+        for f in [&answer, &request] {
+            let _ = std::fs::remove_file(f);
+        }
         if let Err(e) = std::fs::write(&request, format!("{:.0}\n", now())) {
             return err(
                 "internal",
@@ -2654,7 +2657,10 @@ impl Server {
         let request = dir.join("exec.request");
         let answer = dir.join("exec.done");
         let output = dir.join("exec.out");
-        let _ = std::fs::remove_file(&answer);
+        // as for a report
+        for f in [&answer, &request] {
+            let _ = std::fs::remove_file(f);
+        }
         if let Err(e) = std::fs::write(
             &request,
             format!("id={id} timeout={command_timeout:.0}\n{command}\n"),

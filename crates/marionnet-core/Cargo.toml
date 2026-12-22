@@ -28,6 +28,11 @@ path = "src/bin/marionnet-rs.rs"
 name = "marionnet_uml_port_helper"
 path = "src/bin/marionnet_uml_port_helper.rs"
 
+# What runs a machine that is a container, installed in lib/marionnet-rs (`container::program`).
+[[bin]]
+name = "marionnet-container"
+path = "src/bin/marionnet-container.rs"
+
 [dev-dependencies]
 tar = { workspace = true }
 flate2 = { workspace = true }

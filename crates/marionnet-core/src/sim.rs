@@ -372,13 +372,7 @@ pub fn slirpvde_program() -> String {
     if crate::doctor::which(&named).is_some() {
         return named;
     }
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|e| Some(e.parent()?.parent()?.join("lib/marionnet-rs/slirpvde")));
-    beside
-        .into_iter()
-        .chain([std::path::PathBuf::from("/usr/lib/marionnet-rs/slirpvde")])
-        .find(|p| p.is_file())
+    crate::config::private_program("slirpvde")
         .map(|p| p.display().to_string())
         .unwrap_or(named)
 }

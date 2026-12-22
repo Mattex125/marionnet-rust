@@ -15,12 +15,14 @@
 //! - [`ocaml`], [`net`]: what the oracle's messages inherit from OCaml and `ocamlbricks`.
 //! - [`life`], [`sim`], [`vm`], [`uml`], [`history`]: the simulation level (VDE processes,
 //!   UML guests, COW states).
+//! - [`container`]: the machines that are containers, in a UML kernel's place.
 //! - [`host`], [`bridge`]: the privileged boundary (the oracle's gate scripts) and the two
 //!   bridges built on it.
 
 pub mod api;
 pub mod bridge;
 pub mod config;
+pub mod container;
 pub mod control;
 pub mod doctor;
 pub mod documents;

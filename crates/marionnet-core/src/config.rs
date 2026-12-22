@@ -335,6 +335,23 @@ pub fn companion_binary_path(name: &str) -> String {
     name.to_string()
 }
 
+/// A program of ours, or built by our packages, that nobody types: beside this executable (a
+/// build tree), in the `lib/marionnet-rs` of its prefix, or in `/usr/lib/marionnet-rs`.
+pub fn private_program(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    let dir = exe.as_deref().and_then(Path::parent);
+    let prefix = dir.and_then(Path::parent);
+    [
+        dir.map(Path::to_path_buf),
+        prefix.map(|p| p.join("lib/marionnet-rs")),
+        Some(PathBuf::from("/usr/lib/marionnet-rs")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|d| d.join(name))
+    .find(|p| p.is_file())
+}
+
 #[cfg(test)]
 mod conf_tests {
     use super::*;

@@ -139,6 +139,7 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
             "xterm".into()
         },
         show_unix_terminal: router && n.show_unix_terminal,
+        container: n.kernel == crate::container::KERNEL,
     };
     let uml = Uml::prepare(&g, source, &mut st.net.rng);
     if router {
@@ -148,20 +149,21 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
                 .find(|(a, _, _)| *a == q.acronym)
                 .map(|(_, _, p)| *p)
                 .unwrap_or(2601);
-            // `telnet_process ~delay:2.`: the delay is spent in its constructor
-            std::thread::sleep(Duration::from_secs(2));
-            dev.pending_accessories.push((
-                "xterm".into(),
-                crate::config::xterm_args(vec![
-                    "-T".into(),
-                    format!(
-                        "{name} Quagga terminal (CISCO-IOS-like {})",
-                        q.acronym.to_uppercase()
-                    ),
-                    "-e".into(),
-                    format!("marionnet_telnet.sh {} {port} 45", uml.ip42),
-                ]),
-            ));
+            if !uml.container {
+                // `telnet_process ~delay:2.`: the delay is spent in its constructor
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            let mut args = vec![
+                "-T".into(),
+                format!(
+                    "{name} Quagga terminal (CISCO-IOS-like {})",
+                    q.acronym.to_uppercase()
+                ),
+                "-e".into(),
+            ];
+            args.extend(uml.telnet_words(port));
+            dev.pending_accessories
+                .push(("xterm".into(), crate::config::xterm_args(args)));
         }
     }
     dev.uml = Some(uml);
@@ -292,11 +294,20 @@ fn terminate(uml: Option<Uml>, internals: Vec<Process>, accessories: Vec<Process
     let _ = h.join();
 }
 
+/// A container writes its disk state when it ends: say so if it could not.
+fn tell_what_was_lost(st: &mut State, name: &str) {
+    if let Some(e) = crate::container::error_of(&st.net.working_dir, name) {
+        let title = format!("{name}: something was lost");
+        st.notes.push("warning", &title, &format!("{e}."), vec![]);
+    }
+}
+
 /// Stop (or power off) a guest, with the session locked all along (closing a project).
 pub fn shutdown_locked(st: &mut State, name: &str, graceful: bool) {
     if let Some((u, i, a)) = take_processes(st, name) {
         terminate(u, i, a, graceful);
     }
+    tell_what_was_lost(st, name);
     if let Some(i) = st.net.node_index(name) {
         st.net.nodes[i].state = DevState::Off;
     }
@@ -334,6 +345,7 @@ pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool) {
         }
     }
     let mut st = crate::life::lock(sh);
+    tell_what_was_lost(&mut st, name);
     if let Some(i) = st.net.node_index(name) {
         if st.net.nodes[i].state.can_gracefully_shutdown() {
             st.net.nodes[i].state = DevState::Off;
@@ -351,16 +363,16 @@ pub fn suspend(st: &mut State, name: &str) {
         for p in &d.accessories {
             p.stop();
         }
-        if let Some(p) = d.uml.as_ref().and_then(|u| u.process.as_ref()) {
-            p.stop();
+        if let Some(u) = &d.uml {
+            u.suspend(true);
         }
     }
 }
 
 pub fn resume(st: &mut State, name: &str) {
     if let Some(d) = st.sim.as_ref().and_then(|s| s.nodes.get(name)) {
-        if let Some(p) = d.uml.as_ref().and_then(|u| u.process.as_ref()) {
-            p.cont();
+        if let Some(u) = &d.uml {
+            u.suspend(false);
         }
         for p in d.accessories.iter().rev() {
             p.cont();

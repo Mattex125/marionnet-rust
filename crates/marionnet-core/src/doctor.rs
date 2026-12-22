@@ -8,6 +8,7 @@
 //! oracle's own start-up probe, `sudo -n marionnet-tap.sh probe`, which never asks for a
 //! password.
 
+use crate::inventory::{Installations, Inventory};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -112,6 +113,10 @@ pub fn package(f: Family, what: &str) -> &'static str {
         ("lib32", Family::Debian) => "libc6-i386",
         ("lib32", Family::Arch) => "lib32-glibc",
         ("lib32", _) => "glibc.i686",
+        ("podman", _) => "podman",
+        ("newuidmap", Family::Debian) => "uidmap",
+        ("newuidmap", Family::Fedora) => "shadow-utils",
+        ("newuidmap", _) => "shadow",
         ("curl", _) => "curl",
         ("xz", Family::Debian) => "xz-utils",
         ("xz", _) => "xz",
@@ -309,38 +314,39 @@ fn progs_label(what: &str) -> &str {
     }
 }
 
-fn check_arch() -> Check {
+/// `containers`: some are installed.
+fn check_arch(containers: bool) -> Check {
     let a = std::env::consts::ARCH;
     let amx = std::fs::read_to_string("/proc/cpuinfo")
         .is_ok_and(|t| t.split_whitespace().any(|w| w == "amx_tile"));
     if a == "x86_64" && amx {
+        let what = "x86_64 with AMX (a recent Xeon): the 64-bit UML kernel cannot run guests on \
+                    it; only the images with the 32-bit kernel do (Debian wheezy, the routers)";
+        if containers {
+            return Check::ok("Architecture", format!("{what}, and the containers"));
+        }
         Check::bad(
             Level::Warn,
             "Architecture",
-            "x86_64 with AMX (a recent Xeon): the 64-bit UML kernel cannot run guests on it; \
-             only the images with the 32-bit kernel do (Debian wheezy, the routers)",
+            what,
             Some(format!(
-                "{} images fetch --all   (adds the wheezy machine image)",
+                "{0} images fetch --containers   (machines that are containers), or \
+                 {0} images fetch --all   (adds the wheezy machine image)",
                 command_name()
             )),
         )
     } else if a == "x86_64" {
         Check::ok("Architecture", a)
     } else {
-        Check::bad(
-            Level::Fail,
+        Check::ok(
             "Architecture",
-            format!(
-                "{a}: the guests are User-Mode Linux kernels for x86 and cannot run on this \
-                 processor (ARM machines and Apple Silicon Macs are not supported)"
-            ),
-            None,
+            format!("{a}: the machines are containers (the User-Mode Linux ones are for x86)"),
         )
     }
 }
 
-fn check_images(f: Family) -> Vec<Check> {
-    let inv = crate::inventory::Inventory::discover();
+/// The User-Mode Linux images.
+fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
     let place = inv
         .kernels_dir
         .parent()
@@ -366,7 +372,22 @@ fn check_images(f: Family) -> Vec<Check> {
             ));
         }
     }
-    if inv.machine.kernels.is_empty() {
+    let uml = |i: &Installations| {
+        i.filesystems
+            .iter()
+            .map(|f| f.epithet.clone())
+            .filter(|e| !i.is_container(e))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let kernels: Vec<String> = inv
+        .machine
+        .kernels
+        .iter()
+        .filter(|k| *k != crate::container::KERNEL)
+        .cloned()
+        .collect();
+    if kernels.is_empty() {
         out.push(Check::bad(
             Level::Fail,
             "Guest images",
@@ -375,14 +396,8 @@ fn check_images(f: Family) -> Vec<Check> {
         ));
         return out;
     }
-    let epithets = |i: &crate::inventory::Installations| {
-        i.filesystems
-            .iter()
-            .map(|f| f.epithet.clone())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    if inv.machine.filesystems.is_empty() {
+    let (machines, routers) = (uml(&inv.machine), uml(&inv.router));
+    if machines.is_empty() {
         out.push(Check::bad(
             Level::Fail,
             "Guest images",
@@ -393,14 +408,9 @@ fn check_images(f: Family) -> Vec<Check> {
         out.push(Check::ok(
             "Guest images",
             format!(
-                "{place}: kernels {}; machines {}; routers {}",
-                inv.machine.kernels.join(", "),
-                epithets(&inv.machine),
-                if inv.router.filesystems.is_empty() {
-                    "none".to_string()
-                } else {
-                    epithets(&inv.router)
-                }
+                "{place}: kernels {}; machines {machines}; routers {}",
+                kernels.join(", "),
+                if routers.is_empty() { "none" } else { &routers }
             ),
         ));
     }
@@ -413,7 +423,7 @@ fn check_images(f: Family) -> Vec<Check> {
         ));
     }
     // the 32-bit kernel of the router images needs the 32-bit C library
-    if inv.machine.kernels.iter().any(|k| k.ends_with("-i386")) {
+    if kernels.iter().any(|k| k.ends_with("-i386")) {
         let loader = ["/lib/ld-linux.so.2", "/usr/lib/ld-linux.so.2"]
             .iter()
             .any(|p| Path::new(p).exists());
@@ -439,13 +449,193 @@ fn check_images(f: Family) -> Vec<Check> {
     out
 }
 
-fn check_tun() -> Check {
+/// Can the machines be containers? Podman as this user, what the kernel allows, our AppArmor
+/// profile. `needed`: nothing else runs machines here, so a failure is one.
+pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
+    let level = if needed { Level::Fail } else { Level::Warn };
+    let mut out = vec![];
+    let title = "Containers";
+    let missing: Vec<String> = ["podman", "newuidmap"]
+        .into_iter()
+        .filter(|p| which(p).is_none())
+        .map(|p| package(f, p).to_string())
+        .collect();
+    if !missing.is_empty() {
+        out.push(Check {
+            level,
+            title: title.into(),
+            detail: format!(
+                "missing {}: no machine can be a container",
+                missing.join(", ")
+            ),
+            fix: Some(install_command(f, &missing)),
+            packages: missing,
+        });
+        return out;
+    }
+    let root = unsafe { libc::geteuid() } == 0;
+    // one question for all: does Podman work, may this user make namespaces, with how many ids?
+    match crate::container::podman(&["unshare", "cat", "/proc/self/uid_map"]) {
+        _ if root => out.push(Check::ok(title, "Podman, as root")),
+        Err(e) => out.push(Check::bad(
+            level,
+            title,
+            format!("Podman cannot make one for you: {e}"),
+            None,
+        )),
+        Ok(map) if crate::container::ids_of(&map) < 65536 => {
+            let user = std::env::var("USER").unwrap_or_else(|_| "$USER".into());
+            out.push(Check::bad(
+                level,
+                title,
+                "you have no subordinate ids (/etc/subuid, /etc/subgid): the users inside a \
+                 machine cannot exist",
+                Some(format!(
+                    "sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 {user} \
+                     && podman system migrate"
+                )),
+            ))
+        }
+        Ok(_) => out.push(Check::ok(title, "Podman makes them for you, without root")),
+    }
+    let Some(program) = crate::container::program() else {
+        out.push(Check::bad(
+            level,
+            title,
+            format!("{} is not installed", crate::container::PROGRAM),
+            Some("reinstall the marionnet-rs package".into()),
+        ));
+        return out;
+    };
+    let confined = std::fs::read_to_string("/sys/module/apparmor/parameters/enabled")
+        .is_ok_and(|t| t.trim() == "Y");
+    if confined {
+        let label = crate::uml::run(&format!(
+            "{} confinement",
+            crate::uml::quote(&program.display().to_string())
+        ))
+        .0;
+        if label.starts_with(crate::container::PROGRAM) {
+            out.push(Check::ok(
+                "AppArmor",
+                "the profile of the machines is loaded",
+            ));
+        } else {
+            let profile = "/etc/apparmor.d/marionnet-container";
+            out.push(Check::bad(
+                Level::Warn,
+                "AppArmor",
+                "the profile of the machines is not loaded: this computer's own profiles take \
+                 hold of the machines' programs (tcpdump cannot write a file, for one)",
+                Some(if Path::new(profile).exists() {
+                    format!("sudo apparmor_parser -r {profile}")
+                } else {
+                    "reinstall the marionnet-rs package".into()
+                }),
+            ));
+        }
+    }
+    let tunnels: Vec<&str> = ["ipip", "ip_gre", "sit"]
+        .into_iter()
+        .filter(|m| !Path::new("/sys/module").join(m).exists() && !is_built_in(m))
+        .collect();
+    if !tunnels.is_empty() {
+        out.push(Check::bad(
+            Level::Warn,
+            "Kernel modules",
+            "not loaded: the machines cannot make IP-in-IP, GRE and 6in4 tunnels (all the rest \
+             works)",
+            Some(format!("sudo modprobe -a {}", tunnels.join(" "))),
+        ));
+    }
+    out
+}
+
+fn is_built_in(module: &str) -> bool {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    std::fs::read_to_string(format!("/lib/modules/{}/modules.builtin", release.trim()))
+        .is_ok_and(|t| t.contains(&format!("/{module}.ko")))
+}
+
+/// The container images that are installed, each still on this computer.
+fn check_container_images(inv: &Inventory, needed: bool) -> Vec<Check> {
+    let title = "Container images";
+    let level = if needed { Level::Fail } else { Level::Warn };
+    let fetch = Some(format!(
+        "{} images fetch{}",
+        command_name(),
+        if needed { "" } else { " --containers" }
+    ));
+    let mut names = vec![];
+    let mut gone = vec![];
+    for (kind, i) in [("machines", &inv.machine), ("routers", &inv.router)] {
+        let here: Vec<&crate::inventory::Filesystem> = i
+            .filesystems
+            .iter()
+            .filter(|f| i.is_container(&f.epithet))
+            .collect();
+        if here.is_empty() {
+            continue;
+        }
+        let list: Vec<String> = here.iter().map(|f| f.epithet.clone()).collect();
+        names.push(format!("{kind} {}", list.join(", ")));
+        for f in here {
+            match crate::container::image_of_file(&f.path) {
+                Some(image) if crate::container::images::is_here(&image) => {}
+                Some(image) => gone.push(crate::container::images::short_name(&image)),
+                None => gone.push(f.path.display().to_string()),
+            }
+        }
+    }
+    gone.sort();
+    gone.dedup();
+    let mut out = vec![];
+    if names.is_empty() {
+        out.push(Check::bad(
+            level,
+            title,
+            "none: machines and routers cannot start",
+            fetch.clone(),
+        ));
+        return out;
+    }
+    if gone.is_empty() {
+        out.push(Check::ok(title, names.join("; ")));
+    } else {
+        out.push(Check::bad(
+            level,
+            title,
+            format!("no longer on this computer: {}", gone.join(", ")),
+            fetch.clone(),
+        ));
+    }
+    if inv.router.filesystems.is_empty() {
+        out.push(Check::bad(
+            Level::Warn,
+            "Router images",
+            "none: routers cannot be started",
+            fetch,
+        ));
+    }
+    out
+}
+
+/// `containers`: the machines are, or can be, containers, whose network cards it makes.
+fn check_tun(containers: bool) -> Check {
+    let (level, cost) = if containers {
+        (Level::Fail, "the machines have no network cards")
+    } else {
+        (
+            Level::Warn,
+            "the guests cannot reach the host, no NAT or LAN bridge",
+        )
+    };
     let tun = Path::new("/dev/net/tun");
     if !tun.exists() {
         return Check::bad(
-            Level::Warn,
+            level,
             "/dev/net/tun",
-            "missing: the guests cannot reach the host, no NAT or LAN bridge",
+            format!("missing: {cost}"),
             Some("sudo modprobe tun".into()),
         );
     }
@@ -456,9 +646,9 @@ fn check_tun() -> Check {
         Check::ok("/dev/net/tun", "usable")
     } else {
         Check::bad(
-            Level::Warn,
+            level,
             "/dev/net/tun",
-            "not readable and writable by you: the guests cannot reach the host",
+            format!("not readable and writable by you: {cost}"),
             Some("sudo chmod 0666 /dev/net/tun".into()),
         )
     }
@@ -619,10 +809,22 @@ fn check_display() -> Check {
 /// Every check, in the order they are shown.
 pub fn run() -> Vec<Check> {
     let (f, _) = family();
-    let mut out = vec![check_arch()];
-    out.extend(check_images(f));
+    let inv = Inventory::discover();
+    let containers = [&inv.machine, &inv.router]
+        .iter()
+        .any(|i| i.kernel_exists(crate::container::KERNEL));
+    // on x86 the containers are for whoever fetched some; elsewhere, the only machines
+    let needed = !crate::container::UML_RUNS_HERE;
+    let mut out = vec![check_arch(containers)];
+    if !needed && !(containers && inv.machine.kernels.len() == 1) {
+        out.extend(check_images(f, &inv));
+    }
+    if needed || containers {
+        out.extend(check_containers(f, needed));
+        out.extend(check_container_images(&inv, needed));
+    }
     out.extend(check_programs(f));
-    out.push(check_tun());
+    out.push(check_tun(needed || containers));
     out.extend(check_gates());
     out.extend(check_shadowing());
     out.push(check_working_directory());
