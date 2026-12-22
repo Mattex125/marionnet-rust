@@ -122,8 +122,9 @@ done
 running() { su student -c "podman ps -q" | wc -l; }
 for _ in $(seq 60); do [[ $(running) != 2 ]] || break; sleep 0.5; done
 if [[ $(running) != 2 ]]; then
+  # what Marionnet tells its user, and Podman's side of it
+  ask "notifications" || true
   su student -c "podman version; podman ps -a" || true
-  ask "log m1 boot" || true
   fail "not two containers"
 fi
 ask "exec m1 --timeout=30 ping -c3 -W2 10.0.0.2" | tee /dev/stderr | grep -q ' 0% packet loss' \
