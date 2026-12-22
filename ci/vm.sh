@@ -53,10 +53,30 @@ vm "marionnet doctor" || true
 vm 'echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; podman info --format "{{.Host.CgroupManager}} {{.Host.OCIRuntime.Name}} {{.Store.GraphDriverName}} {{.Version.Version}}"; systemctl --user is-system-running || true; ls -l /dev/net/tun; sysctl kernel.apparmor_restrict_unprivileged_userns 2>/dev/null' || true
 say "a lab of the user's, with the distributions the program chooses"
 vm "python3 src/ci/lab.py"
+if [[ ${PAGES:-} == 64k ]]; then
+  say "a kernel with 64 KB pages (Apple's computers with Linux have 16 KB ones; the others 4 KB)"
+  vm 'set -e; export DEBIAN_FRONTEND=noninteractive; getconf PAGESIZE
+    # the kernel alone: not half a gigabyte of firmware with it
+    k=$(apt-cache depends linux-image-generic-64k | sed -n "s/.*Depends: \(linux-image-[0-9].*\)/\1/p" | tail -1); echo "$k"
+    sudo -E apt-get -qq install -y --no-install-recommends "$k" >/dev/null 2>&1
+    v=$(ls /boot/vmlinuz-*-64k | sed "s#.*/vmlinuz-##" | tail -1)
+    sub=$(sudo grep -o "gnulinux-advanced-[0-9a-f-]*" /boot/grub/grub.cfg | head -1)
+    id=$(sudo grep -o "gnulinux-$v-advanced-[0-9a-f-]*" /boot/grub/grub.cfg | head -1)
+    echo "GRUB_DEFAULT=\"$sub>$id\"" | sudo tee /etc/default/grub.d/99-64k.cfg
+    sudo update-grub 2>&1 | tail -1; sudo systemctl reboot' || true
+  sleep 20; t0=$SECONDS
+  until vm -o ConnectTimeout=10 '[ "$(getconf PAGESIZE)" = 65536 ]' 2>/dev/null; do
+    ((SECONDS - t0 < 900)) || { echo "no 64 KB pages after 15 minutes" >&2; vm uname -r; tail -40 console.log; exit 1; }
+    sleep 5
+  done
+  vm "uname -r; getconf PAGESIZE; marionnet doctor; python3 src/ci/lab.py"
+fi
 say "the window, on a small lab"
 vm "sudo apt-get -qq install -y xvfb xauth imagemagick >/dev/null 2>&1; cd; (GSK_RENDERER=cairo timeout 60 xvfb-run -a -s '-screen 0 1280x800x24' bash -c 'marionnet lab.mar & sleep 40; import -window root win.png; kill %1'); ls -l win.png"
+# the picture, in the log: it is looked at afterwards
+echo "PNG-BEGIN"; vm "convert win.png -colors 64 png8:small.png; base64 -w 160 small.png"; echo "PNG-END"
 if (($#)); then
   say "the suite's cases: $*"
   filters=(); for c in "$@"; do [[ $c == all ]] || filters+=(--filter "$c"); done
-  vm "cd src && sudo ci/setup-containers.sh bin/marionnet-rs_*.deb && sudo BIN_DIR=\$PWD/bin INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container ${filters[*]}"
+  vm "sudo apt-get -qq install -y git >/dev/null 2>&1; cd src && sudo ci/setup-containers.sh bin/marionnet-rs_*.deb && sudo BIN_DIR=\$PWD/bin INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container ${filters[*]}"
 fi

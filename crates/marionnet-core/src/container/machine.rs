@@ -235,6 +235,15 @@ pub(crate) fn podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, St
         .unwrap_or_else(|| format!("podman: {}", out.status)))
 }
 
+/// The time zone of a machine, for Podman: the one asked for, else this computer's. None (the
+/// image's own, UTC) where this computer has no zone set, as an Arch just installed: Podman
+/// would not start the container.
+fn time_zone<'a>(asked: Option<&'a str>, root: &Path) -> Option<&'a str> {
+    asked
+        .filter(|z| root.join("usr/share/zoneinfo").join(z).is_file())
+        .or_else(|| root.join("etc/localtime").exists().then_some("local"))
+}
+
 /// One field of a `--mount`, which is a line of CSV.
 fn csv(field: &str) -> String {
     format!("\"{}\"", field.replace('"', "\"\""))
@@ -500,11 +509,6 @@ impl Machine {
         };
         let owner = format!("{OWNER_LABEL}={}", owner_label());
         let pidfile = self.control.join("pid").display().to_string();
-        let zone = self
-            .line
-            .get("timezone")
-            .filter(|z| Path::new("/usr/share/zoneinfo").join(z).is_file())
-            .unwrap_or("local");
         let mut args: Vec<String> = [
             "create",
             // one of this very name is an orphan: its process had the number of this one
@@ -524,8 +528,6 @@ impl Machine {
             "--log-driver=none",
             "--pidfile",
             &pidfile,
-            "--tz",
-            zone,
             // no volume: all that the machine writes is on its disk
             "--image-volume=ignore",
             "--mount",
@@ -541,6 +543,9 @@ impl Machine {
         ]
         .map(String::from)
         .to_vec();
+        if let Some(zone) = time_zone(self.line.get("timezone"), Path::new("/")) {
+            args.extend(["--tz".into(), zone.into()]);
+        }
         // a kernel's own defaults, not those of this computer's network
         for s in [
             format!("net.ipv4.ip_forward={forward}"),
@@ -1153,6 +1158,26 @@ mod tests {
 
     fn line(words: &[&str]) -> CommandLine {
         CommandLine::new(&words.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_time_zone_is_the_one_asked_for_or_the_computer_s_if_it_has_one() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        assert_eq!(time_zone(None, root), None);
+        assert_eq!(time_zone(Some("Europe/Rome"), root), None);
+        std::fs::create_dir_all(root.join("usr/share/zoneinfo/Europe")).unwrap();
+        std::fs::write(root.join("usr/share/zoneinfo/Europe/Rome"), "TZif").unwrap();
+        assert_eq!(time_zone(Some("Europe/Rome"), root), Some("Europe/Rome"));
+        std::fs::create_dir(root.join("etc")).unwrap();
+        // a link to a zone that is not there is no zone
+        std::os::unix::fs::symlink("../usr/share/zoneinfo/Mars", root.join("etc/localtime"))
+            .unwrap();
+        assert_eq!(time_zone(None, root), None);
+        std::fs::remove_file(root.join("etc/localtime")).unwrap();
+        std::fs::write(root.join("etc/localtime"), "TZif").unwrap();
+        assert_eq!(time_zone(None, root), Some("local"));
+        assert_eq!(time_zone(Some("Mars/Olympus"), root), Some("local"));
     }
 
     #[test]

@@ -195,7 +195,10 @@ Marionnet needs Linux: on a Mac it runs in a Linux virtual machine. On Apple Sil
 later) that is an ARM Linux on an ARM processor, so at full speed; the machines of a network are
 containers in it, and nothing needs "nested virtualization".
 
-1. Install [UTM](https://getutm.app), which is free.
+1. Install [UTM](https://getutm.app), which is free. In **UTM → Settings… → Display**, set
+   **Renderer Backend** to **ANGLE (OpenGL)**: with the default of UTM 5 the programs of a Linux
+   desktop, Marionnet among them, can lose their icons ([a defect of
+   UTM](https://github.com/utmapp/UTM/issues/7691)).
 2. Download Ubuntu for ARM: the *desktop image for 64-bit ARM* of
    [this page](https://cdimage.ubuntu.com/ubuntu/releases/resolute/release).
 3. In UTM: **+**, **Virtualize**, **Linux**, choose the downloaded image; 4 GB of memory or

@@ -21,6 +21,10 @@ packages of 0.1.0 and 0.2.0 lacked a library of the original's that their two he
 the bridges worked only where the original was installed too. Upgrading is enough (on Arch,
 install `jq`, `iptables` and `dnsmasq` as well: `marionnet doctor` says so).
 
+**The notices say why.** A notice showed its title only; now a *Details* button opens the whole
+text (why a machine stopped, say), and what a project loses when it is opened, because an image
+is not installed, is said in a dialog, before you save it.
+
 **Tested as before, on both processors.** The suite that compares marionnet-rs with the original
 Marionnet and with Kathará now also runs on ARM computers, with the package installed: the same
 networks, the same verdicts, and 29 labs started in Kathará and in marionnet-rs with no

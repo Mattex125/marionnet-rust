@@ -56,11 +56,18 @@ as_mrn() {
   systemd-run --quiet --pipe --wait --collect --uid=mrn -p PAMName=login \
     -p WorkingDirectory=/home/mrn -- /usr/bin/env -u XDG_CONFIG_HOME "$@" 2>&1
 }
-for i in 1 2 3; do
-  as_mrn marionnet images fetch --containers | grep -vE '^(Copying|Writing|Trying|Getting|Storing)' && break
-  ((i < 3)) || { echo "setup-containers.sh: the images were not downloaded" >&2; exit 1; }
-  sleep $((20 * i))
-done
+fetch() {
+  local i
+  for i in 1 2 3; do
+    as_mrn marionnet images fetch "$@" | grep -vE '^(Copying|Writing|Trying|Getting|Storing)' && return
+    sleep $((20 * i))
+  done
+  echo "setup-containers.sh: the images were not downloaded" >&2
+  return 1
+}
+fetch --containers
+# on a PC the original's small guests beside them (14 MB), for the case with both (C-08)
+[[ $(uname -m) != x86_64 ]] || fetch --only guignol --only i386
 as_mrn marionnet doctor
 
 # the lab of the original that L3-06 plays, from its sources at the oracle's commit

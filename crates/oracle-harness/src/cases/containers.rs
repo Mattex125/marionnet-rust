@@ -7,7 +7,7 @@
 // are about what has no reference elsewhere: a machine takes no privilege on the computer; the
 // tools of a networking course work in it, on the computer's own kernel, which loads what they
 // need on demand; the computer's AppArmor profiles do not reach its programs; its disk, its
-// terminals and its end are a machine's.
+// terminals and its end are a machine's; it shares a network with a User-Mode Linux guest.
 //
 // A case asks many small facts, all of them, and tells together those that do not hold. A
 // fact that needs a module the kernel of the computer does not have at all (`modprobe` knows
@@ -742,6 +742,81 @@ fn c_07(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+// C-08 — the two kinds of machines, a User-Mode Linux guest and a container, in one network
+// and in one project. It takes the original's small guests beside the containers, so a PC.
+fn c_08(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    let project = new_project(&s, "both.mar")?;
+    // asked of the program directly: the session would put a container in its place
+    let u1 = s.client.request("add machine u1 --distrib=guignol-18474")?;
+    if !u1.ok() {
+        return skip(
+            "no User-Mode Linux guest beside the containers: `marionnet images fetch --only \
+             guignol --only i386`, as the run user",
+        );
+    }
+    play(
+        &s,
+        &format!(
+            "add machine m1 {BASE}\nadd switch s1\nconnect c1 u1:eth0 s1:port1\n\
+             connect c2 m1:eth0 s1:port2\nifconfig-set u1 eth0 ipv4-address 10.0.0.1/24\n\
+             ifconfig-set m1 eth0 ipv4-address 10.0.0.2/24"
+        ),
+    )?;
+    boot(&s, &["s1", "u1", "m1"], &["u1", "m1"])?;
+    let kernel = text(sh("uname -r"))?;
+    f.holds(
+        "one has a kernel of its own, the other this computer's",
+        inside(&s, "u1", "uname -r")
+            .and_then(|u| Ok((u, inside(&s, "m1", "uname -r")?)))
+            .and_then(|(u, m)| {
+                let good = u.trim() == "6.12.95" && m.trim() == kernel.trim();
+                that(good, format!("{} and {}", u.trim(), m.trim()))
+            }),
+    );
+    f.holds("a ping", inside(&s, "u1", "ping -c2 -W5 10.0.0.2"));
+    // a file each way: more than one segment of TCP, with the checksums each kernel leaves out
+    const WEB: &str = "mkdir -p /root/web && cd /root/web && \
+        dd if=/dev/urandom of=f bs=1000 count=2000 2>/dev/null && sync";
+    let mut sums = vec![];
+    for (vm, other, address, serve) in [
+        ("u1", "m1", "10.0.0.1", "httpd -p 8000 -h /root/web"),
+        (
+            "m1",
+            "u1",
+            "10.0.0.2",
+            "(nohup python3 -m http.server 8000 >/dev/null 2>&1 &)",
+        ),
+    ] {
+        let sum = inside(&s, vm, &format!("{WEB} && {serve} && md5sum < f"))?;
+        f.holds(
+            &format!("a file of {vm} downloaded by {other}, whole"),
+            soon(10, || {
+                let line = format!("wget -q -O - http://{address}:8000/f | md5sum");
+                let got = inside(&s, other, &line)?;
+                that(got.trim() == sum.trim(), format!("{got} for {sum}"))
+            }),
+        );
+        sums.push((vm, sum));
+    }
+    s.ok("shutdown-all")?;
+    s.ok("wait-all --state=off --timeout=120")?;
+    save(&s)?;
+    s.ok("close --no-save")?;
+    let (s, r) = open_fresh(ctx, &project)?;
+    ensure!(r.ok(), "the project does not open: {}", r.raw);
+    boot(&s, &["u1", "m1"], &["u1", "m1"])?;
+    for (vm, sum) in sums {
+        f.holds(
+            &format!("the disk of {vm}, in the project saved and opened again"),
+            inside(&s, vm, "md5sum < /root/web/f")
+                .and_then(|got| that(got.trim() == sum.trim(), got)),
+        );
+    }
+    f.tell(ctx)
+}
+
 const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
 
 const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
@@ -790,5 +865,10 @@ pub static CASES: &[Case] = &[
         "C-07",
         "twenty machines, and two Marionnets with the same names",
         c_07,
+    ),
+    case(
+        "C-08",
+        "a User-Mode Linux guest and a container in one network, and in one project",
+        c_08,
     ),
 ];

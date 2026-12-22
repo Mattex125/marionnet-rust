@@ -117,9 +117,10 @@ and the same suite holds it, on ARM and on x86-64 runners, with `--guests contai
 - **K3** and **K4**: every device runs the very image it runs in Kathará, so nothing is bridged
   and no difference is declared, not even the ones below; the lab of IP-in-IP tunnels, which
   the User-Mode Linux guests cannot run, is played too.
-- **C** (C-01 … C-07), what has no reference elsewhere: a machine takes no privilege on the
+- **C** (C-01 … C-08), what has no reference elsewhere: a machine takes no privilege on the
   computer; the tools of a networking course work in it; the computer's own protections
-  (AppArmor) do not reach its programs; its disk, its terminals and its end are a machine's.
+  (AppArmor) do not reach its programs; its disk, its terminals and its end are a machine's;
+  on a PC, it shares a network and a project with the original's guests.
 
 What differs from a User-Mode Linux guest is in the
 [user guide](USER-GUIDE.md#machines-that-are-containers).
