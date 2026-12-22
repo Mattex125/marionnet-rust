@@ -734,6 +734,37 @@ impl Network {
             .all(|id| !dir.join(self.history.field(id, "File name")).exists())
     }
 
+    /// Were the saved disks of a component written by the other kind of machine than this one
+    /// (`container`, or User-Mode Linux)? It cannot read them, on any computer.
+    fn has_disks_of_the_other_kind(&self, name: &str, container: bool) -> bool {
+        let dir = self.states_dir();
+        self.history_row_ids_of(name)
+            .iter()
+            .map(|id| self.history.field(id, "File name"))
+            // a name that leads out of the project is not read (`unsafe_file_names`)
+            .filter(|f| plain_file_name(f) && dir.join(f).exists())
+            .any(|f| crate::container::is_container_disk(&dir.join(f)) != container)
+    }
+
+    /// Delete the saved disks of a component: its history is that of a new one.
+    fn forget_disks(&mut self, name: &str) {
+        let dir = self.states_dir();
+        for id in self.history_row_ids_of(name) {
+            let file = self.history.field(&id, "File name");
+            if plain_file_name(&file) {
+                let _ = std::fs::remove_file(dir.join(file));
+            }
+        }
+        let mut first = true;
+        self.history.rows.retain_mut(|r| {
+            r.name() != Some(name) || {
+                r.children.clear();
+                r.set(crate::treeview::HIGHLIGHT, Item::Check(true));
+                std::mem::take(&mut first)
+            }
+        });
+    }
+
     fn redirect_history(&mut self, name: &str, prefixed: &str) {
         for id in self.history_row_ids_of(name) {
             let old_prefixed = self.history.field(&id, "Prefixed filesystem");
@@ -1140,6 +1171,18 @@ impl Network {
         };
         let name = self.nodes[i].name.clone();
         let dev = kind.name();
+        // from a PC to an ARM computer, or back: the component stays, without its disks (the
+        // original, which has one kind of machine, drops a component whose disks it cannot use)
+        if let Some(e) = &candidate {
+            if self.has_disks_of_the_other_kind(&name, inst.is_container(e)) {
+                self.forget_disks(&name);
+                self.add_import_warning(
+                    Severity::Warning,
+                    format!("{dev} \"{name}\": the saved disks are left out"),
+                    format!("They were written by the other kind of machine (a User-Mode Linux guest, or a container) than \"{e}\", which cannot read them: the component starts from a clean disk. To keep them in the project, save it under another name."),
+                );
+            }
+        }
         match candidate {
             Some(e) if self.without_cow_states(&name) => {
                 self.add_import_warning(

@@ -574,3 +574,92 @@ impl ProjectFiles {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inventory::Filesystem;
+    use crate::model::Kind;
+
+    /// A computer where the machines are `epithet`, run by `kernel`.
+    fn computer(dir: &Path, epithet: &str, kernel: &str) -> Arc<Inventory> {
+        let mut inv = Inventory::default();
+        inv.machine.prefix = "machine-".into();
+        inv.machine.kernels = vec![kernel.into()];
+        inv.machine.default_filesystem = Some(epithet.into());
+        inv.machine.filesystems = vec![Filesystem {
+            epithet: epithet.into(),
+            path: dir.join(epithet),
+            supported_kernels: vec![kernel.into()],
+            ..Default::default()
+        }];
+        Arc::new(inv)
+    }
+
+    /// The history of `m1`: how many states, on which filesystem, and which files exist.
+    fn history(st: &State) -> (usize, String, usize) {
+        let ids = st.net.history_row_ids_of("m1");
+        let field = |id: &str, f: &str| st.net.history.field(id, f);
+        let on_disk = |id: &&String| {
+            st.net
+                .states_dir()
+                .join(field(id.as_str(), "File name"))
+                .exists()
+        };
+        (
+            ids.len(),
+            ids.first()
+                .map(|i| field(i, "Prefixed filesystem"))
+                .unwrap_or_default(),
+            ids.iter().filter(on_disk).count(),
+        )
+    }
+
+    /// A project with a saved disk goes from a PC to an ARM computer and back: the machine
+    /// stays, without the disk that the other kind of machine cannot read. With a disk of the
+    /// same kind, for a filesystem that is not installed, it is the original's refusal, and
+    /// the disk is not touched.
+    #[test]
+    fn a_disk_of_the_other_kind_of_machine_is_left_out() {
+        let d = tempfile::tempdir().unwrap();
+        let mut tar = vec![b'x'; 512];
+        tar[257..262].copy_from_slice(b"ustar");
+        let kernel_of = |epithet: &str| match epithet.starts_with("kathara") {
+            true => crate::container::KERNEL,
+            false => "6.12.95",
+        };
+        let goes = |from: &str, disk: &[u8], to: &str, stays: bool| {
+            let what = format!("{from} -> {to}");
+            let file = d.path().join(format!("{from}-{to}-{}.mar", disk.len()));
+            let mut st = State::new(computer(d.path(), from, kernel_of(from)));
+            st.new_project(&file);
+            st.net.new_node(Kind::Machine, "m1", None).unwrap();
+            let cow = st.net.history_add_state("m1").unwrap();
+            std::fs::write(st.net.states_dir().join(cow), disk).unwrap();
+            st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));
+            st.close();
+
+            let mut st = State::new(computer(d.path(), to, kernel_of(to)));
+            st.open_project(&file);
+            let said = |what: &str| {
+                let mut items = st.notes.list.iter().flat_map(|n| &n.items);
+                items.any(|i| i.severity == "warning" && i.summary.contains(what))
+            };
+            if stays {
+                assert!(said("the saved disks are left out"), "{what}");
+                assert_eq!(history(&st), (1, format!("machine-{to}"), 0), "{what}");
+                assert_eq!(st.net.nodes[0].epithet, to, "{what}");
+            } else {
+                assert!(said("component dropped"), "{what}");
+                assert_eq!(history(&st), (2, format!("machine-{from}"), 1), "{what}");
+            }
+            st.close();
+        };
+        let uml = b"OOOM and so on";
+        goes("trixie-1", uml, "kathara-base", true);
+        goes("kathara-base", &tar, "trixie-1", true);
+        goes("kathara-base", b"", "trixie-1", true); // never started
+        goes("trixie-1", uml, "wheezy-1", false);
+        goes("kathara-frr", &tar, "kathara-base", false);
+    }
+}

@@ -589,19 +589,15 @@ impl Machine {
         let (Some(cow), Some(upper)) = (self.cow.clone(), self.upper.clone()) else {
             return Ok(());
         };
-        let mut head = vec![];
-        let size = match File::open(&cow) {
-            Ok(f) => {
-                let _ = f.take(265).read_to_end(&mut head);
-                std::fs::metadata(&cow).map(|m| m.len()).unwrap_or(0)
-            }
+        let size = match std::fs::metadata(&cow) {
+            Ok(m) => m.len(),
             // it exists from the start, as a kernel's does: the history copies it
             Err(_) => return std::fs::write(&cow, b"").map_err(|e| e.to_string()),
         };
         if size == 0 {
             return Ok(());
         }
-        if head.get(257..262) != Some(b"ustar") {
+        if !super::is_container_disk(&cow) {
             return Err(
                 "the saved disk of this machine belongs to a User-Mode Linux guest: a container \
                  cannot read it"

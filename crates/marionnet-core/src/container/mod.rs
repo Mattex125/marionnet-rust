@@ -71,6 +71,17 @@ pub fn image_of_file(file: &Path) -> Option<String> {
         .map(String::from)
 }
 
+/// Is this saved disk a container's? It is a tar, or empty when nothing has changed yet; a
+/// User-Mode Linux guest's is in a format of its own, and neither reads the other's.
+pub fn is_container_disk(file: &Path) -> bool {
+    use std::io::Read;
+    let mut head = vec![];
+    std::fs::File::open(file)
+        .and_then(|f| f.take(262).read_to_end(&mut head))
+        .is_ok()
+        && (head.is_empty() || head.get(257..) == Some(b"ustar"))
+}
+
 /// How many ids a `/proc/<pid>/uid_map` maps.
 pub(crate) fn ids_of(uid_map: &str) -> u64 {
     uid_map
