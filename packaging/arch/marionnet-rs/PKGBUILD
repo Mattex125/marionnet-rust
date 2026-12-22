@@ -6,19 +6,24 @@ pkgrel=1
 # vde2 2.3.3 (Arch's) no longer has slirpvde, the program of the world gateway: it is built
 # here from Debian's vde2 2.3.2 (sources and patches as Debian ships them) and installed in
 # /usr/lib/marionnet-rs, where marionnet looks for it.
-pkgdesc="Virtual network laboratory: UML machines, routers, switches and cables on a canvas (Rust port of Marionnet)"
-arch=('x86_64')
+pkgdesc="Virtual network laboratory: Linux machines, routers, switches and cables on a canvas (Rust port of Marionnet)"
+arch=('x86_64' 'aarch64')
 url="https://github.com/Mattex125/marionnet-rust"
 license=('GPL-2.0-or-later')
 depends=('gtk4' 'libadwaita' 'gtksourceview5' 'cairo' 'pango' 'glib2'
          'vde2' 'xterm' 'graphviz' 'inetutils' 'iproute2' 'sudo' 'bash' 'curl' 'ca-certificates' 'xz'
          'tar' 'gzip' 'unzip')
 makedepends=('rust' 'autoconf' 'automake' 'libtool' 'patch')
-optdepends=('lib32-glibc: the 32-bit kernels of the router images (enable [multilib])'
-            'dnsmasq: DHCP on the NAT bridge'
+optdepends=('dnsmasq: DHCP on the NAT bridge'
             'iptables: the NAT bridge')
+# on x86_64 the machines are User-Mode Linux guests, or containers for who wants them; on
+# aarch64 they are containers
+optdepends_x86_64=('lib32-glibc: the 32-bit kernels of the router images (enable [multilib])'
+                   'podman: machines that are containers')
+depends_aarch64=('podman')
 provides=('marionnet')
 conflicts=('marionnet' 'marionnet-rs-bin')
+backup=('etc/apparmor.d/marionnet-container')
 install=marionnet-rs.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
          # Debian's files, from its permanent archive (by SHA-1), not from the pool they leave

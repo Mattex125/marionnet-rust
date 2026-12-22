@@ -4,13 +4,15 @@
 #   curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/install.sh | bash
 #
 # It installs the package of this distribution (Ubuntu, Debian, Linux Mint: the .deb; Arch,
-# Omarchy, EndeavourOS, Manjaro: the marionnet-rs-bin package, built with makepkg), offers to
-# download the guest images, and checks the host with `marionnet doctor`. It asks for sudo
-# when it needs it. Options (after `| bash -s --`, or `bash install.sh ...`):
+# Omarchy, EndeavourOS, Manjaro: the marionnet-rs-bin package, built with makepkg) and of this
+# processor (x86-64 or ARM), offers to download the guest images, and checks the host with
+# `marionnet doctor`. It asks for sudo when it needs it. Options (after `| bash -s --`, or
+# `bash install.sh ...`):
 #
 #   --yes         ask nothing: install, and download the guest images
 #   --no-images   do not download the guest images
-#   --system      the guest images for every account (/usr/local/share/marionnet)
+#   --system      the guest images for every account (/usr/local/share/marionnet; on ARM they
+#                 are Podman's, which keeps each account's apart)
 #   --from DIR    take the release's files from DIR, not from GitHub (a classroom without
 #                 Internet, a test)
 #
@@ -75,8 +77,15 @@ ask() {
   [[ $a == [yY]* ]]
 }
 
-[[ $(uname -m) == x86_64 ]] || die "Marionnet's virtual machines are x86 Linux kernels: this \
-$(uname -m) computer cannot run them (ARM laptops and Apple Silicon Macs are not supported)."
+[[ $(uname -s) == Linux ]] || die "Marionnet runs on Linux. On a Mac, run this inside a Linux \
+virtual machine ($REPO#on-a-mac)."
+# the machines: User-Mode Linux kernels on x86, containers elsewhere
+cpu=$(uname -m)
+case $cpu in
+  x86_64) machines=kernels size="about 1 GB" ;;
+  aarch64) machines=containers size="about 600 MB" ;;
+  *) die "Marionnet is packaged for x86-64 and 64-bit ARM computers; this one is $cpu." ;;
+esac
 
 # the distribution, read in a subshell: sourcing /etc/os-release here would replace VERSION
 # (this release) with the distribution's own VERSION ("24.04.5 LTS (Noble Numbat)")
@@ -146,11 +155,18 @@ fetch() {  # fetch NAME: the release file NAME into $work
 
 case $family in
   debian)
+    # the system's architecture, not the kernel's: a Raspberry Pi can have a 32-bit system
+    # on a 64-bit kernel
+    arch=$(dpkg --print-architecture)
+    case $arch in
+      amd64|arm64) ;;
+      *) die "this system is a 32-bit one ($arch): Marionnet needs a 64-bit system." ;;
+    esac
     # the versioned .deb of a local copy, or the release's version-less one
-    deb=marionnet-rs_amd64.deb
+    deb=marionnet-rs_$arch.deb
     if [[ -n $from && ! -e $from/$deb ]]; then
-      deb=$(cd "$from" && ls marionnet-rs_*_amd64.deb 2>/dev/null | sort -V | tail -1)
-      [[ -n $deb ]] || die "no marionnet-rs .deb in $from"
+      deb=$(cd "$from" && ls marionnet-rs_*_"$arch".deb 2>/dev/null | sort -V | tail -1)
+      [[ -n $deb ]] || die "no marionnet-rs .deb for $arch in $from"
     fi
     say "Downloading the package"
     fetch "$deb"
@@ -168,7 +184,8 @@ case $family in
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$work/$deb"
     ;;
   arch)
-    if ! grep -q '^\[multilib\]' /etc/pacman.conf; then
+    # the 32-bit C library of the routers' kernel, on x86 only
+    if [[ $cpu == x86_64 ]] && ! grep -q '^\[multilib\]' /etc/pacman.conf; then
       warn "the [multilib] repository is off: the routers' images need its lib32-glibc"
       if ask "Enable [multilib] in /etc/pacman.conf?" y; then
         if grep -q '^#\[multilib\]' /etc/pacman.conf; then
@@ -188,7 +205,7 @@ case $family in
     fetch aur-marionnet-rs-bin.tar.gz
     tar -xzf "$work/aur-marionnet-rs-bin.tar.gz" -C "$work"
     if [[ -n $from ]]; then  # the release tarball from the copy too, where makepkg looks first
-      cp "$from"/marionnet-rs-*-x86_64-linux.tar.gz "$work/marionnet-rs-bin/" 2>/dev/null || true
+      cp "$from"/marionnet-rs-*-"$cpu"-linux.tar.gz "$work/marionnet-rs-bin/" 2>/dev/null || true
     fi
     say "Building the package with makepkg"
     (cd "$work/marionnet-rs-bin" && makepkg -s --noconfirm)
@@ -250,9 +267,17 @@ if [[ -n $first && $(readlink -f "$first") == "$mrn" ]]; then cmd=marionnet; els
 
 # the guest images
 report=$("$mrn" doctor 2>&1 || true)
-if grep -q "FAIL  Guest images" <<<"$report"; then
-  if [[ $images != no ]] && ask "Download the guest images now (about 1 GB, once per computer)?" y; then
-    if [[ $system == yes || $EUID == 0 ]]; then
+if grep -Eq "FAIL  (Guest|Container) images" <<<"$report"; then
+  if [[ $machines == containers && $EUID == 0 ]]; then
+    say "No guest images yet: Podman keeps each user's apart. As the user who will run \
+Marionnet: $cmd images fetch"
+  elif [[ $images != no ]] && ask "Download the guest images now ($size, once per computer)?" y; then
+    if [[ $machines == containers ]]; then
+      [[ $system == no ]] || warn "--system: Podman keeps the images of each user apart; these \
+are yours"
+      say "Downloading the guest images"
+      "$mrn" images fetch
+    elif [[ $system == yes || $EUID == 0 ]]; then
       say "Downloading the guest images for every account"
       $SUDO "$mrn" images fetch --system
     else

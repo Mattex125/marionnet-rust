@@ -1142,7 +1142,13 @@ pub fn telnet(control: &Path, port: u16, timeout: u64) -> i32 {
     let e = Command::new("telnet")
         .args(["127.0.0.1", &port.to_string()])
         .exec();
-    give_up(&format!("telnet: {e}"))
+    give_up(&match e.kind() {
+        // "denied" comes from a folder of the PATH this user cannot enter, when no other has it
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+            "telnet is not installed on this computer (`marionnet doctor` says how)".to_string()
+        }
+        _ => format!("telnet: {e}"),
+    })
 }
 
 #[cfg(test)]

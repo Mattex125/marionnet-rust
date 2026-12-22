@@ -23,6 +23,47 @@ append_line_if_needed() {
   grep -qxF -- "$1" "$2" 2>/dev/null || echo "$1" >> "$2"
 }
 
+# stand_in NAME: a program of ours (its text on the standard input) that comes before the
+# image's own of that name; one of the user's stays
+stand_in() {
+  mkdir -p /usr/local/sbin
+  [[ -e /usr/local/sbin/$1 ]] || { cat > "/usr/local/sbin/$1" && chmod 755 "/usr/local/sbin/$1"; }
+}
+
+# What a machine without any privilege on this computer has to ask in another way.
+stand_ins() {
+  local f v ip
+  # `poweroff` and its names talk to an init that is not here
+  for f in poweroff halt shutdown; do
+    stand_in $f <<< $'#!/bin/sh\nkill -TERM 1'
+  done
+  # `ip tunnel` wants a device (tunl0, gre0, sit0) that comes with a module of the kernel:
+  # asked in this way, the kernel loads it only for the administrator of the computer; asked
+  # by `ip link`, for anybody
+  ip=$(PATH=/usr/sbin:/usr/bin:/sbin:/bin command -v ip) && stand_in ip <<END
+#!/bin/sh
+# Marionnet: makes the kernel load what "ip tunnel" needs, then runs the real ip
+case " \$* " in
+  *" tu"*" ipip "*) k=ipip ;;
+  *" tu"*" gre "*) k=gre ;;
+  *" tu"*" sit "*) k=sit ;;
+  *" tu"*" ip6gre "*) k=ip6gre ;;
+  *" tu"*" ip6ip6 "* | *" tu"*" ipip6 "*) k=ip6tnl ;;
+  *) exec $ip "\$@" ;;
+esac
+$ip link add marionnet0 type \$k 2>/dev/null && $ip link del marionnet0
+exec $ip "\$@"
+END
+  # the old iptables, where the kernel has it not: the new one gives the same rules
+  for v in ip ip6; do
+    [[ ! -e /proc/net/${v}_tables_names ]] || continue
+    for f in "" -save -restore; do
+      ! command -v ${v}tables-nft$f >/dev/null ||
+        stand_in ${v}tables-legacy$f <<< $'#!/bin/sh\nexec '"${v}tables-nft$f"$' "$@"'
+    done
+  done
+}
+
 case ${1:-init} in
 
 init)
@@ -32,13 +73,7 @@ init)
   # Podman mounts these over the image's own: without the mounts, what is written in them
   # is on the machine's disk, and is saved with it
   for f in hostname hosts resolv.conf; do umount "/etc/$f" 2>/dev/null; done
-  # `poweroff` and its names talk to an init that is not here: the image's, if any, give way
-  mkdir -p /usr/local/sbin
-  for f in poweroff halt shutdown; do
-    [[ ! -e /usr/local/sbin/$f ]] || continue
-    printf '#!/bin/sh\nkill -TERM 1\n' > "/usr/local/sbin/$f"
-    chmod 755 "/usr/local/sbin/$f"
-  done
+  stand_ins
   # wait until the network cards are there and configured
   read -r _ < $H/container.plugged
   rm -f $H/container.plugged

@@ -535,26 +535,7 @@ pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
             ));
         }
     }
-    let tunnels: Vec<&str> = ["ipip", "ip_gre", "sit"]
-        .into_iter()
-        .filter(|m| !Path::new("/sys/module").join(m).exists() && !is_built_in(m))
-        .collect();
-    if !tunnels.is_empty() {
-        out.push(Check::bad(
-            Level::Warn,
-            "Kernel modules",
-            "not loaded: the machines cannot make IP-in-IP, GRE and 6in4 tunnels (all the rest \
-             works)",
-            Some(format!("sudo modprobe -a {}", tunnels.join(" "))),
-        ));
-    }
     out
-}
-
-fn is_built_in(module: &str) -> bool {
-    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    std::fs::read_to_string(format!("/lib/modules/{}/modules.builtin", release.trim()))
-        .is_ok_and(|t| t.contains(&format!("/{module}.ko")))
 }
 
 /// The container images that are installed, each still on this computer.

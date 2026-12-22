@@ -2,7 +2,8 @@
 # run-in-container.sh IMAGE VERSION — install the package of dist/ in a fresh container of
 # IMAGE (debian:13, ubuntu:24.04, ubuntu:26.04: the .deb with apt; archlinux: the
 # marionnet-rs-bin PKGBUILD made from the tarball with makepkg; archlinux-source: the
-# marionnet-rs PKGBUILD, built from this checkout), then check-installed.sh.
+# marionnet-rs PKGBUILD, built from this checkout), then check-installed.sh. For the processor
+# of this computer (x86-64 or ARM; Arch's own image exists for x86-64 only).
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
@@ -35,7 +36,7 @@ case $image in
       sed -i "/^#\[multilib\]/,/^#Include/ s/^#//" /etc/pacman.conf
       pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb xorg-xauth python procps-ng >/dev/null
       useradd -m builder
-      mkdir /build && cp /src/packaging/arch/marionnet-rs-bin/* /dist/marionnet-rs-$VERSION-x86_64-linux.tar.gz /build/
+      mkdir /build && cp /src/packaging/arch/marionnet-rs-bin/* /dist/marionnet-rs-$VERSION-$(uname -m)-linux.tar.gz /build/
       chown -R builder /build
       # the release tarball from dist/ instead of the GitHub release (the other sources are fetched)
       sed -i "s|\$url/releases/download/v\$pkgver/||; s|^pkgver=.*|pkgver=$VERSION|" /build/PKGBUILD
@@ -48,10 +49,13 @@ case $image in
       set -e
       export DEBIAN_FRONTEND=noninteractive
       apt-get update -q >/dev/null
-      apt-get install -y -q /dist/marionnet-rs_${VERSION}_amd64.deb xvfb xauth python3 procps >/dev/null' ;;
+      apt-get install -y -q /dist/marionnet-rs_${VERSION}_$(dpkg --print-architecture).deb xvfb xauth python3 procps >/dev/null' ;;
 esac
 # MRN_CONTAINER_PRELUDE: shell run first in the container (e.g. the proxy's certificate)
 # DOCKER_ARGS: extra arguments (a network, a proxy and its certificate on a restricted host)
+# --privileged: what a real computer lets a user do, and Docker does not (Podman in it makes the
+# containers of the machines, as an ordinary user of the container); /home on a volume, because
+# Podman's own storage cannot be on Docker's
 # shellcheck disable=SC2086
-docker run --rm ${DOCKER_ARGS:-} -e VERSION="$version" -v "$here/dist:/dist:ro" -v "$here:/src:ro" "$image" \
+docker run --rm --privileged -v /home ${DOCKER_ARGS:-} -e VERSION="$version" -v "$here/dist:/dist:ro" -v "$here:/src:ro" "$image" \
   bash -c "${MRN_CONTAINER_PRELUDE:-true} && $install && /src/packaging/test/check-installed.sh $version"
