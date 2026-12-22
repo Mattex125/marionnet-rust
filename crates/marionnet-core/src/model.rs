@@ -1793,6 +1793,14 @@ impl Network {
             },
         };
         let Ok(i) = self.new_node(kind, &name, port_no) else {
+            // (the original loses it without a word)
+            if kind.is_vm() && self.installations(kind).default_filesystem.is_none() {
+                self.add_import_warning(
+                    Severity::Warning,
+                    format!("{tag} \"{name}\": no image is installed \u{2014} component dropped"),
+                    format!("This computer has no image for a {tag}. Install the guest images (`marionnet images fetch`) and open the project again. Do not save it before, or the component will be lost permanently."),
+                );
+            }
             return;
         };
         for (k, v) in &attrs {

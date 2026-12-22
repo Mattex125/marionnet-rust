@@ -145,6 +145,12 @@ fn only_reads(line: &str) -> bool {
     }
 }
 
+/// Closing without saving: the project's files stay as they are.
+fn only_closes(line: &str) -> bool {
+    let mut w = line.split_whitespace();
+    w.next() == Some("close") && w.any(|o| o == "--no-save")
+}
+
 pub fn chown_tree(p: &Path, env: &Env) {
     chown(p, env.run_uid, env.run_gid);
     if let Ok(rd) = fs::read_dir(p) {
@@ -418,28 +424,31 @@ impl Session {
             .replace("=guignol-18474", "=kathara-quagga")
     }
     /// The original, loaded, now and then closes a control connection without answering
-    /// while its process runs on (quirk Q-43: seen twice in a dozen nightly runs, on `ifconfig`,
-    /// `defects`, `rc-get` in the middle of a snapshot of tens of requests). A request that
+    /// while its process runs on (quirk Q-43: seen three times in as many weeks of runs, on
+    /// requests in the middle of a snapshot of tens of them, and on a `close`). A request that
     /// only reads is sent once more, on the original's sessions only: the port dropping a
-    /// connection stays a failure, and so does anything that changes the project.
+    /// connection stays a failure, and so does anything that changes the project. Closing it
+    /// without saving changes no file: it is sent once more too, unless it was done.
     fn again_if_dropped(
         &self,
         line: &str,
         send: impl Fn() -> Result<Reply, String>,
     ) -> Result<Reply, String> {
         let first = send();
-        match &first {
-            Err(e)
-                if matches!(self.backend, Backend::Oracle)
-                    && e.starts_with("connection closed without a reply")
-                    && only_reads(line)
-                    && pid_alive(self.pid) =>
-            {
-                std::thread::sleep(Duration::from_millis(500));
-                send()
-            }
-            _ => first,
+        let dropped = matches!(self.backend, Backend::Oracle)
+            && matches!(&first, Err(e) if e.starts_with("connection closed without a reply"))
+            && pid_alive(self.pid);
+        if !dropped || !(only_reads(line) || only_closes(line)) {
+            return first;
         }
+        std::thread::sleep(Duration::from_millis(500));
+        if only_closes(line) {
+            let status = self.client.request("status")?;
+            if status.json["active"] == false {
+                return Ok(status);
+            }
+        }
+        send()
     }
     /// A transport failure names the backend of the session (a case may drive both), says
     /// whether its process still runs, and gives the end of its stderr: why it stopped.
@@ -653,7 +662,7 @@ pub fn processes_with_marker(id: &str) -> Vec<(u32, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::only_reads;
+    use super::{only_closes, only_reads};
 
     #[test]
     fn only_requests_that_read_are_sent_again() {
@@ -674,6 +683,10 @@ mod tests {
             "exec m1 ls",
         ] {
             assert!(!only_reads(l), "{l}");
+        }
+        assert!(only_closes("close --no-save --timeout=30"));
+        for l in ["close", "close --save --timeout=30", "quit --no-save"] {
+            assert!(!only_closes(l), "{l}");
         }
     }
 }

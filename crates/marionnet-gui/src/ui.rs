@@ -22,6 +22,7 @@ use crate::scene::Scene;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use marionnet_core::events::Event;
+use marionnet_core::project::Notification;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -41,6 +42,29 @@ pub struct Component {
     pub name: String,
     pub kind: String,
     pub state: String,
+}
+
+/// A dialog with a text to read (Pango markup): it scrolls, and can be copied.
+fn text_dialog(heading: &str, markup: &str) -> adw::AlertDialog {
+    let label = gtk::Label::builder()
+        .label(markup)
+        .use_markup(true)
+        .xalign(0.0)
+        .yalign(0.0)
+        .wrap(true)
+        .selectable(true)
+        .build();
+    let sw = gtk::ScrolledWindow::builder()
+        .child(&label)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(360)
+        .width_request(480)
+        .build();
+    let d = adw::AlertDialog::new(Some(heading), None);
+    d.set_extra_child(Some(&sw));
+    d.add_responses(&[("ok", "OK")]);
+    d
 }
 
 pub struct Ui {
@@ -563,7 +587,7 @@ impl Ui {
                 });
                 self.schedule_refresh();
             }
-            Event::Notification(n) => self.toast(&n.title),
+            Event::Notification(n) => self.notify(&n),
             Event::Traffic { cable } => {
                 self.canvas.flash(&cable);
                 if self.inspector.strip.is_visible() {
@@ -851,10 +875,55 @@ impl Ui {
     }
 
     pub fn toast(&self, title: &str) {
+        self.toasts.add_toast(self.new_toast(title));
+    }
+
+    fn new_toast(&self, title: &str) -> adw::Toast {
         let t = adw::Toast::new(&glib::markup_escape_text(title));
         t.set_timeout(5);
-        self.toasts.add_toast(t);
         self.toast_log.borrow_mut().push(title.to_string());
+        t
+    }
+
+    /// What the core has to say: its title in a toast, the rest behind the toast's button. When
+    /// the project just opened has lost something, a dialog says it at once: saving it now would
+    /// lose it for good.
+    fn notify(self: &Rc<Self>, n: &Notification) {
+        let escape = |t: &str| glib::markup_escape_text(t).to_string();
+        let items: Vec<String> = n
+            .items
+            .iter()
+            .map(|i| format!("<b>{}</b>\n{}", escape(&i.summary), escape(&i.detail)))
+            .collect();
+        // (the text around the items speaks of the original's window; the bodies that quote a
+        // command are markup)
+        let body = n.body.trim();
+        let text = if !items.is_empty() {
+            items.join("\n\n")
+        } else if gtk::pango::parse_markup(body, '\0').is_ok() {
+            body.to_string()
+        } else {
+            escape(body)
+        };
+        if text.is_empty() {
+            return self.toast(&n.title);
+        }
+        let ui = Rc::downgrade(self);
+        let read = move |heading: &str| {
+            let Some(ui) = ui.upgrade() else { return };
+            let d = text_dialog(heading, &text);
+            glib::spawn_future_local(async move {
+                let _ = ui.ask(d).await;
+            });
+        };
+        if n.items.iter().any(|i| i.severity == "warning") {
+            read("Before you save this project");
+        } else {
+            let (t, title) = (self.new_toast(&n.title), n.title.clone());
+            t.set_button_label(Some("Details"));
+            t.connect_button_clicked(move |_| read(&title));
+            self.toasts.add_toast(t);
+        }
     }
 
     /// The reply of a request: its `detail` as a toast when it is a refusal.
@@ -1183,21 +1252,9 @@ impl Ui {
             .await;
         match r {
             Some(Ok(text)) => {
-                let d = adw::AlertDialog::new(Some("Kathará lab imported"), None);
-                let label = gtk::Label::builder()
-                    .label(format!("{text}Project: {}", out.display()))
-                    .xalign(0.0)
-                    .wrap(true)
-                    .selectable(true)
-                    .build();
-                let sw = gtk::ScrolledWindow::builder()
-                    .child(&label)
-                    .min_content_height(240)
-                    .min_content_width(520)
-                    .build();
-                d.set_extra_child(Some(&sw));
-                d.add_responses(&[("ok", "OK")]);
-                let _ = self.ask(d).await;
+                let text = format!("{text}Project: {}", out.display());
+                let text = glib::markup_escape_text(&text);
+                let _ = self.ask(text_dialog("Kathará lab imported", &text)).await;
             }
             Some(Err(e)) => {
                 let d = adw::AlertDialog::new(Some("The lab was not imported"), Some(&e));

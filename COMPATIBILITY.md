@@ -35,6 +35,9 @@ corner case of the original is reproduced. There the port may improve on the ori
 - projects that name files outside their own folder (a startup script or a disk state called
   `../x` or `/home/…`) are refused at opening, where the original would read, write or delete
   those files;
+- what the original leaves unsaid: a project opened where no guest image is installed loses its
+  machines and routers in both, and the port says so, in the window with a dialog, since saving
+  the project then would lose them for good;
 - features the original does not have. The Kathará import is one, but it is not free: its
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.
@@ -52,9 +55,9 @@ there, the run shows a warning naming the cases, rather than failing. What block
 port and the GUI do against those goldens, and the interoperability cases, which run the
 original live. Two tolerances for the original's own behaviour under load, never for the
 port's: when its GTK thread is slow to answer, a case is played once more; when it closes a
-control connection without answering while its process runs on (seen twice in a dozen nightly
-runs, in the middle of a snapshot of tens of requests), a request that only reads is sent once
-more. Anything that changes a project is never sent twice.
+control connection without answering while its process runs on (seen three times in all the
+runs so far), a request that only reads, or that closes the project without saving it, is sent
+once more. Anything that changes a project is never sent twice.
 
 A feature the original lacks, with no other reference either, would be tested by a **native**
 case, whose expected results are recorded from the port (`mrn-suite record --backend rust

@@ -8,13 +8,17 @@ concurrency:
   group: trial
   cancel-in-progress: true
 jobs:
-  trial:
+  vm:
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-24.04-arm"]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+        include:
+          - { name: "Ubuntu 26.04 ARM, emulated", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-01 C-02 C-03 C-04 L3-01 L3-05 L3-09 L3-10" }
+          - { name: "Ubuntu 26.04 x86-64", runner: ubuntu-24.04, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img", cases: "all" }
+          - { name: "Debian 13 x86-64", runner: ubuntu-24.04, image: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2", cases: "all" }
+    name: vm (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
@@ -23,16 +27,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get -qq update && sudo apt-get -qq install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev >/dev/null
       - run: cargo build --release
-      - name: A student's computer
+      - name: The package
         run: |
           mkdir bin
           cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,marionnet-container,mrn-suite,mrn-spy,mrn-fake-uml} bin/
-          packaging/deb/build-deb.sh 0 bin
-          sudo ci/setup-containers.sh --without-docker bin/marionnet-rs_*.deb
-      - name: Extra
-        if: hashFiles('ci/extra.sh') != ''
-        run: |
-          export $(ci/fetch-kathara.sh | grep LABS)
-          sudo bash ci/extra.sh "$MRN_KATHARA_LABS"
-      - name: The cases
-        run: sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container --filter C-05 
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          packaging/deb/build-deb.sh "$version" bin
+      - name: A whole computer
+        run: bash ci/vm.sh "${{ matrix.image }}" ${{ matrix.cases }}
