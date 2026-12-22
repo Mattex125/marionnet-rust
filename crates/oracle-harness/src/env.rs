@@ -28,6 +28,9 @@ pub struct Env {
     pub helper_dir: PathBuf,
     /// Scratch root of the sessions.
     pub scratch: PathBuf,
+    /// Where the privileged gates are, those the sudoers rules name: the original's, or, where
+    /// only a package of the port is installed, that one's (the same files).
+    pub gates: PathBuf,
     /// The read-only source tree of the oracle (fixtures such as doc-src/labs).
     pub oracle_src: PathBuf,
     /// Set when the guests are containers (`mrn-suite --guests container`): the home of the
@@ -92,6 +95,11 @@ impl Env {
             scratch: var("MRN_SCRATCH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/tmp/mrn-harness")),
+            gates: ["/usr/local/bin", "/usr/bin"]
+                .map(PathBuf::from)
+                .into_iter()
+                .find(|d| d.join("marionnet-tap.sh").exists())
+                .unwrap_or_else(|| PathBuf::from("/usr/local/bin")),
             oracle_src: var("MARIONNET_ORACLE_SRC")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/opt/oracle/src")),
@@ -146,7 +154,7 @@ impl Env {
                 .unwrap_or(false)
     }
     pub fn have_net_admin(&self) -> bool {
-        Path::new("/dev/net/tun").exists() && Path::new("/usr/local/bin/marionnet-tap.sh").exists()
+        Path::new("/dev/net/tun").exists() && self.gates.join("marionnet-tap.sh").exists()
     }
     pub fn helper(&self, name: &str) -> PathBuf {
         self.helper_dir.join(name)

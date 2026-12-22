@@ -23,7 +23,11 @@ while IFS='=' read -r _ pinned; do
   docker tag "$repo@$digest" "$ref"
 done < <(grep -E '^KATHARA_IMAGE_[A-Z0-9_]+=' "$lock")
 
-pinned=$(sed -n 's/^KATHARA_PLUGIN=//p' "$lock")
+# the plugin has an image per processor, each with a name of its own
+case $(uname -m) in
+  aarch64) pinned=$(sed -n 's/^KATHARA_PLUGIN_ARM64=//p' "$lock") ;;
+  *) pinned=$(sed -n 's/^KATHARA_PLUGIN=//p' "$lock") ;;
+esac
 name=${pinned%@*}            # kathara/katharanp_vde:amd64
 digest=${pinned#*@}
 repo=${name%:*}

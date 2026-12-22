@@ -323,12 +323,12 @@ impl Session {
                 "true",
             )
             // The privileged half of the NAT bridge is the root-owned gate the sudoers rule
-            // names (/usr/local/bin): a testing installation would otherwise call the copy in
-            // its opam prefix, which no rule covers (the oracle's own variable, see
+            // names (Env::gates): a testing installation would otherwise call the copy in its
+            // opam prefix, which no rule covers (the oracle's own variable, see
             // bin/nat_bridge_host.ml).
             .env(
                 "MARIONNET_NATBRIDGE_SCRIPT",
-                "/usr/local/bin/marionnet-natbridge.sh",
+                env.gates.join("marionnet-natbridge.sh"),
             )
             .env("MRN_SESSION", &id)
             .env("MRN_SPY_LOG", &spylog)
@@ -555,15 +555,12 @@ impl Session {
         }
         // Host network state a killed session cannot undo by itself: its NAT bridges (collected
         // by the gate's own `gc', which removes those of dead owners) and its taps.
-        if std::path::Path::new("/usr/local/bin/marionnet-natbridge.sh").exists() {
+        let natbridge = self.env.gates.join("marionnet-natbridge.sh");
+        if natbridge.exists() {
             let _ = Command::new("runuser")
-                .args([
-                    "-u",
-                    &self.env.run_user,
-                    "--",
-                    "/usr/local/bin/marionnet-natbridge.sh",
-                    "gc",
-                ])
+                .args(["-u", &self.env.run_user, "--"])
+                .arg(&natbridge)
+                .arg("gc")
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();

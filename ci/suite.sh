@@ -1,13 +1,16 @@
 #!/bin/bash
 # ci/suite.sh BACKEND LEVELS [REPEAT] [-- MRN-SUITE OPTIONS] — the differential suite, as the
 # CI runs it and as anyone can run it locally (scripts/compat-local.sh calls this).
-#   BACKEND: oracle, rust or gui    LEVELS: L1,L2,L3,K1,K2,K3,K4 (any)    REPEAT: rounds (default 1)
+#   BACKEND: oracle, rust or gui    LEVELS: L1,L2,L3,K1,K2,K3,K4,C (any)    REPEAT: rounds (default 1)
 # Needs a release build (target/release, or BIN_DIR), and for each level what it uses:
 # L1+: nothing but the build (cases that drive the original SKIP without it);
 # L2/L3: the oracle and its gates (ci/setup-oracle.sh), L3: the images (ci/fetch-images.sh);
 # K1, K2: Kathará (ci/fetch-kathara.sh, run here when missing); K2-03 also the oracle;
 # K3, K4: Kathará's labs live, so Docker (its images and plugin pinned here, ci/pin-kathara.sh),
-# and the images (K4: a CPU without AMX).
+# and the images (K4: a CPU without AMX);
+# with `-- --guests container` (L3, K3, K4, and C, which is about them): Podman and the images
+# of `marionnet images fetch --containers`, fetched by the run user (ci/setup-containers.sh),
+# in place of the oracle's images.
 # As root (sessions run as the unprivileged user `mrn`). Reports in results/.
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
@@ -41,7 +44,7 @@ if [[ $levels == *K* && -z ${MRN_KATHARA_PYTHON:-} ]]; then
   exit 1
 fi
 # the host settings L2 and L3 were recorded with (mrn-suite checks them)
-if [[ $levels == *L2* || $levels == *L3* || $levels == *K3* || $levels == *K4* ]]; then
+if [[ $levels == *L2* || $levels == *L3* || $levels == *K3* || $levels == *K4* || $levels == *C* ]]; then
   chmod 0666 /dev/net/tun
   sysctl -q -w net.ipv4.ip_forward=1
 fi
@@ -51,7 +54,13 @@ if [[ $levels == *K3* || $levels == *K4* ]] && docker info >/dev/null 2>&1; then
   bash "$here/ci/pin-kathara.sh"
 fi
 export MRN_HARNESS_DIR="$work/crates/oracle-harness" MRN_HELPER_DIR="$work/bin"
-export MARIONNET_RS_BIN="$work/bin/marionnet-rs" MARIONNET_GUI_BIN="$work/bin/marionnet"
+# INSTALLED=yes: the port as a package installed it, not the build
+if [[ ${INSTALLED:-} == yes ]]; then
+  MARIONNET_RS_BIN=$(command -v marionnet-rs) MARIONNET_GUI_BIN=$(command -v marionnet)
+else
+  MARIONNET_RS_BIN="$work/bin/marionnet-rs" MARIONNET_GUI_BIN="$work/bin/marionnet"
+fi
+export MARIONNET_RS_BIN MARIONNET_GUI_BIN
 if [[ -z ${MRN_IMAGES:-} && ! -d /opt/oracle/images/share/marionnet ]]; then
   # no images installed: the skeleton of their names and configuration files (enough for L1)
   "$here/crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh" "$work/images-skel" >/dev/null

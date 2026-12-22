@@ -35,6 +35,9 @@ pub enum Level {
     K3,
     /// The same with Debian devices (trixie: hosts without AMX).
     K4,
+    /// The machines that are containers, beyond what the levels above compare
+    /// (`mrn-suite --guests container` only).
+    C,
 }
 
 impl Level {
@@ -47,6 +50,7 @@ impl Level {
             "K2" => Some(Level::K2),
             "K3" => Some(Level::K3),
             "K4" => Some(Level::K4),
+            "C" => Some(Level::C),
             _ => None,
         }
     }

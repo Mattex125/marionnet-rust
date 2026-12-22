@@ -8,7 +8,8 @@
 //   mrn-suite check [--backend oracle|rust|gui] compare a backend with the goldens
 //   options: --level L1,L2,L3  --filter SUBSTR  --jobs N  --repeat N  --list
 //   --guests container             the port's guests are containers, not UML kernels: the same
-//                                  cases of the levels L3, K3, K4, the same goldens
+//                                  cases of the levels L3, K3, K4, the same goldens, and the
+//                                  level C, which is about them only
 //
 // Must run as root (it starts sessions as the unprivileged run user, MRN_RUN_USER=mrn).
 
@@ -62,7 +63,7 @@ fn main() {
                 }
             }
             "-h" | "--help" => {
-                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3,K1,K2,K3,K4] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native] [--guests uml|container]");
+                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3,K1,K2,K3,K4,C] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native] [--guests uml|container]");
                 return;
             }
             other => die(&format!("unknown argument `{other}`")),
@@ -82,9 +83,12 @@ fn main() {
     if containers
         && levels
             .iter()
-            .any(|l| !matches!(l, Level::L3 | Level::K3 | Level::K4))
+            .any(|l| !matches!(l, Level::L3 | Level::K3 | Level::K4 | Level::C))
     {
-        die("--guests container: for the levels with real guests, L3, K3 and K4");
+        die("--guests container: for the levels with real guests, L3, K3, K4 and C");
+    }
+    if !containers && levels.contains(&Level::C) {
+        die("the level C is about the machines that are containers: --guests container");
     }
     let selected: Vec<_> = cases::all()
         .into_iter()
@@ -111,7 +115,7 @@ fn main() {
     if preflight
         && selected
             .iter()
-            .any(|c| matches!(c.level, Level::L2 | Level::L3))
+            .any(|c| matches!(c.level, Level::L2 | Level::L3 | Level::C))
     {
         let problems = host_problems();
         if !problems.is_empty() {

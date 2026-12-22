@@ -42,7 +42,7 @@ fn exec(s: &Session, vm: &str, cmd: &str, timeout: u32) -> Result<(i64, String),
 }
 
 /// Start the given components and wait until every guest among them answers `exec`.
-fn boot(s: &Session, names: &[&str], guests: &[&str]) -> R {
+pub(super) fn boot(s: &Session, names: &[&str], guests: &[&str]) -> R {
     for n in names {
         s.ok(&format!("start {n}"))?;
     }
@@ -147,7 +147,7 @@ fn ppid(pid: u32) -> Option<u32> {
         .ok()
 }
 
-fn write_work(s: &Session, name: &str, content: &str) -> Result<String, Fault> {
+pub(super) fn write_work(s: &Session, name: &str, content: &str) -> Result<String, Fault> {
     let p = s.work().join(name);
     std::fs::write(&p, content)?;
     chown_tree(&p, s.env());
