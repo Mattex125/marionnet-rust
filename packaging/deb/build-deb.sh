@@ -35,12 +35,13 @@ Copyright: 2026 marionnet-rs contributors
 License: GPL-2+
 
 Files: usr/bin/marionnet-*.sh
+ usr/bin/bashbricks.sh
 Copyright: 2007-2026 Jean-Vincent Loddo
            2007-2013 Luca Saiu
            2023-2026 Université Sorbonne Paris Nord
 License: GPL-2+
-Comment: the original Marionnet's privileged helpers, unmodified; their provenance and
- digests are in README.host.md and gates.sha256. marionnet-rs as a whole is a rewrite of
+Comment: the original Marionnet's privileged helpers and the library they read,
+ unmodified; their provenance and digests are in README.host.md and gates.sha256. marionnet-rs as a whole is a rewrite of
  Marionnet (https://www.marionnet.org): see NOTICE.
 
 License: GPL-2+
@@ -67,7 +68,8 @@ libs=$(cd "$stage/shlibs" && dpkg-shlibdeps -O \
 
 # what Marionnet runs, by package (marionnet doctor checks the same list)
 runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, bash, curl, ca-certificates, xz-utils, tar, gzip, unzip"
-recommends="dnsmasq-base, iptables"
+# the NAT bridge's
+recommends="dnsmasq-base, iptables, jq"
 # the machines that are containers: Podman, and what it only recommends itself but an ordinary
 # user cannot do without (uidmap) or better has (the rest: suspending a machine)
 containers="podman, uidmap"

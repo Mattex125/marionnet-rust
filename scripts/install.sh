@@ -10,6 +10,8 @@
 #   bin/marionnet_telnet.sh          the Quagga terminals of the routers
 #   bin/marionnet-*.sh               the original Marionnet's privileged gates (host/gates,
 #                                    unmodified); an older copy of ours is replaced
+#   bin/bashbricks.sh                the library the gates of the bridges read, which look for
+#                                    it beside them (not a command, not executable)
 #   lib/marionnet-rs/marionnet-container   runs a machine that is a container (Podman); not a
 #                                    command: marionnet starts it
 #   /etc/apparmor.d/marionnet-container    its AppArmor profile, where AppArmor is in force
@@ -86,7 +88,7 @@ install -m 0644 "$here/LICENSE" "$here/NOTICE" "$root/share/doc/marionnet-rs/"
 install -m 0644 "$here/host/README.md" "$root/share/doc/marionnet-rs/README.host.md"
 install -m 0644 "$here/host/gates.sha256" "$root/share/doc/marionnet-rs/gates.sha256"
 for g in "$here"/host/gates/*.sh; do
-  install -m 0755 "$g" "$root/bin/$(basename "$g")"
+  install -m "$([[ -x $g ]] && echo 0755 || echo 0644)" "$g" "$root/bin/$(basename "$g")"
 done
 if [[ -z ${DESTDIR:-} ]]; then
   command -v update-mime-database >/dev/null && update-mime-database "$prefix/share/mime" || true
