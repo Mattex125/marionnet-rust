@@ -511,8 +511,15 @@ jobs:
       - env:
           RESULTS: ${{ toJSON(needs) }}
           DRIFT: ${{ needs.plan.outputs.drift }}
+          LEVELS_INPUT: ${{ inputs.levels }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          # started by hand for some levels only: the jobs of the others are green, and ran nothing
+          if [[ -n $LEVELS_INPUT ]]; then
+            left=""
+            for l in L1 L2 L3 K3 K4 C; do [[ ,$LEVELS_INPUT, == *,$l,* ]] || left+=" $l"; done
+            [[ -z $left ]] || echo "::warning title=A partial run::asked for $LEVELS_INPUT only, not run:$left"
+          fi
           bad=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result=="failure" or .value.result=="cancelled") | .key] | join(" ")')
           if [[ -n $bad ]]; then
             if [[ $DRIFT == true ]]; then echo "::warning::the original's latest commit differs: $bad"; exit 0; fi
