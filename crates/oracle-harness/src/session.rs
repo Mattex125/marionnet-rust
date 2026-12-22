@@ -145,6 +145,18 @@ fn only_reads(line: &str) -> bool {
     }
 }
 
+/// A line of a case, for guests that are containers. A router is one also where it is not said
+/// which: with both kinds of images on the computer, the default is the UML guest.
+fn in_containers(line: &str) -> String {
+    let mut line = line
+        .replace("=debian-wheezy-08367", "=kathara-base")
+        .replace("=guignol-18474", "=kathara-quagga");
+    if line.starts_with("add router ") && !line.contains("--distrib=") {
+        line.push_str(" --distrib=kathara-quagga");
+    }
+    line
+}
+
 /// Closing without saving: the project's files stay as they are.
 fn only_closes(line: &str) -> bool {
     let mut w = line.split_whitespace();
@@ -420,8 +432,7 @@ impl Session {
         if self.env.containers.is_none() {
             return line.to_string();
         }
-        line.replace("=debian-wheezy-08367", "=kathara-base")
-            .replace("=guignol-18474", "=kathara-quagga")
+        in_containers(line)
     }
     /// The original, loaded, now and then closes a control connection without answering
     /// while its process runs on (quirk Q-43: seen three times in as many weeks of runs, on
@@ -662,7 +673,26 @@ pub fn processes_with_marker(id: &str) -> Vec<(u32, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{only_closes, only_reads};
+    use super::{in_containers, only_closes, only_reads};
+
+    #[test]
+    fn a_router_that_is_a_container_is_asked_by_name() {
+        for (line, theirs) in [
+            ("add router r1", "add router r1 --distrib=kathara-quagga"),
+            (
+                "add router r1 --distrib=guignol-18474",
+                "add router r1 --distrib=kathara-quagga",
+            ),
+            (
+                "add machine m1 --distrib=debian-wheezy-08367",
+                "add machine m1 --distrib=kathara-base",
+            ),
+            ("add switch s1", "add switch s1"),
+            ("start r1", "start r1"),
+        ] {
+            assert_eq!(in_containers(line), theirs);
+        }
+    }
 
     #[test]
     fn only_requests_that_read_are_sent_again() {
