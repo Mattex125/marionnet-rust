@@ -1,0 +1,26 @@
+[
+  {
+    "Title": "Report on m1",
+    "Author": "-",
+    "Type": "Report",
+    "Format": "text",
+    "Icon": "text",
+    "extension": "md"
+  },
+  {
+    "Title": "Console of m1",
+    "Author": "-",
+    "Type": "Console",
+    "Format": "text",
+    "Icon": "text",
+    "extension": "log"
+  },
+  {
+    "Title": "Terminal of m1",
+    "Author": "-",
+    "Type": "Terminal",
+    "Format": "text",
+    "Icon": "text",
+    "extension": "text"
+  }
+]

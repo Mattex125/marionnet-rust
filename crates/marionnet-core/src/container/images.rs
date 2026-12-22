@@ -86,6 +86,16 @@ pub fn short_name(reference: &str) -> String {
     r.strip_suffix(":latest").unwrap_or(r).to_string()
 }
 
+/// A reference without its version: `docker.io/kathara/frr:9` is `docker.io/kathara/frr`.
+pub fn repository(reference: &str) -> &str {
+    let r = reference.split('@').next().unwrap_or(reference);
+    match r.rsplit_once(':') {
+        // not the port of a registry
+        Some((name, version)) if !version.contains('/') => name,
+        _ => r,
+    }
+}
+
 /// The epithet of an image's machine: `kathara/base` → `kathara-base`, `debian:13` →
 /// `debian-13`. The catalogue's have no version in theirs.
 fn epithet(image: &str) -> String {
@@ -141,8 +151,7 @@ fn pull(reference: &str) -> bool {
 fn obtain(image: &str) -> Result<(), String> {
     let full = full_reference(image);
     if let Some(k) = known(image) {
-        let name = full.rsplit_once(':').map_or(full.as_str(), |(n, _)| n);
-        let tested = format!("{name}@{}", k.digest);
+        let tested = format!("{}@{}", repository(&full), k.digest);
         if is_here(&tested) || pull(&tested) {
             return podman(&["tag", &tested, &full]).map(|_| ());
         }
@@ -263,6 +272,14 @@ mod tests {
             short_name("docker.io/kathara/base@sha256:8a2e"),
             "kathara/base"
         );
+        for (reference, name) in [
+            ("docker.io/kathara/frr:9", "docker.io/kathara/frr"),
+            ("kathara/base@sha256:8a2e", "kathara/base"),
+            ("localhost:5000/course", "localhost:5000/course"),
+            ("localhost:5000/course:2", "localhost:5000/course"),
+        ] {
+            assert_eq!(repository(reference), name);
+        }
     }
 
     #[test]

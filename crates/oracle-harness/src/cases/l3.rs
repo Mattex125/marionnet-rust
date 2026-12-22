@@ -9,7 +9,8 @@
 //
 // Guest images: the i386 images (debian-wheezy, guignol machine and router, kernel
 // linux-6.12.95-i386). The x86_64 trixie image is exercised by L3-18, which needs a host
-// without AMX (see Need::Uml64).
+// without AMX (see Need::Uml64). With `--guests container` the same cases are played with
+// Kathará's images in their place (Session::for_its_guests), on any processor.
 
 use super::common::*;
 use crate::ensure;
@@ -788,7 +789,10 @@ fn l3_16(ctx: &mut Ctx) -> R {
     let boot_log = s.ok("log m1 boot")?;
     let c = console.raw.to_lowercase();
     ensure!(
-        c.contains("linux version") || c.contains("checking"),
+        c.contains("linux version")
+            || c.contains("checking")
+            // a container has no kernel of its own to announce itself
+            || (ctx.env.containers.is_some() && c.contains("marionnet-relay")),
         "console journal empty: {}",
         &console.raw[..console.raw.len().min(300)]
     );
@@ -868,9 +872,28 @@ fn l3_17(ctx: &mut Ctx) -> R {
         .filter(|(p, _)| ppid(*p) == Some(s.pid))
         .collect();
     let kinds = |l: &[(u32, String)], k: &str| l.iter().filter(|(_, c)| c.contains(k)).count();
+    let containers = ctx.env.containers.is_some();
+    let kernel = if containers {
+        "marionnet-container"
+    } else {
+        "linux-6.12"
+    };
     ensure!(
-        kinds(&direct, "vde_switch") >= 1 && kinds(&direct, "linux-6.12") == 2,
+        kinds(&direct, "vde_switch") >= 1 && kinds(&direct, kernel) == 2,
         "unexpected direct children: {direct:?}"
+    );
+    // Podman's monitor of a container has its name on the command line, not our marker
+    let machines = || -> usize {
+        direct
+            .iter()
+            .filter(|(_, c)| c.contains(kernel))
+            .map(|(p, _)| sh(&format!("pgrep -fc '[m]arionnet-m[12]-{p}' || true")))
+            .filter_map(|n| n.ok()?.trim().parse::<usize>().ok())
+            .sum()
+    };
+    ensure!(
+        !containers || machines() >= 2,
+        "the containers of m1 and m2 are not found"
     );
     s.kill_session_process();
     let clean = wait_until(Duration::from_secs(30), || {
@@ -885,7 +908,13 @@ fn l3_17(ctx: &mut Ctx) -> R {
         clean,
         "direct children survived the death of Marionnet: {left:?}"
     );
-    let grandchildren = s.session_processes().len();
+    if containers {
+        // each has a guardian, which removes it
+        wait_until(Duration::from_secs(30), || {
+            s.session_processes().len() + machines() == 0
+        });
+    }
+    let grandchildren = s.session_processes().len() + if containers { machines() } else { 0 };
     ctx.note(format!(
         "{grandchildren} grandchildren left for marionnet-cleanup"
     ));

@@ -30,6 +30,17 @@ pub struct Env {
     pub scratch: PathBuf,
     /// The read-only source tree of the oracle (fixtures such as doc-src/labs).
     pub oracle_src: PathBuf,
+    /// Set when the guests are containers (`mrn-suite --guests container`): the home of the
+    /// account that has them, Podman's images and the files that name them
+    /// (`marionnet images fetch --containers`, run by the run user).
+    pub containers: Option<PathBuf>,
+}
+
+/// The home directory of an account.
+fn home_of(name: &str) -> Option<PathBuf> {
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    let entry = passwd.lines().find(|l| l.split(':').next() == Some(name))?;
+    entry.split(':').nth(5).map(PathBuf::from)
 }
 
 pub fn lookup_user(name: &str) -> Option<(u32, u32)> {
@@ -84,7 +95,36 @@ impl Env {
             oracle_src: var("MARIONNET_ORACLE_SRC")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/opt/oracle/src")),
+            containers: None,
         }
+    }
+
+    /// Sessions whose guests are containers.
+    pub fn with_containers(mut self) -> Env {
+        self.containers = var("MRN_CONTAINERS_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home_of(&self.run_user));
+        self
+    }
+
+    /// The folder of the files that name the container images.
+    pub fn containers_dir(&self) -> Option<PathBuf> {
+        let home = self.containers.as_ref()?;
+        Some(home.join(".local/share/marionnet/containers"))
+    }
+
+    /// What Podman needs to find the run user's images from a session with a home of its own.
+    pub fn podman_env(&self) -> Vec<(String, String)> {
+        let Some(home) = &self.containers else {
+            return vec![];
+        };
+        let at = |p: &str| home.join(p).display().to_string();
+        let run = var("MRN_CONTAINERS_RUN").unwrap_or(format!("/run/user/{}", self.run_uid));
+        vec![
+            ("XDG_DATA_HOME".into(), at(".local/share")),
+            ("XDG_CONFIG_HOME".into(), at(".config")),
+            ("XDG_RUNTIME_DIR".into(), run),
+        ]
     }
 
     pub fn kernels_dir(&self) -> PathBuf {

@@ -167,6 +167,16 @@ impl Ctx {
                 Ok(())
             }
             Mode::Check => {
+                // where a container behaves better than a UML guest, its own golden
+                let own = self
+                    .golden_dir
+                    .with_file_name("golden-containers")
+                    .join(self.case_id)
+                    .join(format!("{name}.json"));
+                let file = match self.env.containers {
+                    Some(_) if own.is_file() => own,
+                    _ => file,
+                };
                 let want = std::fs::read_to_string(&file).map_err(|_| {
                     Fault::Fail(format!(
                         "no golden {} (run `mrn-suite record`)",
@@ -261,6 +271,11 @@ pub struct RunConfig {
 }
 
 fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
+    if let (Some(dir), Need::Images | Need::I386 | Need::Uml64) = (env.containers_dir(), n) {
+        return (!dir.join("machine-kathara-base").is_file()).then_some(
+            "no container images: `marionnet images fetch --containers`, as the run user",
+        );
+    }
     match n {
         Need::Images => (!env.have_images()).then_some("UML images not installed"),
         Need::NetAdmin => (!env.have_net_admin()).then_some("no /dev/net/tun or privileged gates"),

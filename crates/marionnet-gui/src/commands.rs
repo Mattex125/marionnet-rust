@@ -91,8 +91,9 @@ fn import_kathara(args: &[String]) -> i32 {
                      \x20 -o PROJECT.mar  where to write it (default: the lab's name, here)\n\
                      \x20 --force-lab     a lab without lab.conf: one device per folder (kathara lstart -F)\n\
                      \x20 --force         replace PROJECT.mar if it exists\n\n\
-                     Images: kathara/base, frr and core run on the Debian trixie guest, kathara/quagga\n\
-                     on guignol; ~/.config/marionnet/kathara-images.conf (lines `image = epithet`)\n\
+                     Images: the lab's own, if `marionnet images fetch IMAGE` installed them; else\n\
+                     kathara/base, frr and core run on the Debian trixie guest, kathara/quagga on\n\
+                     guignol. ~/.config/marionnet/kathara-images.conf (lines `image = epithet`)\n\
                      chooses otherwise."
                 );
                 return 0;

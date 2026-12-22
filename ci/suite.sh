@@ -24,7 +24,7 @@ bin=${BIN_DIR:-$here/target/release}
 # since a checkout under a home directory may not be
 work=${MRN_WORK:-/opt/mrn-work}
 rm -rf "$work" && mkdir -p "$work/bin" "$work/crates"
-cp -a "$bin"/{mrn-suite,mrn-spy,mrn-fake-uml,marionnet-rs,marionnet,marionnet_uml_port_helper} "$work/bin/" 2>/dev/null || true
+cp -a "$bin"/{mrn-suite,mrn-spy,mrn-fake-uml,marionnet-rs,marionnet,marionnet_uml_port_helper,marionnet-container} "$work/bin/" 2>/dev/null || true
 cp -a "$here/crates/oracle-harness" "$work/crates/"
 chmod -R a+rX "$work"
 
