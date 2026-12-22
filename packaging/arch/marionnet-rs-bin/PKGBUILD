@@ -13,8 +13,9 @@ license=('GPL-2.0-or-later')
 depends=('gtk4' 'libadwaita' 'gtksourceview5' 'cairo' 'pango' 'glib2'
          'vde2' 'xterm' 'graphviz' 'inetutils' 'iproute2' 'sudo' 'bash' 'curl' 'ca-certificates' 'xz'
          'tar' 'gzip' 'unzip')
-optdepends=('dnsmasq: DHCP on the NAT bridge'
-            'iptables: the NAT bridge')
+optdepends=('jq: the NAT bridge'
+            'iptables: the NAT bridge'
+            'dnsmasq: DHCP on the NAT bridge')
 # on x86_64 the machines are User-Mode Linux guests, or containers for who wants them; on
 # aarch64 they are containers
 optdepends_x86_64=('lib32-glibc: the 32-bit kernels of the router images (enable [multilib])'

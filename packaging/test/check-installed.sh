@@ -26,6 +26,15 @@ id student >/dev/null 2>&1 || useradd -m student
 marionnet-sudoers.sh print student >/dev/null || fail "marionnet-sudoers.sh print"
 marionnet-sudoers.sh install student >/dev/null || fail "marionnet-sudoers.sh install"
 marionnet-sudoers.sh check student || fail "marionnet-sudoers.sh check: the rule is not usable"
+
+step "the NAT bridge, granted to the student: built with its DHCP server, then taken away"
+if command -v pacman >/dev/null; then pacman -S --noconfirm --needed jq dnsmasq >/dev/null; fi
+marionnet-sudoers.sh install --enable-natbridge student >/dev/null || fail "install --enable-natbridge"
+su student -c 'marionnet-natbridge.sh up --owner-pid $$ --dhcp && ip -br addr show type bridge &&
+    pgrep -a dnsmasq && marionnet-natbridge.sh down --owner-pid $$ && ! pgrep dnsmasq' \
+  || fail "the NAT bridge"
+[[ -z $(ip -br link show type bridge) ]] || fail "a bridge was left"
+su student -c 'marionnet-lanbridge.sh status' || fail "marionnet-lanbridge.sh status"
 marionnet-sudoers.sh uninstall student >/dev/null || fail "marionnet-sudoers.sh uninstall"
 
 step "doctor (no image yet: it must say so, and the programs must be there)"
@@ -34,7 +43,7 @@ echo "$report"
 [[ $code == 1 ]] || fail "doctor without images: exit $code"
 if [[ $(uname -m) == x86_64 ]]; then images="Guest images"; else images="Container images"; fi
 grep -q "FAIL  $images" <<<"$report" || fail "doctor did not report the missing images"
-for p in "VDE" "unixterm" "xterm" "Graphviz" "iproute2"; do
+for p in "VDE" "unixterm" "xterm" "Graphviz" "iproute2" "jq" "iptables" "dnsmasq"; do
   grep -Eq "ok    Programs: $p" <<<"$report" || fail "doctor: $p is missing after installing the package"
 done
 # the world gateway's slirpvde: vde2's on Debian and Ubuntu, the package's own on Arch

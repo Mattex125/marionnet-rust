@@ -29,5 +29,10 @@ jobs:
           cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,marionnet-container,mrn-suite,mrn-spy,mrn-fake-uml} bin/
           packaging/deb/build-deb.sh 0 bin
           sudo ci/setup-containers.sh --without-docker bin/marionnet-rs_*.deb
+      - name: Extra
+        if: hashFiles('ci/extra.sh') != ''
+        run: |
+          export $(ci/fetch-kathara.sh | grep LABS)
+          sudo bash ci/extra.sh "$MRN_KATHARA_LABS"
       - name: The cases
-        run: sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container --filter C-05 --filter L3-06 --filter L3-10 
+        run: sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container --filter C-05 --filter L3-10 

@@ -5,9 +5,9 @@
 **A universal network laboratory: one simulator for the labs of Marionnet and of Kathará.**
 Draw a network of Linux machines, routers, switches, hubs and cables, or open a lab someone
 already wrote for either tool, press *Start All*, and it runs: every machine is a real Linux
-system (User-Mode Linux) with its own console, every cable a link whose loss, delay and errors
-you can set. It is made for learning networking: addressing, routing, VLANs, NAT, services,
-failures.
+system with its own console, every cable a link whose loss, delay and errors you can set. It is
+made for learning networking: addressing, routing, VLANs, NAT, services, failures. It runs on
+Linux, on PCs and on ARM computers; on a Mac, [in a virtual machine](#on-a-mac).
 
 It reads both formats:
 
@@ -25,7 +25,8 @@ against Kathará itself, on their own labs ([COMPATIBILITY.md](COMPATIBILITY.md)
 
 ![A small lab running: two subnets, a router and a way out to the Internet](assets/screenshots/running.png)
 
-**Install** (Ubuntu 24.04+, Debian 13, Linux Mint 22, Arch, Omarchy), in a terminal:
+**Install** (Ubuntu 24.04+, Debian 13, Linux Mint 22, Arch, Omarchy; Intel, AMD or ARM), in a
+terminal:
 
 ```bash
 curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/install.sh | bash
@@ -36,6 +37,7 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
 - [What it does](#what-it-does)
 - [Requirements](#requirements)
 - [Install](#install)
+- [On a Mac](#on-a-mac)
 - [Guest images: what the machines boot](#guest-images-what-the-machines-boot)
 - [How it is used](#how-it-is-used)
 - [Kathará labs](#kathará-labs)
@@ -65,9 +67,13 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
 
 ## Requirements
 
-- **A PC with an Intel or AMD processor (x86-64).** The virtual machines are x86 Linux
-  kernels: ARM laptops and Macs with Apple Silicon cannot run them, not even in a virtual
-  machine.
+- **A 64-bit computer.** What the machines of a network are depends on its processor:
+
+  | Processor | The machines are |
+  |---|---|
+  | Intel, AMD (x86-64) | the original Marionnet's: User-Mode Linux kernels, with its Debian and Quagga systems |
+  | ARM (aarch64), from version 0.3.0: ARM laptops, Macs with Apple Silicon ([how](#on-a-mac)) | [containers](#machines-that-are-containers), run by Podman without any privilege, with Kathará's systems (Debian, FRRouting, Quagga) |
+
 - **Linux, from 2024 on:**
 
   | Works | Does not (its GTK is too old) |
@@ -77,7 +83,8 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
   | Arch Linux, Omarchy, EndeavourOS, Manjaro | |
 
 - **About 6 GB of disk** for the guest images (a 1 GB download), and 4 GB of RAM or more
-  (each virtual machine uses 128 to 192 MB).
+  (each virtual machine uses 128 to 192 MB). On ARM, 600 MB of disk, and about 10 MB of RAM for
+  each machine.
 - Administrator rights to install it. Using it needs none.
 
 ## Install
@@ -88,9 +95,9 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
 curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/install.sh | bash
 ```
 
-It installs the package of your distribution (Ubuntu, Debian, Mint: the `.deb`; Arch,
-Omarchy, EndeavourOS, Manjaro: a package built with `makepkg`, with the 32-bit C library of
-the routers), asks for your password when it needs it, offers to download the guest images,
+It installs the package of your distribution, for your processor (Ubuntu, Debian, Mint: the
+`.deb`; Arch, Omarchy, EndeavourOS, Manjaro: a package built with `makepkg`, on a PC with the
+32-bit C library of the routers), asks for your password when it needs it, offers to download the guest images,
 and checks the computer with `marionnet doctor`. marionnet-rs becomes the `marionnet`
 command: if an original Marionnet is there, the script says what happens to it (below) and
 asks before touching it. No `curl`? `sudo apt install curl`, or use
@@ -100,7 +107,8 @@ script is [`packaging/install-release.sh`](packaging/install-release.sh); read i
 prefer.
 
 By hand: the [release page](https://github.com/Mattex125/marionnet-rust/releases/latest) has
-the `.deb` (open it, or `sudo apt install ./marionnet-rs_amd64.deb`) and the Arch recipe
+the `.deb` (open it, or `sudo apt install ./marionnet-rs_amd64.deb`; for an ARM computer,
+`marionnet-rs_arm64.deb`) and the Arch recipe
 (`aur-marionnet-rs-bin.tar.gz`: `makepkg -si` in it).
 
 Once installed, Marionnet is in the applications menu (search "Marionnet"), the command is
@@ -158,6 +166,11 @@ On Arch:
 sudo pacman -S --needed base-devel git gtk4 libadwaita gtksourceview5 vde2 xterm graphviz inetutils lib32-glibc
 ```
 
+On an ARM computer, in place of the last package (the 32-bit C library), what runs the
+containers: `podman uidmap crun catatonit dbus-user-session` on Ubuntu and Debian, `podman` on
+Arch. Other distributions with a recent GTK 4 (Fedora, say) can build it too, with the same
+programs from their own packages; they are not tested.
+
 Then:
 
 ```bash
@@ -175,6 +188,26 @@ sudo scripts/install.sh /usr/local
 On Arch, a source build has no `slirpvde` (the world gateway): `packaging/vde2/build-slirpvde.sh`
 builds it (see the script's header), or use the `marionnet-rs` PKGBUILD in `packaging/arch/`,
 which does everything.
+
+## On a Mac
+
+Marionnet needs Linux: on a Mac it runs in a Linux virtual machine. On Apple Silicon (M1 and
+later) that is an ARM Linux on an ARM processor, so at full speed; the machines of a network are
+containers in it, and nothing needs "nested virtualization".
+
+1. Install [UTM](https://getutm.app), which is free.
+2. Download Ubuntu for ARM: the *desktop image for 64-bit ARM* of
+   [this page](https://cdimage.ubuntu.com/ubuntu/releases/resolute/release).
+3. In UTM: **+**, **Virtualize**, **Linux**, choose the downloaded image; 4 GB of memory or
+   more, 30 GB of disk. Start it, and install Ubuntu as on any computer. When it asks to restart,
+   take the image out of UTM's CD/DVD menu first.
+4. In the virtual machine, open a terminal and run the [install command](#install).
+
+Marionnet is tested on ARM computers with Ubuntu 24.04 and 26.04 and Debian 13; nobody has told
+us yet how it goes in UTM. If something is wrong there, please
+[open an issue](https://github.com/Mattex125/marionnet-rust/issues). On an older Mac with an
+Intel processor the same steps work with the ordinary Ubuntu for PCs, and the machines are then
+the original Marionnet's.
 
 ## Guest images: what the machines boot
 
@@ -238,6 +271,40 @@ marionnet images fetch --from https://example.org/my-images/
 Then `marionnet doctor` lists what it finds, and the distribution and kernel choices of a
 machine offer the new image.
 
+### Machines that are containers
+
+User-Mode Linux exists for Intel and AMD processors only. On ARM a machine is a container,
+which [Podman](https://podman.io) runs as you: Docker is not needed, nor any administrator
+right, and what is root in a machine is an ordinary user on the computer. The switches, the
+cables and their defects are the same. There `marionnet images fetch` downloads
+[Kathará's official images](https://hub.docker.com/u/kathara) (about 600 MB on the disk):
+
+| Distribution | Is |
+|---|---|
+| `kathara-base` | a machine: Debian 12 with the network tools, web, DNS and DHCP servers |
+| `kathara-frr` | the same, with the FRRouting daemons |
+| `kathara-quagga` | the same, with Quagga; also the image of the routers |
+
+On a PC the original's guests stay the default. The containers are there for who wants them
+(they start in half a second, take less memory, and have what the User-Mode Linux kernels lack:
+IP-in-IP and GRE tunnels, VXLAN, `ip rule`, multipath routes):
+
+```bash
+marionnet images fetch --containers
+```
+
+Then choose one of these distributions for a machine; the two kinds can be in the same network.
+Any container image that has `bash` can be a machine:
+
+```bash
+marionnet images fetch kathara/bind debian:13
+```
+
+A project moves freely between a PC and an ARM computer: a distribution that is not installed
+is replaced by the default one, with a notice. Only the saved disks do not cross: a disk belongs
+to the kind of machine that wrote it. The [user guide](USER-GUIDE.md#machines-that-are-containers)
+has the other differences.
+
 ### For a computer lab
 
 Install the package on the lab's machines, then put the images where every account finds
@@ -259,7 +326,7 @@ a local copy with `--from /path/to/copy`.
 ### Optional: the guests' way to the host, and the bridges
 
 Machines, routers, switches, hubs, cables and the *world gateway* need no privilege. The
-guests' access to the host (`eth42`), the *NAT bridge* and the *LAN bridge* go through small
+guests' access to the host (`eth42`, which the containers do not have), the *NAT bridge* and the *LAN bridge* go through small
 privileged helpers of the original Marionnet, which an administrator grants once:
 
 ```bash
@@ -324,7 +391,7 @@ they are distributed, `.zip` included. What happens:
 
 | In the Kathará lab | In the project |
 |---|---|
-| a device | a machine with as many cards: `kathara/quagga` on guignol, the routers' system (Quagga is there), `kathara/base`, `core`, `frr`, `bind`, `apache` on Debian trixie (FRR, Bind, Apache are there) |
+| a device | a machine with as many cards, on the lab's own image where it is installed as a [container](#machines-that-are-containers), as on ARM; else `kathara/quagga` on guignol, the routers' system (Quagga is there), `kathara/base`, `core`, `frr`, `bind`, `apache` on Debian trixie (FRR, Bind, Apache are there) |
 | a collision domain | a cable between two devices, a hub for more (chained past 14) |
 | `CD/MAC`, `mem`, `sysctl`, `env`, `exec`, `ipv6` | the card's MAC, the memory, and the startup script |
 | the device's folder, `shared/`, `.startup`, `.shutdown` | carried in the machine's startup script and run at boot in Kathará's order, with its logs and its `/tmp/EOS`; the `.shutdown` scripts run on *Stop* |
@@ -335,9 +402,11 @@ they are distributed, `.zip` included. What happens:
 The **report**, printed and kept in the project, lists everything as *translated*,
 *approximated* or *not supported*: nothing is dropped silently. The import refuses, with the
 reason, a lab Kathará itself refuses, a device with more than 8 interfaces, and images no guest
-can stand for (P4, SDN controllers). What the guests' kernels lack is named per device: tunnels
-(IP-in-IP, GRE), VXLAN, multipath routes, `ip rule`. A device's other images can be pointed at
-an installed one in `~/.config/marionnet/kathara-images.conf`, one `image = distribution` per
+can stand for (P4, SDN controllers), unless they are installed as containers
+(`marionnet images fetch kathara/p4`). What the User-Mode Linux kernels lack is named per
+device: tunnels (IP-in-IP, GRE), VXLAN, multipath routes, `ip rule`; with the lab's own images,
+`marionnet images fetch --containers`, nothing is missing. A device's other images can be
+pointed at an installed one in `~/.config/marionnet/kathara-images.conf`, one `image = distribution` per
 line (for example `kathara/mytools = debian-trixie-16341`).
 
 The project is a normal `.mar`: it opens in the original Marionnet too. Scripts can import

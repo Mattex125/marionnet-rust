@@ -121,6 +121,11 @@ pub fn package(f: Family, what: &str) -> &'static str {
         ("xz", Family::Debian) => "xz-utils",
         ("xz", _) => "xz",
         ("unzip", _) => "unzip",
+        ("jq", _) => "jq",
+        ("iptables", Family::Fedora) => "iptables-nft",
+        ("iptables", _) => "iptables",
+        ("dnsmasq", Family::Debian) => "dnsmasq-base",
+        ("dnsmasq", _) => "dnsmasq",
         _ => "",
     }
 }
@@ -246,6 +251,24 @@ fn programs() -> Vec<(&'static str, Vec<String>, Level, &'static str)> {
             Level::Warn,
             "a Kathará lab's .zip cannot be imported (its unpacked folder still can)",
         ),
+        (
+            "jq",
+            vec!["jq".into()],
+            Level::Warn,
+            "no NAT or LAN bridge can be built",
+        ),
+        (
+            "iptables",
+            vec!["iptables".into()],
+            Level::Warn,
+            "no NAT bridge can be built",
+        ),
+        (
+            "dnsmasq",
+            vec!["dnsmasq".into()],
+            Level::Warn,
+            "a NAT bridge gives no addresses (DHCP)",
+        ),
     ]
 }
 
@@ -310,6 +333,9 @@ fn progs_label(what: &str) -> &str {
         "ip" => "iproute2 (taps)",
         "sudo" => "sudo (privileged helpers)",
         "unzip" => "unzip (Kathará .zip labs)",
+        "jq" => "jq (NAT and LAN bridges)",
+        "iptables" => "iptables (NAT bridge)",
+        "dnsmasq" => "dnsmasq (NAT bridge)",
         _ => what,
     }
 }

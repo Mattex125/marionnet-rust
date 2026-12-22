@@ -20,9 +20,11 @@ three backends), and update the digests below.
 | `gates/marionnet-dnsmasq.sh` | the DHCP service of a NAT bridge | `3c7b93ded5ca8930bab025e9a1319d83afb7ce76cb051c871ae14141e5242f53` |
 | `gates/marionnet-ipv6.sh` | the IPv6 side of a NAT bridge | `b5a645bbc39614de4d55f5fe672e8c3a8260675a9c532eafc70972a2e6d28dd2` |
 | `gates/marionnet-lanbridge.sh` | the bridge to the host's own network card (opt-in) | `9aabe52b730d49e2910210dba6529f4a467357493f1f931f6deefbe25bdaf21a` |
+| `gates/bashbricks.sh` | the Bash library (by the same author) that the gates of the two bridges read, from the same folder; not a command | `c363fc768d452cbb16a9e6f9b540fa1e07fd113ec120ffd0ee614db462d2fa8d` |
 | `marionnet-install.sh` | the image installer behind `marionnet images` (built into the executable) | `4ea816856688b60dde790e52f0bceb2408e42b20051d290f3913b36357e4d4b9` |
 
 The gates are installed root-owned next to `marionnet` (`scripts/install.sh`, the packages).
 Nothing is granted at installation: `sudo marionnet-sudoers.sh install <user or %group>`
-grants the taps; adding `--enable-natbridge` (NAT bridge) or `--enable-lanbridge` (the host's
+grants the taps; adding `--enable-natbridge` (NAT bridge; it needs `jq`, `iptables` and
+`dnsmasq`) or `--enable-lanbridge` (the host's
 network card) grants the others. `sudo marionnet-sudoers.sh uninstall <user>` removes them.
