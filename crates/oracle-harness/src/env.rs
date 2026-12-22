@@ -28,8 +28,22 @@ pub struct Env {
     pub helper_dir: PathBuf,
     /// Scratch root of the sessions.
     pub scratch: PathBuf,
+    /// Where the privileged gates are, those the sudoers rules name: the original's, or, where
+    /// only a package of the port is installed, that one's (the same files).
+    pub gates: PathBuf,
     /// The read-only source tree of the oracle (fixtures such as doc-src/labs).
     pub oracle_src: PathBuf,
+    /// Set when the guests are containers (`mrn-suite --guests container`): the home of the
+    /// account that has them, Podman's images and the files that name them
+    /// (`marionnet images fetch --containers`, run by the run user).
+    pub containers: Option<PathBuf>,
+}
+
+/// The home directory of an account.
+fn home_of(name: &str) -> Option<PathBuf> {
+    let passwd = std::fs::read_to_string("/etc/passwd").ok()?;
+    let entry = passwd.lines().find(|l| l.split(':').next() == Some(name))?;
+    entry.split(':').nth(5).map(PathBuf::from)
 }
 
 pub fn lookup_user(name: &str) -> Option<(u32, u32)> {
@@ -81,10 +95,44 @@ impl Env {
             scratch: var("MRN_SCRATCH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/tmp/mrn-harness")),
+            gates: ["/usr/local/bin", "/usr/bin"]
+                .map(PathBuf::from)
+                .into_iter()
+                .find(|d| d.join("marionnet-tap.sh").exists())
+                .unwrap_or_else(|| PathBuf::from("/usr/local/bin")),
             oracle_src: var("MARIONNET_ORACLE_SRC")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/opt/oracle/src")),
+            containers: None,
         }
+    }
+
+    /// Sessions whose guests are containers.
+    pub fn with_containers(mut self) -> Env {
+        self.containers = var("MRN_CONTAINERS_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home_of(&self.run_user));
+        self
+    }
+
+    /// The folder of the files that name the container images.
+    pub fn containers_dir(&self) -> Option<PathBuf> {
+        let home = self.containers.as_ref()?;
+        Some(home.join(".local/share/marionnet/containers"))
+    }
+
+    /// What Podman needs to find the run user's images from a session with a home of its own.
+    pub fn podman_env(&self) -> Vec<(String, String)> {
+        let Some(home) = &self.containers else {
+            return vec![];
+        };
+        let at = |p: &str| home.join(p).display().to_string();
+        let run = var("MRN_CONTAINERS_RUN").unwrap_or(format!("/run/user/{}", self.run_uid));
+        vec![
+            ("XDG_DATA_HOME".into(), at(".local/share")),
+            ("XDG_CONFIG_HOME".into(), at(".config")),
+            ("XDG_RUNTIME_DIR".into(), run),
+        ]
     }
 
     pub fn kernels_dir(&self) -> PathBuf {
@@ -106,7 +154,7 @@ impl Env {
                 .unwrap_or(false)
     }
     pub fn have_net_admin(&self) -> bool {
-        Path::new("/dev/net/tun").exists() && Path::new("/usr/local/bin/marionnet-tap.sh").exists()
+        Path::new("/dev/net/tun").exists() && self.gates.join("marionnet-tap.sh").exists()
     }
     pub fn helper(&self, name: &str) -> PathBuf {
         self.helper_dir.join(name)

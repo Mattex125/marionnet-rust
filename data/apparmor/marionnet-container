@@ -1,0 +1,28 @@
+# The machines of Marionnet that are containers (marionnet-container, which runs Podman as the
+# user). This profile permits everything, and that is its purpose: whatever a machine runs
+# inherits it, and so escapes the profiles that this computer has for its own programs. Those
+# go by path, also inside a container: a machine's tcpdump would be held to the rules of this
+# computer's tcpdump, and could not write a file where the student likes. What a machine may do
+# is decided by the kernel's user namespace: its root is an ordinary user of this computer.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile marionnet-container /usr{,/local}/lib/marionnet-rs/marionnet-container flags=(attach_disconnected,mediate_deleted) {
+  file,
+  capability,
+  network,
+  userns,
+  mount,
+  remount,
+  umount,
+  pivot_root,
+  signal,
+  ptrace,
+  unix,
+  dbus,
+  mqueue,
+  io_uring,
+
+  include if exists <local/marionnet-container>
+}

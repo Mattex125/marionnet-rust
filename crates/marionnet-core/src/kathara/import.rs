@@ -14,6 +14,7 @@
 
 use super::script;
 use super::Lab;
+use crate::container::{image_of_file, images};
 use crate::inventory::Inventory;
 use crate::model::Kind;
 use std::path::{Path, PathBuf};
@@ -103,18 +104,19 @@ impl Report {
     }
 }
 
-/// The images of Kathará and the guest filesystems of Marionnet that stand for them: by a
-/// word of the filesystem's name, looked up in the installed inventory. A user's table
-/// (`~/.config/marionnet/kathara-images.conf`, lines `image = epithet`) comes first.
-const DEFAULT_IMAGES: &[(&str, &str)] = &[
-    ("kathara/base", "trixie"),
-    ("kathara/frr", "trixie"),
-    ("kathara/core", "trixie"),
-    ("kathara/bind", "trixie"),
-    ("kathara/apache", "trixie"),
-    ("kathara/quagga", "guignol"),
+/// The images of Kathará and the guests of Marionnet that stand for them, when the image itself
+/// is not installed as a container: a User-Mode Linux filesystem, by a word of its name, then a
+/// container of the catalogue ([`images::CATALOGUE`]: base has bind and apache too). A user's
+/// table (`~/.config/marionnet/kathara-images.conf`, lines `image = epithet`) comes first.
+const DEFAULT_IMAGES: &[(&str, &str, &str)] = &[
+    ("kathara/base", "trixie", "kathara-base"),
+    ("kathara/frr", "trixie", "kathara-frr"),
+    ("kathara/core", "trixie", "kathara-base"),
+    ("kathara/bind", "trixie", "kathara-base"),
+    ("kathara/apache", "trixie", "kathara-base"),
+    ("kathara/quagga", "guignol", "kathara-quagga"),
 ];
-/// Images that need what no Marionnet guest has (a P4 switch, an OpenFlow controller...).
+/// Images that need what no User-Mode Linux guest has (a P4 switch, an OpenFlow controller...).
 const UNSUPPORTED_IMAGES: &[&str] = &["kathara/p4", "kathara/sdn", "kathara/pox", "kathara/ryu"];
 
 /// The most interfaces a Marionnet machine has (Kind::port_bounds).
@@ -189,31 +191,57 @@ fn mem_mib(v: &str) -> Option<i64> {
     Some(i64::try_from(mib).unwrap_or(i64::MAX))
 }
 
-/// The epithet of the installed filesystem standing for `image`.
-fn epithet_for(image: &str, inv: &Inventory, opts: &Options) -> Option<String> {
-    let image = image.split('@').next().unwrap_or(image);
-    let image = image.rsplit_once(':').map(|(i, _)| i).unwrap_or(image);
-    if let Some((_, e)) = opts.images.iter().find(|(i, _)| i == image) {
-        return inv
-            .machine
-            .filesystems
-            .iter()
-            .any(|f| &f.epithet == e)
-            .then(|| e.clone());
+/// The guest of a device.
+#[derive(Debug, PartialEq)]
+enum Guest {
+    /// The lab's own image, as a container.
+    Same(String),
+    /// Another version of it (this one).
+    Version(String, String),
+    /// One that stands for it.
+    For(String),
+}
+
+/// The installed guest for `image`: the one the user's table names; the very image, when it is
+/// here as a container; the one that stands for it.
+fn guest_for(image: &str, inv: &Inventory, opts: &Options) -> Option<Guest> {
+    let m = &inv.machine;
+    let full = images::full_reference(image.split('@').next().unwrap_or(image));
+    let repository = images::repository(&full);
+    let name = images::short_name(repository);
+    if let Some((_, e)) = opts.images.iter().find(|(i, _)| *i == name) {
+        return m.exists(e).then(|| Guest::For(e.clone()));
     }
-    let word = DEFAULT_IMAGES
-        .iter()
-        .find(|(i, _)| *i == image)
-        .map(|(_, w)| *w)?;
-    let mut found: Vec<&String> = inv
-        .machine
+    let (containers, filesystems): (Vec<_>, Vec<_>) = m
         .filesystems
+        .iter()
+        .partition(|f| m.is_container(&f.epithet));
+    let mut other = None;
+    for f in &containers {
+        let Some(i) = image_of_file(&f.path) else {
+            continue;
+        };
+        if i == full {
+            return Some(Guest::Same(f.epithet.clone()));
+        }
+        if images::repository(&i) == repository {
+            other = Some(Guest::Version(f.epithet.clone(), images::short_name(&i)));
+        }
+    }
+    if other.is_some() {
+        return other;
+    }
+    let (_, word, container) = DEFAULT_IMAGES.iter().find(|(i, ..)| *i == name)?;
+    filesystems
         .iter()
         .map(|f| &f.epithet)
         .filter(|e| e.contains(word))
-        .collect();
-    found.sort();
-    found.last().map(|e| e.to_string())
+        .max()
+        .or_else(|| {
+            let mut c = containers.iter().map(|f| &f.epithet);
+            c.find(|e| e == container)
+        })
+        .map(|e| Guest::For(e.clone()))
 }
 
 /// The user's image table, if any.
@@ -366,6 +394,13 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
     };
     let mut names = Names::default();
     let fallback = inv.machine.default_filesystem.clone();
+    let fetch = |image: &str| {
+        format!(
+            "`{} images fetch {image}` installs the image itself, as a container",
+            crate::doctor::command_name()
+        )
+    };
+    let mut kernels_of_its_own = false;
 
     // devices first: their names are the ones a student types. A name Marionnet accepts is
     // kept; the others are renamed after, so a renamed device never takes a kept one's name
@@ -423,35 +458,41 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
             .get("image")
             .and_then(|v| v.as_str())
             .unwrap_or("kathara/base");
-        if UNSUPPORTED_IMAGES.iter().any(|u| image.starts_with(u)) {
+        let guest = guest_for(image, inv, opts);
+        if guest.is_none() && UNSUPPORTED_IMAGES.iter().any(|u| image.starts_with(u)) {
             return Err(format!(
-                "device {} runs {image}, which needs what no Marionnet guest has",
-                d.name
+                "device {} runs {image}, which needs what no Marionnet guest has ({})",
+                d.name,
+                fetch(image)
             ));
         }
-        let epithet = match epithet_for(image, inv, opts) {
-            Some(e) => {
-                p.report.add(
-                    Level::Translated,
-                    Some(&d.name),
-                    "image",
-                    format!("{image} -> {e}"),
-                );
-                Some(e)
-            }
-            None => {
-                p.report.add(
-                    Level::Approximated,
-                    Some(&d.name),
-                    "image",
-                    format!(
-                        "no installed guest stands for {image}: the default one ({})",
-                        fallback.as_deref().unwrap_or("none installed")
-                    ),
-                );
-                fallback.clone()
-            }
+        let (level, detail, epithet) = match guest {
+            Some(Guest::Same(e)) => (
+                Level::Translated,
+                format!("{image} -> {e}, the image itself"),
+                Some(e),
+            ),
+            Some(Guest::Version(e, i)) => (
+                Level::Approximated,
+                format!("{image} -> {e}, which is {i}; {}", fetch(image)),
+                Some(e),
+            ),
+            Some(Guest::For(e)) => (Level::Translated, format!("{image} -> {e}"), Some(e)),
+            None => (
+                Level::Approximated,
+                format!(
+                    "no installed guest stands for {image}: the default one ({}); {}",
+                    fallback.as_deref().unwrap_or("none installed"),
+                    fetch(image)
+                ),
+                fallback.clone(),
+            ),
         };
+        p.report.add(level, Some(&d.name), "image", detail);
+        let container = epithet
+            .as_deref()
+            .is_some_and(|e| inv.machine.is_container(e));
+        kernels_of_its_own |= !container;
         let suggested = epithet
             .as_deref()
             .and_then(|e| inv.machine.memory_suggested_of(e))
@@ -459,6 +500,15 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
         let mem = match d.meta.other.get("mem").and_then(|v| v.as_str()) {
             None => None,
             Some(v) => match mem_mib(v) {
+                Some(x) if container => {
+                    p.report.add(
+                        Level::Approximated,
+                        Some(&d.name),
+                        "mem",
+                        format!("{v}: a machine that is a container takes the memory it needs, without a limit"),
+                    );
+                    Some(x.clamp(8, 1024))
+                }
                 Some(x) if x >= suggested.max(8) && x <= 1024 => Some(x),
                 Some(x) => {
                     let y = x.clamp(suggested.max(8), 1024);
@@ -548,6 +598,7 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
             );
         }
         // systemctl and service on an image without systemd (guignol, wheezy): the shim
+        // (Kathará's own images have theirs)
         let scripts: String = [format!("{key}.startup"), "shared.startup".to_string()]
             .iter()
             .filter_map(|f| std::fs::read_to_string(lab_dir.join(f)).ok())
@@ -557,7 +608,8 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
             .map(str::trim_start)
             .filter(|l| !l.starts_with('#'))
             .any(|l| l.contains("systemctl ") || l.contains("service "));
-        if asks_services && epithet.as_deref().is_some_and(|e| !e.contains("trixie")) {
+        if asks_services && !container && epithet.as_deref().is_some_and(|e| !e.contains("trixie"))
+        {
             p.report.add(
                 Level::Approximated,
                 Some(&d.name),
@@ -570,14 +622,20 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
                 ),
             );
         }
-        // what the lab's commands ask of the kernel, and Marionnet's UML kernels lack
+        // what the lab's commands ask of the kernel, and Marionnet's UML kernels lack (a
+        // container has this computer's, as in Kathará)
         let commands: Vec<String> = scripts
             .lines()
             .chain(d.meta.exec_commands.iter().map(String::as_str))
             .map(|l| l.trim().to_string())
             .filter(|l| !l.starts_with('#'))
             .collect();
-        for (what, missing) in kernel_needs(&commands) {
+        let needs = if container {
+            vec![]
+        } else {
+            kernel_needs(&commands)
+        };
+        for (what, missing) in needs {
             p.report.add(
                 Level::Unsupported,
                 Some(&d.name),
@@ -755,14 +813,16 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
         );
     }
 
-    p.report.add(
-        Level::Approximated,
-        None,
-        "eth42",
-        "Marionnet's interface towards the host loses its address at boot, as a Kathará device \
-         has none (the lab's routing would announce its network): programs of the guests cannot \
-         open windows on the host's display",
-    );
+    if kernels_of_its_own {
+        p.report.add(
+            Level::Approximated,
+            None,
+            "eth42",
+            "Marionnet's interface towards the host loses its address at boot, as a Kathará \
+             device has none (the lab's routing would announce its network): programs of the \
+             guests cannot open windows on the host's display",
+        );
+    }
     if lab.dependencies.as_ref().is_some_and(|d| !d.is_empty()) {
         p.report.add(
             Level::Approximated,
@@ -978,6 +1038,73 @@ pub fn import_into(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_gets_its_own_image_or_the_guest_that_stands_for_it() {
+        use crate::inventory::Filesystem;
+        let d = tempfile::tempdir().unwrap();
+        let guest = |epithet: &str, image: Option<&str>| {
+            let path = d.path().join(epithet);
+            std::fs::write(&path, image.unwrap_or_default()).unwrap();
+            let kernel = image.map_or("6.12.95", |_| crate::container::KERNEL);
+            Filesystem {
+                epithet: epithet.into(),
+                path,
+                supported_kernels: vec![kernel.into()],
+                ..Default::default()
+            }
+        };
+        let inventory = |guests: Vec<Filesystem>| {
+            let mut inv = Inventory::default();
+            inv.machine.filesystems = guests;
+            inv
+        };
+        let uml = || vec![guest("trixie-1", None), guest("guignol-1", None)];
+        let containers = || {
+            vec![
+                guest("kathara-base", Some("docker.io/kathara/base:latest")),
+                guest("kathara-frr", Some("docker.io/kathara/frr:9")),
+                guest("kathara-quagga", Some("docker.io/kathara/quagga:latest")),
+                guest("kathara-p4", Some("docker.io/kathara/p4:latest")),
+            ]
+        };
+        let opts = Options::default();
+        let found = |i: &str, inv: &Inventory| guest_for(i, inv, &opts);
+        let stands = |e: &str| Some(Guest::For(e.to_string()));
+
+        let inv = inventory(uml());
+        assert_eq!(found("kathara/frr:9", &inv), stands("trixie-1"));
+        assert_eq!(found("kathara/quagga@sha256:0", &inv), stands("guignol-1"));
+        assert_eq!(found("kathara/p4", &inv), None);
+
+        let inv = inventory(uml().into_iter().chain(containers()).collect());
+        assert_eq!(
+            found("kathara/frr:9", &inv),
+            Some(Guest::Same("kathara-frr".into()))
+        );
+        assert_eq!(
+            found("kathara/frr", &inv),
+            Some(Guest::Version("kathara-frr".into(), "kathara/frr:9".into()))
+        );
+        assert_eq!(
+            found("kathara/p4", &inv),
+            Some(Guest::Same("kathara-p4".into()))
+        );
+        assert_eq!(found("kathara/core", &inv), stands("trixie-1"));
+
+        let inv = inventory(containers());
+        assert_eq!(found("kathara/core", &inv), stands("kathara-base"));
+        assert_eq!(found("kathara/bind:9.11.5", &inv), stands("kathara-base"));
+        assert_eq!(found("debian:13", &inv), None);
+        let mine = Options {
+            images: vec![("kathara/core".into(), "kathara-frr".into())],
+            ..Default::default()
+        };
+        assert_eq!(
+            guest_for("kathara/core", &inv, &mine),
+            stands("kathara-frr")
+        );
+    }
 
     #[test]
     fn what_the_guests_kernel_lacks_is_found_in_the_commands() {

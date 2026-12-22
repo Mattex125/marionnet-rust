@@ -9,7 +9,8 @@
 #    A push that touches nothing the suite reads (documents, packaging, the other workflows)
 #    does not start this workflow.
 #  - the heavy jobs (the original built and played: L1/L2/L3 on the three backends; K3 and
-#    K4, Kathará's labs started live in Kathará and in the port): nightly, on demand
+#    K4, Kathará's labs started live in Kathará and in the port; the machines that are
+#    containers, on x86 and on ARM: L3, C, K3 and K4 once more with them): nightly, on demand
 #    (workflow_dispatch, any branch), and for a release: packages.yml calls this workflow on
 #    a tag v*, and publishes only if it is green on that very commit. They test against
 #    software and machines this project does not control (the original under load, Docker
@@ -38,8 +39,8 @@ on:
   workflow_dispatch:
     inputs:
       levels:
-        description: "levels of the heavy jobs"
-        default: "L1,L2,L3,K3,K4"
+        description: "levels of the heavy jobs (C: every level with container guests)"
+        default: "L1,L2,L3,K3,K4,C"
       oracle_commit:
         description: "the original's commit (empty: the pinned one)"
         default: ""
@@ -48,7 +49,7 @@ on:
     inputs:
       levels:
         type: string
-        default: "L1,L2,L3,K3,K4"
+        default: "L1,L2,L3,K3,K4,C"
       oracle_commit:
         type: string
         default: ""
@@ -124,7 +125,14 @@ jobs:
   build:
     needs: plan
     if: needs.plan.outputs.heavy == 'true'
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, artifact: bin }
+          - { runner: ubuntu-24.04-arm, artifact: bin-aarch64 }
+    name: build (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
@@ -132,15 +140,16 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4 (the GUI backend)
-        run: sudo apt-get -o Acquire::Retries=5 update -q && sudo apt-get -o Acquire::Retries=5 install -y -q --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+        run: sudo apt-get -o Acquire::Retries=5 update -q && sudo apt-get -o Acquire::Retries=5 install -y -q --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev
       - run: cargo build --release
-      - name: The executables, for the suite's jobs
+      - name: The executables and the package, for the suite's jobs
         run: |
           mkdir bin
-          cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,mrn-suite,mrn-spy,mrn-fake-uml} bin/
+          cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,marionnet-container,mrn-suite,mrn-spy,mrn-fake-uml} bin/
+          packaging/deb/build-deb.sh 0 bin
       - uses: actions/upload-artifact@v7
         with:
-          name: bin
+          name: ${{ matrix.artifact }}
           path: bin/
           retention-days: 3
 
@@ -402,10 +411,99 @@ jobs:
           path: results/
           retention-days: 7
 
+  # The machines that are containers (rootless Podman): the only ones where User-Mode Linux does
+  # not exist, as on ARM. On a student's computer made from the package itself, without Docker
+  # and with none of the kernel modules it loads: the cases and the goldens of the UML guests
+  # (L3), and those about containers (C).
+  containers:
+    needs: [plan, build]
+    if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.drift != 'true'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04-arm, artifact: bin-aarch64 }
+          - { os: ubuntu-26.04-arm, artifact: bin-aarch64 }
+          - { os: ubuntu-24.04, artifact: bin }
+    name: containers (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.artifact }}
+          path: bin
+      - name: A student's computer
+        run: |
+          chmod +x bin/*
+          sudo ci/setup-containers.sh --without-docker bin/marionnet-rs_*.deb
+      - name: L3 and C, the guests are containers
+        env:
+          LEVELS_INPUT: ${{ inputs.levels }}
+        run: |
+          if [[ -n $LEVELS_INPUT && ,$LEVELS_INPUT, != *,C,* ]]; then echo "not asked for"; exit 0; fi
+          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: results-containers-${{ matrix.os }}
+          path: results/
+          retention-days: 7
+
+  # Kathará's labs live once more, on ARM: the same images in Kathará (Docker) and in the
+  # port (rootless Podman), on one kernel, so that no difference is excused
+  kathara-containers:
+    needs: [plan, build]
+    if: needs.plan.outputs.heavy == 'true' && needs.plan.outputs.drift != 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: 1, filter: "K3-01 K3-02 K3-03 K3-04 K3-05 K3-06" }
+          - { part: 2, filter: "K3-07 K3-08 K3-09 K3-10 K3-11 K3-12" }
+          - { part: 3, filter: "K3-13 K3-14 K3-15 K3-16 K3-17 K3-18" }
+          - { part: 4, filter: "K4-01 K4-02 K4-03 K4-04 K4-05 K4-06" }
+          - { part: 5, filter: "K4-07 K4-08 K4-09 K4-10 K4-11 K4-12 K4-13" }
+    name: kathara-containers (${{ matrix.part }}/5)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: bin-aarch64
+          path: bin
+      - name: A student's computer, with Docker for Kathará
+        run: |
+          chmod +x bin/*
+          sudo ci/setup-containers.sh bin/marionnet-rs_*.deb
+      - name: Against Kathará, the guests are containers
+        env:
+          FILTER: ${{ matrix.filter }}
+          LEVELS_INPUT: ${{ inputs.levels }}
+        run: |
+          if [[ -n $LEVELS_INPUT && ,$LEVELS_INPUT, != *,C,* ]]; then echo "not asked for"; exit 0; fi
+          # in two steps: a failing fetch must fail the step (inside $(…) piped into eval it would
+          # not, and every K case would SKIP green)
+          kvars=$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache")
+          eval "$(sed 's/^/export /' <<<"$kvars")"
+          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" \
+            MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh rust K3,K4 1 -- --guests container \
+            $(printf -- '--filter %s ' $FILTER)
+          skipped=$(jq -r '[.[-1][] | select(.outcome=="SKIP") | .id] | join(" ")' results/*-containers-check.json)
+          [[ -z $skipped ]] || { echo "::error::skipped here, where nothing should be: $skipped"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: results-kathara-containers-${{ matrix.part }}
+          path: results/
+          retention-days: 7
+
   # The one check to require on main: green when every heavy job passed, or when there was
   # nothing to check (documents only, branch pushes).
   compat:
-    needs: [plan, k1, build, oracle, images, contract, kathara-live]
+    needs: [plan, k1, build, oracle, images, contract, kathara-live, containers, kathara-containers]
     if: always()
     runs-on: ubuntu-24.04
     steps:

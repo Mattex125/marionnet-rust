@@ -4,7 +4,8 @@
 # see. It checks the executables, the gates, `marionnet doctor`, the image installer (kernels
 # only: the filesystems are a gigabyte), the real UML kernels (the i386 one needs the 32-bit C
 # library the package recommends), a headless session that runs a switch with the
-# distribution's VDE, and the window under Xvfb.
+# distribution's VDE, a machine that is a container run by the distribution's Podman (all there
+# is on ARM), and the window under Xvfb.
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
@@ -31,13 +32,15 @@ step "doctor (no image yet: it must say so, and the programs must be there)"
 set +e; report=$(su student -c "marionnet doctor"); code=$?; set -e
 echo "$report"
 [[ $code == 1 ]] || fail "doctor without images: exit $code"
-grep -q "FAIL  Guest images" <<<"$report" || fail "doctor did not report the missing images"
+if [[ $(uname -m) == x86_64 ]]; then images="Guest images"; else images="Container images"; fi
+grep -q "FAIL  $images" <<<"$report" || fail "doctor did not report the missing images"
 for p in "VDE" "unixterm" "xterm" "Graphviz" "iproute2"; do
   grep -Eq "ok    Programs: $p" <<<"$report" || fail "doctor: $p is missing after installing the package"
 done
 # the world gateway's slirpvde: vde2's on Debian and Ubuntu, the package's own on Arch
 grep -q "ok    Programs: slirpvde" <<<"$report" || fail "doctor: slirpvde is missing"
 
+if [[ $(uname -m) == x86_64 ]]; then
 step "the kernels, through marionnet images fetch (as the student, in ~/.local)"
 # once more after a pause: a network glitch is not what this checks
 su student -c "marionnet images fetch --only kernels_" \
@@ -50,6 +53,7 @@ done
 report=$(su student -c "marionnet doctor" || true)
 grep -q "kernels in /home/student/.local/share/marionnet" <<<"$report" \
   || fail "doctor does not find the kernels the student fetched: $report"
+fi
 
 step "a headless session runs a switch with the distribution's VDE"
 sock=/tmp/mrn-check.sock
@@ -85,6 +89,34 @@ ask "save" || fail "save"
 ask "quit" >/dev/null || true
 wait || true
 [[ -s /tmp/lab.mar ]] || fail "the project was not saved"
+
+sock=/tmp/mrn-check2.sock
+step "two machines that are containers (Podman, as the student, without any privilege)"
+if ! command -v podman >/dev/null; then  # only suggested where the machines can be UML guests
+  if command -v apt-get >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q podman uidmap >/dev/null
+  else
+    pacman -S --noconfirm --needed podman >/dev/null
+  fi
+fi
+fetch="marionnet images fetch --containers --only kathara/base"
+su student -c "$fetch" || { sleep 10; su student -c "$fetch"; } || fail "images fetch --containers"
+su student -c "MARIONNET_TMPDIR=/tmp marionnet --headless --control-socket $sock" &
+for _ in $(seq 50); do [[ -S $sock ]] && break; sleep 0.2; done
+for request in "new /tmp/lab2.mar" "add machine m1 --distrib=kathara-base" \
+    "add machine m2 --distrib=kathara-base" "connect c1 m1:eth0 m2:eth0 --crossover" \
+    "ifconfig-set m1 eth0 ipv4-address 10.0.0.1/24" "ifconfig-set m2 eth0 ipv4-address 10.0.0.2/24" \
+    "start-all" "wait-all --state=on --timeout=40"; do
+  ask "$request" || fail "$request"
+done
+[[ $(su student -c "podman ps -q" | wc -l) == 2 ]] || fail "not two containers"
+ask "exec m1 --timeout=30 ping -c3 -W2 10.0.0.2" | tee /dev/stderr | grep -q ' 0% packet loss' \
+  || fail "m1 does not reach m2"
+ask "poweroff-all" >/dev/null || fail "poweroff-all"
+ask "wait-all --state=off --timeout=30" >/dev/null || fail "the machines did not stop"
+[[ -z $(su student -c "podman ps -aq") ]] || fail "a container was left"
+ask "quit" >/dev/null || true
+wait || true
 
 step "the window opens and stays up under Xvfb"
 set +e

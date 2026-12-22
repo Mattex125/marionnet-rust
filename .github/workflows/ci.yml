@@ -16,7 +16,10 @@ env:
 
 jobs:
   lint-and-test:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       # Pinned: a new toolchain brings new lints, and they should arrive by a deliberate bump.
@@ -49,7 +52,11 @@ jobs:
 
   l1-rust:
     needs: lint-and-test
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
@@ -71,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: l1-report
+          name: l1-report-${{ matrix.os }}
           path: results/
 
   # The GUI under Xvfb: its tests (window, actions, events, canvas, editing, inspector, tables, presets, keyboard access), then L1 through the control

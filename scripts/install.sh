@@ -10,6 +10,10 @@
 #   bin/marionnet_telnet.sh          the Quagga terminals of the routers
 #   bin/marionnet-*.sh               the original Marionnet's privileged gates (host/gates,
 #                                    unmodified); an older copy of ours is replaced
+#   lib/marionnet-rs/marionnet-container   runs a machine that is a container (Podman); not a
+#                                    command: marionnet starts it
+#   /etc/apparmor.d/marionnet-container    its AppArmor profile, where AppArmor is in force
+#                                    (Ubuntu, Debian)
 #   share/applications, share/icons, share/mime   the desktop integration
 #   share/doc/marionnet-rs           LICENSE, NOTICE, the provenance and digests of the gates
 # An original Marionnet already in PREFIX (its marionnet.native, or gates that are not ours)
@@ -27,7 +31,7 @@ if [[ ${1:-} == --force ]]; then force=yes; shift; fi
 prefix=${1:-/usr/local}
 root="${DESTDIR:-}$prefix"
 bin=${BIN_DIR:-$here/target/release}
-for b in marionnet marionnet-rs marionnet_uml_port_helper; do
+for b in marionnet marionnet-rs marionnet_uml_port_helper marionnet-container; do
   [[ -x $bin/$b ]] || { echo "install.sh: $bin/$b is missing: cargo build --release" >&2; exit 1; }
 done
 
@@ -55,6 +59,18 @@ install -d "$root/bin" "$root/share/applications" "$root/share/mime/packages" \
   "$root/share/doc/marionnet-rs"
 install -m 0755 "$bin/marionnet" "$bin/marionnet-rs" "$bin/marionnet_uml_port_helper" \
   "$here/scripts/marionnet_telnet.sh" "$root/bin/"
+install -Dm 0755 "$bin/marionnet-container" "$root/lib/marionnet-rs/marionnet-container"
+# the profile names the program by its path: the two usual ones, or this one
+profile="${DESTDIR:-}/etc/apparmor.d/marionnet-container"
+if [[ -n ${DESTDIR:-} || -d /etc/apparmor.d ]]; then
+  install -d "$(dirname "$profile")"
+  case $prefix in
+    /usr|/usr/local) cat "$here/data/apparmor/marionnet-container" ;;
+    *) sed "s|^\(profile marionnet-container \)[^ ]*|\1\"$prefix/lib/marionnet-rs/marionnet-container\"|" \
+         "$here/data/apparmor/marionnet-container" ;;
+  esac > "$profile"
+  chmod 0644 "$profile"
+fi
 # the menu starts this marionnet, whatever else is earlier in the PATH
 sed "s|^Exec=marionnet |Exec=$prefix/bin/marionnet |" "$here/data/org.marionnet.Marionnet.desktop" \
   > "$root/share/applications/org.marionnet.Marionnet.desktop"
@@ -78,5 +94,8 @@ if [[ -z ${DESTDIR:-} ]]; then
     gtk4-update-icon-cache -q -t "$prefix/share/icons/hicolor" || true
   command -v update-desktop-database >/dev/null && \
     update-desktop-database -q "$prefix/share/applications" || true
+  if [[ -f $profile ]] && aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -r "$profile" || echo "install.sh: the AppArmor profile was not loaded" >&2
+  fi
 fi
 echo "installed in $root"

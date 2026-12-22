@@ -369,10 +369,15 @@ pub fn system_check_dialog(parent: &impl IsA<gtk::Widget>) {
         .await
         .unwrap_or_else(|_| "The checks could not run.".into());
         let m = marionnet_core::doctor::command_name();
+        // a container's images belong to one user, always
+        let everybody = if marionnet_core::container::UML_RUNS_HERE {
+            format!(" (for you) or sudo {m} images fetch --system")
+        } else {
+            String::new()
+        };
         text.buffer().set_text(&format!(
             "{report}\nThe same report in a terminal: {m} doctor\n\
-             Guest images: {m} images fetch (for you) or sudo {m} images fetch --system,\n\
-             then restart Marionnet.\n"
+             Guest images: {m} images fetch{everybody},\nthen restart Marionnet.\n"
         ));
     });
 }

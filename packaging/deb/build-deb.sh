@@ -8,12 +8,15 @@
 # required at the versions found where it was built. The binaries come from
 # `cargo build --release` (or $BIN_DIR); the layout is scripts/install.sh's, under /usr.
 # The library dependencies are computed by dpkg-shlibdeps; the programs Marionnet runs are
-# listed below by hand.
+# listed below by hand. The architecture is this computer's: amd64, where the machines are
+# User-Mode Linux guests (or containers, for who wants them), or arm64, where they are
+# containers.
 set -euo pipefail
 version=${1:?usage: build-deb.sh VERSION [OUTDIR]}
 version=${version#v}
 here=$(cd "$(dirname "$0")/../.." && pwd)
 out=${2:-$here/dist}
+arch=$(dpkg --print-architecture)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
@@ -54,29 +57,47 @@ printf 'marionnet-rs (%s) unstable; urgency=medium\n\n  * Release %s: see https:
 
 # the shared libraries the executables need, at the versions of this build host
 mkdir -p "$stage/shlibs/debian"
-printf 'Source: marionnet-rs\n\nPackage: marionnet-rs\nArchitecture: amd64\n' \
+printf 'Source: marionnet-rs\n\nPackage: marionnet-rs\nArchitecture: %s\n' "$arch" \
   > "$stage/shlibs/debian/control"
 libs=$(cd "$stage/shlibs" && dpkg-shlibdeps -O \
-  "$stage/root/usr/bin/marionnet" "$stage/root/usr/bin/marionnet-rs" 2>/dev/null \
+  "$stage/root/usr/bin/marionnet" "$stage/root/usr/bin/marionnet-rs" \
+  "$stage/root/usr/lib/marionnet-rs/marionnet-container" 2>/dev/null \
   | sed -n 's/^shlibs:Depends=//p')
 [[ -n $libs ]] || { echo "build-deb.sh: dpkg-shlibdeps found no library" >&2; exit 1; }
 
 # what Marionnet runs, by package (marionnet doctor checks the same list)
-# libc6-i386 is a dependency, not a recommendation: the routers' kernel (and wheezy's) is a
-# 32-bit program, and apt leaves a recommendation out when it would have to upgrade an
-# installed package for it (seen on Ubuntu 26.04: libc6-i386 2.43-2ubuntu2.8 wants libc6
-# of the same version, the system had 2.43-2ubuntu2.7, and the routers could not start)
-runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, bash, curl, ca-certificates, xz-utils, libc6-i386, tar, gzip, unzip"
+runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, bash, curl, ca-certificates, xz-utils, tar, gzip, unzip"
+recommends="dnsmasq-base, iptables"
+# the machines that are containers: Podman, and what it only recommends itself but an ordinary
+# user cannot do without (uidmap) or better has (the rest: suspending a machine)
+containers="podman, uidmap"
+session="crun, catatonit, dbus-user-session"
+if [[ $arch == amd64 ]]; then
+  # libc6-i386 is a dependency, not a recommendation: the routers' kernel (and wheezy's) is a
+  # 32-bit program, and apt leaves a recommendation out when it would have to upgrade an
+  # installed package for it (seen on Ubuntu 26.04: libc6-i386 2.43-2ubuntu2.8 wants libc6
+  # of the same version, the system had 2.43-2ubuntu2.7, and the routers could not start)
+  runs="$runs, libc6-i386"
+  suggests=$'\n'"Suggests: $containers, $session"
+  guest="User-Mode Linux guest"
+  system_images="  or  sudo \$m images fetch --system"
+else
+  runs="$runs, $containers"
+  recommends="$recommends, $session"
+  suggests=""
+  guest="Linux system (a container that needs no privilege)"
+  system_images=""
+fi
 size=$(du -sk "$stage/root" | cut -f1)
 mkdir -p "$stage/root/DEBIAN"
 cat > "$stage/root/DEBIAN/control" <<CONTROL
 Package: marionnet-rs
 Version: $version
-Architecture: amd64
+Architecture: $arch
 Maintainer: marionnet-rs contributors <marionnet-rs@users.noreply.github.com>
 Installed-Size: $size
 Depends: $libs, $runs
-Recommends: dnsmasq-base, iptables
+Recommends: $recommends$suggests
 Provides: marionnet
 Conflicts: marionnet
 Replaces: marionnet
@@ -86,7 +107,8 @@ Homepage: https://github.com/Mattex125/marionnet-rust
 Description: virtual network laboratory (Rust port of Marionnet)
  Marionnet lets you build networks of Linux machines, routers, switches,
  hubs and cables on a canvas, then run them: every machine is a real
- User-Mode Linux guest, every cable a VDE link with programmable defects.
+ $guest, every cable a VDE link
+ with programmable defects.
  .
  This package is the Rust port: the graphical application, the headless
  server with its control socket, and the privileged helpers of the original
@@ -114,6 +136,10 @@ cat > "$stage/root/DEBIAN/postinst" <<'POSTINST'
 #!/bin/sh
 set -e
 if [ "$1" = configure ]; then
+  # the profile of the machines that are containers (Ubuntu, Debian)
+  if aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -r -T -W /etc/apparmor.d/marionnet-container || true
+  fi
   m=marionnet
   for d in /usr/local/bin /usr/local/sbin; do
     if [ -e "$d/marionnet" ] || [ -L "$d/marionnet" ]; then
@@ -127,13 +153,15 @@ if [ "$1" = configure ]; then
   if [ -z "$2" ]; then
     echo "marionnet-rs is now the 'marionnet' command (in place of an original Marionnet's)."
     echo "Marionnet: the guest images come apart. Open Marionnet, or run"
-    echo "  $m images fetch     (for you)  or  sudo $m images fetch --system"
+    echo "  $m images fetch     (for you)@SYSTEM_IMAGES@"
     echo "then '$m doctor' to check the rest."
   fi
 fi
 POSTINST
+sed -i "s|@SYSTEM_IMAGES@|$system_images|" "$stage/root/DEBIAN/postinst"
 chmod 0755 "$stage/root/DEBIAN/prerm" "$stage/root/DEBIAN/postinst"
+echo /etc/apparmor.d/marionnet-container > "$stage/root/DEBIAN/conffiles"
 mkdir -p "$out"
-deb="$out/marionnet-rs_${version}_amd64.deb"
+deb="$out/marionnet-rs_${version}_$arch.deb"
 dpkg-deb --root-owner-group -Zxz --build "$stage/root" "$deb" >/dev/null
 echo "$deb"

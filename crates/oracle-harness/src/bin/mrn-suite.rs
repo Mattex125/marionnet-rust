@@ -7,6 +7,9 @@
 //                                          cases (features the original lacks: contract.rs)
 //   mrn-suite check [--backend oracle|rust|gui] compare a backend with the goldens
 //   options: --level L1,L2,L3  --filter SUBSTR  --jobs N  --repeat N  --list
+//   --guests container             the port's guests are containers, not UML kernels: the same
+//                                  cases of the levels L3, K3, K4, the same goldens, and the
+//                                  level C, which is about them only
 //
 // Must run as root (it starts sessions as the unprivileged run user, MRN_RUN_USER=mrn).
 
@@ -27,6 +30,7 @@ fn main() {
     let mut list = false;
     let mut preflight = true;
     let mut native = false;
+    let mut containers = false;
     let mut out_dir = PathBuf::from("results");
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -51,8 +55,15 @@ fn main() {
             "--list" => list = true,
             "--no-preflight" => preflight = false,
             "--native" => native = true,
+            "--guests" => {
+                containers = match args.next().as_deref() {
+                    Some("container") => true,
+                    Some("uml") => false,
+                    _ => die("--guests uml|container"),
+                }
+            }
             "-h" | "--help" => {
-                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3,K1,K2,K3,K4] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native]");
+                println!("usage: mrn-suite [record|check] [--backend oracle|rust|gui] [--level L1,L2,L3,K1,K2,K3,K4,C] [--filter S]... [--jobs N] [--repeat N] [--list] [--out DIR] [--no-preflight] [--native] [--guests uml|container]");
                 return;
             }
             other => die(&format!("unknown argument `{other}`")),
@@ -65,6 +76,19 @@ fn main() {
     }
     if native && (mode != Mode::Record || backend == Backend::Oracle) {
         die("--native records the native cases from the port: `record --backend rust --native`");
+    }
+    if containers && (mode == Mode::Record || backend == Backend::Oracle) {
+        die("--guests container: the original has no such guests, and records every golden");
+    }
+    if containers
+        && levels
+            .iter()
+            .any(|l| !matches!(l, Level::L3 | Level::K3 | Level::K4 | Level::C))
+    {
+        die("--guests container: for the levels with real guests, L3, K3, K4 and C");
+    }
+    if !containers && levels.contains(&Level::C) {
+        die("the level C is about the machines that are containers: --guests container");
     }
     let selected: Vec<_> = cases::all()
         .into_iter()
@@ -91,7 +115,7 @@ fn main() {
     if preflight
         && selected
             .iter()
-            .any(|c| matches!(c.level, Level::L2 | Level::L3))
+            .any(|c| matches!(c.level, Level::L2 | Level::L3 | Level::C))
     {
         let problems = host_problems();
         if !problems.is_empty() {
@@ -101,7 +125,10 @@ fn main() {
             ));
         }
     }
-    let env = Env::discover();
+    let env = match containers {
+        true => Env::discover().with_containers(),
+        false => Env::discover(),
+    };
     let golden_dir = std::env::var("MRN_GOLDEN_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| oracle_harness::env::harness_dir().join("golden"));
@@ -114,10 +141,15 @@ fn main() {
     let mut all: Vec<Vec<Result_>> = vec![];
     for round in 1..=repeat {
         eprintln!(
-            "=== round {round}/{repeat}: {} case(s), mode {:?}, backend {}",
+            "=== round {round}/{repeat}: {} case(s), mode {:?}, backend {}{}",
             selected.len(),
             mode,
-            backend.name()
+            backend.name(),
+            if containers {
+                ", the guests are containers"
+            } else {
+                ""
+            }
         );
         let printer = |r: &Result_| {
             let first = r.detail.lines().next().unwrap_or("");
@@ -142,7 +174,9 @@ fn main() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let file = out_dir.join(format!("{stamp}-{}-{:?}.json", backend.name(), mode).to_lowercase());
+    let guests = if containers { "-containers" } else { "" };
+    let file =
+        out_dir.join(format!("{stamp}-{}{guests}-{mode:?}.json", backend.name()).to_lowercase());
     let _ = std::fs::write(&file, serde_json::to_string_pretty(&all).unwrap());
     // Summary
     let mut failed = false;

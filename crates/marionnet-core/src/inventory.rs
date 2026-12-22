@@ -37,6 +37,9 @@ pub struct Installations {
     pub kernels: Vec<String>,
     pub default_filesystem: Option<String>,
     pub kernels_dir: PathBuf,
+    /// What runs the machines that are containers, when some are installed: the "kernel"
+    /// [`crate::container::KERNEL`].
+    pub container_program: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -298,6 +301,7 @@ fn installations(
         kernels: kernels.to_vec(),
         default_filesystem,
         kernels_dir: kernels_dir.to_path_buf(),
+        container_program: None,
     }
 }
 
@@ -305,7 +309,8 @@ impl Inventory {
     /// The oracle's `Initialization.Path`: `MARIONNET_KERNELS_PATH` and
     /// `MARIONNET_FILESYSTEMS_PATH` (environment or `marionnet.conf`), else the `kernels/` and
     /// `filesystems/` of `MARIONNET_PREFIX`, else of the first installation found
-    /// ([`installation_prefixes`]).
+    /// ([`installation_prefixes`]). To these User-Mode Linux guests, the containers in the
+    /// `containers/` of every installation are added.
     pub fn discover() -> Inventory {
         let configured = ["MARIONNET_PREFIX", "MARIONNET_KERNELS_PATH"]
             .iter()
@@ -330,7 +335,43 @@ impl Inventory {
                 fdirs = vec![p.join("filesystems")];
             }
         }
-        Inventory::from_dirs(&kdirs, &fdirs)
+        // the UML images of another processor's installation (a shared home) are of no use
+        if !crate::container::UML_RUNS_HERE && !configured {
+            kdirs = vec![PathBuf::from("/nonexistent")];
+            fdirs = kdirs.clone();
+        }
+        let mut inv = Inventory::from_dirs(&kdirs, &fdirs);
+        if let Some(program) = crate::container::program() {
+            let dirs: Vec<PathBuf> = installation_prefixes()
+                .iter()
+                .map(|p| p.join("containers"))
+                .collect();
+            inv.add_containers(&program, &dirs);
+        }
+        inv
+    }
+
+    /// Add the machines that are containers, after the User-Mode Linux ones: those stay the
+    /// default where both are installed.
+    pub fn add_containers(&mut self, program: &Path, dirs: &[PathBuf]) {
+        let files = listing(dirs);
+        let kernel = [crate::container::KERNEL.to_string()];
+        for (inst, var) in [
+            (&mut self.machine, "MARIONNET_MACHINE_FILESYSTEM"),
+            (&mut self.router, "MARIONNET_ROUTER_FILESYSTEM"),
+        ] {
+            let more = installations(&inst.prefix, &files, &kernel, var, Path::new(""));
+            if more.filesystems.is_empty() {
+                continue;
+            }
+            let chosen = std::env::var(var).ok().filter(|w| more.exists(w));
+            if inst.default_filesystem.is_none() || chosen.is_some() {
+                inst.default_filesystem = more.default_filesystem;
+            }
+            inst.filesystems.extend(more.filesystems);
+            inst.kernels.extend(more.kernels);
+            inst.container_program = Some(program.to_path_buf());
+        }
     }
 
     /// The installations found in the given directories (what `discover` does with the
@@ -409,6 +450,11 @@ impl Installations {
     pub fn memory_suggested_of(&self, epithet: &str) -> Option<i64> {
         self.get(epithet).and_then(|f| f.memory_suggested)
     }
+    /// Is this filesystem a container image?
+    pub fn is_container(&self, epithet: &str) -> bool {
+        self.get(epithet)
+            .is_some_and(|f| f.supported_kernels == [crate::container::KERNEL])
+    }
     /// The kernel a new component of this filesystem gets.
     pub fn default_kernel_of(&self, epithet: &str) -> Option<String> {
         self.supported_kernels_of(epithet)
@@ -426,6 +472,9 @@ impl Installations {
     }
     /// The file of a kernel (`<kernels dir>/linux-<epithet>`, symbolic links resolved).
     pub fn kernel_realpath(&self, kernel: &str) -> PathBuf {
+        if let (crate::container::KERNEL, Some(p)) = (kernel, &self.container_program) {
+            return p.clone();
+        }
         let p = self.kernels_dir.join(format!("linux-{kernel}"));
         std::fs::canonicalize(&p).unwrap_or(p)
     }
@@ -463,6 +512,54 @@ mod tests {
             vec!["6.12.95"]
         );
         assert_eq!(supported_kernels(None, &ks), ks);
+    }
+
+    #[test]
+    fn the_containers_come_after_the_uml_guests() {
+        let t = tempfile::tempdir().unwrap();
+        let d = |n: &str| t.path().join(n);
+        for n in ["kernels", "filesystems", "containers"] {
+            std::fs::create_dir_all(d(n)).unwrap();
+        }
+        let program = d("marionnet-container");
+        for f in [
+            "machine-kathara-base",
+            "machine-kathara-frr",
+            "router-kathara-quagga",
+        ] {
+            std::fs::write(d("containers").join(f), "docker.io/kathara/base:latest\n").unwrap();
+        }
+        // alone: they are what a new component gets
+        let mut inv = Inventory::from_dirs(&[d("kernels")], &[d("filesystems")]);
+        inv.add_containers(&program, &[d("absent")]);
+        assert!(inv.machine.kernels.is_empty() && inv.machine.default_filesystem.is_none());
+        inv.add_containers(&program, &[d("containers")]);
+        let m = &inv.machine;
+        assert_eq!(m.default_filesystem.as_deref(), Some("kathara-base"));
+        assert_eq!(
+            m.default_kernel_of("kathara-frr").as_deref(),
+            Some("container")
+        );
+        assert_eq!(m.kernel_realpath("container"), program);
+        assert_eq!(
+            inv.router.default_filesystem.as_deref(),
+            Some("kathara-quagga")
+        );
+        // beside UML guests: these stay the default, and neither runs on the other's kernel
+        std::fs::write(d("kernels").join("linux-6.12.95"), "").unwrap();
+        std::fs::write(d("filesystems").join("machine-debian-trixie-1"), "").unwrap();
+        let mut inv = Inventory::from_dirs(&[d("kernels")], &[d("filesystems")]);
+        inv.add_containers(&program, &[d("containers")]);
+        let m = &inv.machine;
+        assert_eq!(
+            m.epithets(),
+            ["debian-trixie-1", "kathara-base", "kathara-frr"]
+        );
+        assert_eq!(m.default_filesystem.as_deref(), Some("debian-trixie-1"));
+        assert_eq!(m.supported_kernels_of("debian-trixie-1"), ["6.12.95"]);
+        assert_eq!(m.supported_kernels_of("kathara-base"), ["container"]);
+        assert!(m.is_container("kathara-base") && !m.is_container("debian-trixie-1"));
+        assert!(m.kernel_realpath("6.12.95").ends_with("linux-6.12.95"));
     }
 
     #[test]

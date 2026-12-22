@@ -6,38 +6,45 @@ pkgrel=1
 # vde2 2.3.3 (Arch's) no longer has slirpvde, the program of the world gateway: it is built
 # here from Debian's vde2 2.3.2 (sources and patches as Debian ships them) and installed in
 # /usr/lib/marionnet-rs, where marionnet looks for it.
-pkgdesc="Virtual network laboratory: UML machines, routers, switches and cables on a canvas (Rust port of Marionnet, binary release)"
-arch=('x86_64')
+pkgdesc="Virtual network laboratory: Linux machines, routers, switches and cables on a canvas (Rust port of Marionnet, binary release)"
+arch=('x86_64' 'aarch64')
 url="https://github.com/Mattex125/marionnet-rust"
 license=('GPL-2.0-or-later')
 depends=('gtk4' 'libadwaita' 'gtksourceview5' 'cairo' 'pango' 'glib2'
          'vde2' 'xterm' 'graphviz' 'inetutils' 'iproute2' 'sudo' 'bash' 'curl' 'ca-certificates' 'xz'
          'tar' 'gzip' 'unzip')
-optdepends=('lib32-glibc: the 32-bit kernels of the router images (enable [multilib])'
-            'dnsmasq: DHCP on the NAT bridge'
+optdepends=('dnsmasq: DHCP on the NAT bridge'
             'iptables: the NAT bridge')
+# on x86_64 the machines are User-Mode Linux guests, or containers for who wants them; on
+# aarch64 they are containers
+optdepends_x86_64=('lib32-glibc: the 32-bit kernels of the router images (enable [multilib])'
+                   'podman: machines that are containers')
+depends_aarch64=('podman')
 provides=('marionnet' 'marionnet-rs')
 conflicts=('marionnet' 'marionnet-rs')
 makedepends=('autoconf' 'automake' 'libtool' 'patch')
 options=('!strip' '!debug')
+backup=('etc/apparmor.d/marionnet-container')
 install=marionnet-rs.install
-source=("$url/releases/download/v$pkgver/marionnet-rs-$pkgver-x86_64-linux.tar.gz"
-         # Debian's files, from its permanent archive (by SHA-1), not from the pool they leave
-         "vde2_2.3.2+r586.orig.tar.gz::https://snapshot.debian.org/file/a16355bdf6df95886a1ec42191af38aa111a37dc"
-         "vde2_2.3.2+r586-12.2.debian.tar.xz::https://snapshot.debian.org/file/bde9a1c75bf2bf16ce9635df1034fcd4ff6b619d")
-sha256sums=('SKIP'
-            '3e9c1d196afdda275506639c850dd23404669e27192956bf676df2c3ae66ff2b'
+source_x86_64=("$url/releases/download/v$pkgver/marionnet-rs-$pkgver-x86_64-linux.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/marionnet-rs-$pkgver-aarch64-linux.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+# Debian's files, from its permanent archive (by SHA-1), not from the pool they leave
+source=("vde2_2.3.2+r586.orig.tar.gz::https://snapshot.debian.org/file/a16355bdf6df95886a1ec42191af38aa111a37dc"
+        "vde2_2.3.2+r586-12.2.debian.tar.xz::https://snapshot.debian.org/file/bde9a1c75bf2bf16ce9635df1034fcd4ff6b619d")
+sha256sums=('3e9c1d196afdda275506639c850dd23404669e27192956bf676df2c3ae66ff2b'
             '1758340336f3c95245298e9c6d33a964e529f458eeb8467cd18d62f88e82be11')
 noextract=("vde2_2.3.2+r586.orig.tar.gz" "vde2_2.3.2+r586-12.2.debian.tar.xz")
 
 build() {
-  cd "marionnet-rs-$pkgver-x86_64-linux"
+  cd "marionnet-rs-$pkgver-$CARCH-linux"
   ./packaging/vde2/build-slirpvde.sh "$srcdir/vde2_2.3.2+r586.orig.tar.gz" \
     "$srcdir/vde2_2.3.2+r586-12.2.debian.tar.xz" "$srcdir/slirpvde"
 }
 
 package() {
-  cd "marionnet-rs-$pkgver-x86_64-linux"
+  cd "marionnet-rs-$pkgver-$CARCH-linux"
   DESTDIR="$pkgdir" ./scripts/install.sh /usr
   install -Dm 0755 "$srcdir/slirpvde/slirpvde" "$pkgdir/usr/lib/marionnet-rs/slirpvde"
 }

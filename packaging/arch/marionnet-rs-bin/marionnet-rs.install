@@ -13,15 +13,29 @@ _marionnet_shadow() {
   done
 }
 
+# the profile of the machines that are containers, for who uses AppArmor
+_marionnet_profile() {
+  if aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -r /etc/apparmor.d/marionnet-container || true
+  fi
+}
+
 post_install() {
+  _marionnet_profile
   _marionnet_shadow
   echo "marionnet-rs is now the 'marionnet' command (in place of an original Marionnet's)."
   echo "Marionnet: the guest images come apart. Open Marionnet, or run"
-  echo "  $m images fetch     (for you)  or  sudo $m images fetch --system"
-  echo "then '$m doctor' to check the rest (the routers need lib32-glibc, from [multilib])."
+  if [ "$(uname -m)" = x86_64 ]; then
+    echo "  $m images fetch     (for you)  or  sudo $m images fetch --system"
+    echo "then '$m doctor' to check the rest (the routers need lib32-glibc, from [multilib])."
+  else
+    echo "  $m images fetch"
+    echo "then '$m doctor' to check the rest."
+  fi
 }
 
 post_upgrade() {
+  _marionnet_profile
   _marionnet_shadow
 }
 

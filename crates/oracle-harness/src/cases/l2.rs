@@ -488,7 +488,8 @@ fn l2_09(ctx: &mut Ctx) -> R {
         bp.contains("ipv4_address_eth0='192.168.1.254'"),
         "port0 default address missing from boot_parameters:\n{bp}"
     );
-    ctx.golden("router-start", &trace_since(&s, t, &[]))?;
+    // where telnet is installed, the original's marionnet_telnet.sh goes on, and uses rm
+    ctx.golden("router-start", &trace_since(&s, t, &["rm"]))?;
     let t = mark(&s);
     stop(&s, "r1")?;
     settle();

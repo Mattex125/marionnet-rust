@@ -805,10 +805,14 @@ pub fn on_death(st: &mut State, pid: u32) {
         .node_index(&name)
         .map(|i| st.net.nodes[i].kind)
         .unwrap_or(Kind::Switch);
+    // a container machine says why (a UML kernel has only its console)
+    let reason = crate::container::error_of(&st.net.working_dir, &name)
+        .map(|r| format!(" The reason: {r}."))
+        .unwrap_or_default();
     destroy_node(st, &name);
     let base = program.rsplit('/').next().unwrap_or(&program).to_string();
     let body = format!(
-        "The process {base} with pid {pid} allowing the simulation of {} {name} died unexpectedly. It was necessary to stop \"{name}\" to maintain a consistent state.",
+        "The process {base} with pid {pid} allowing the simulation of {} {name} died unexpectedly. It was necessary to stop \"{name}\" to maintain a consistent state.{reason}",
         device_type(kind)
     );
     st.notes

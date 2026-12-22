@@ -221,7 +221,15 @@ impl Session {
         fs::create_dir_all(&env.scratch).map_err(|e| e.to_string())?;
         fs::set_permissions(&env.scratch, fs::Permissions::from_mode(0o1777)).ok();
         for sub in [
-            "", "home", "tmp", "work", "shims", "stubs", "vde", "kernels",
+            "",
+            "home",
+            "tmp",
+            "work",
+            "shims",
+            "stubs",
+            "vde",
+            "kernels",
+            "filesystems",
         ] {
             mkdir_owned(&dir.join(sub), env).map_err(|e| e.to_string())?;
         }
@@ -255,7 +263,13 @@ impl Session {
                 .join(":"),
             base_path
         );
+        let mut filesystems_dir = env.filesystems_dir();
         let kernels_dir = match &opts.kernels {
+            // no UML guest beside the containers, as on a computer that is not x86
+            Kernels::Real if env.containers.is_some() => {
+                filesystems_dir = dir.join("filesystems");
+                dir.join("kernels")
+            }
             Kernels::Real => env.kernels_dir(),
             Kernels::Fake(names) => {
                 // Copies, not symlinks: the oracle resolves symlinked kernels as aliases of one
@@ -301,7 +315,7 @@ impl Session {
             .env("MARIONNET_TMPDIR", dir.join("tmp"))
             .env("UML_DIR", dir.join("home/.uml"))
             .env("MARIONNET_KERNELS_PATH", &kernels_dir)
-            .env("MARIONNET_FILESYSTEMS_PATH", env.filesystems_dir())
+            .env("MARIONNET_FILESYSTEMS_PATH", &filesystems_dir)
             .env("MARIONNET_DISABLE_WARNING_OTHER_MARIONNET_SESSIONS", "true")
             .env("MARIONNET_DISABLE_WARNING_ORPHAN_RUN_DIRECTORIES", "true")
             .env(
@@ -309,12 +323,12 @@ impl Session {
                 "true",
             )
             // The privileged half of the NAT bridge is the root-owned gate the sudoers rule
-            // names (/usr/local/bin): a testing installation would otherwise call the copy in
-            // its opam prefix, which no rule covers (the oracle's own variable, see
+            // names (Env::gates): a testing installation would otherwise call the copy in its
+            // opam prefix, which no rule covers (the oracle's own variable, see
             // bin/nat_bridge_host.ml).
             .env(
                 "MARIONNET_NATBRIDGE_SCRIPT",
-                "/usr/local/bin/marionnet-natbridge.sh",
+                env.gates.join("marionnet-natbridge.sh"),
             )
             .env("MRN_SESSION", &id)
             .env("MRN_SPY_LOG", &spylog)
@@ -340,6 +354,15 @@ impl Session {
                 "MARIONNET_VDE_PREFIX",
                 format!("{}/", dir.join("vde").display()),
             );
+        }
+        if let Some(containers) = env.containers_dir() {
+            let mut own = dir.join("home");
+            for sub in [".local", "share", "marionnet"] {
+                own.push(sub);
+                mkdir_owned(&own, env).map_err(|e| e.to_string())?;
+            }
+            symlink(containers, own.join("containers")).map_err(|e| e.to_string())?;
+            cmd.envs(env.podman_env());
         }
         for (k, v) in &opts.extra_env {
             cmd.env(k, v);
@@ -377,12 +400,22 @@ impl Session {
     }
 
     pub fn ctl(&self, line: &str) -> Result<Reply, String> {
+        let line = &self.for_its_guests(line);
         self.again_if_dropped(line, || self.client.request(line))
             .map_err(|e| self.whose(e))
     }
     pub fn ok(&self, line: &str) -> Result<Reply, String> {
+        let line = &self.for_its_guests(line);
         self.again_if_dropped(line, || self.client.ok(line))
             .map_err(|e| self.whose(e))
+    }
+    /// The cases name the UML guests of their goldens; the containers that stand for them.
+    fn for_its_guests(&self, line: &str) -> String {
+        if self.env.containers.is_none() {
+            return line.to_string();
+        }
+        line.replace("=debian-wheezy-08367", "=kathara-base")
+            .replace("=guignol-18474", "=kathara-quagga")
     }
     /// The original, loaded, now and then closes a control connection without answering
     /// while its process runs on (quirk Q-43: seen twice in a dozen nightly runs, on `ifconfig`,
@@ -486,6 +519,19 @@ impl Session {
         self.teardown();
     }
 
+    /// Kill the processes of this session that `which` selects; how many they were.
+    fn kill_marked(&self, which: impl Fn(u32) -> bool) -> usize {
+        let marked = processes_with_marker(&self.id);
+        let chosen: Vec<u32> = marked.iter().map(|m| m.0).filter(|p| which(*p)).collect();
+        for p in &chosen {
+            unsafe {
+                libc::kill(*p as i32, libc::SIGCONT);
+                libc::kill(*p as i32, libc::SIGKILL);
+            }
+        }
+        chosen.len()
+    }
+
     fn teardown(&mut self) {
         unsafe {
             libc::kill(-(self.pid as i32), libc::SIGKILL);
@@ -494,30 +540,27 @@ impl Session {
         if let Some(mut c) = self.child.take() {
             let _ = c.wait();
         }
+        // a machine that is a container has a guardian, which removes it: let it
+        let guards = |l: &[(u32, String)]| l.iter().filter(|(p, _)| is_guardian(*p)).count();
+        let t0 = Instant::now();
+        while guards(&processes_with_marker(&self.id)) > 0 && t0.elapsed().as_secs() < 30 {
+            self.kill_marked(|p| !is_guardian(p));
+            std::thread::sleep(Duration::from_millis(100));
+        }
         for _ in 0..3 {
-            let left = processes_with_marker(&self.id);
-            if left.is_empty() {
+            if self.kill_marked(|_| true) == 0 {
                 break;
-            }
-            for (p, _) in left {
-                unsafe {
-                    libc::kill(p as i32, libc::SIGCONT);
-                    libc::kill(p as i32, libc::SIGKILL);
-                }
             }
             std::thread::sleep(Duration::from_millis(200));
         }
         // Host network state a killed session cannot undo by itself: its NAT bridges (collected
         // by the gate's own `gc', which removes those of dead owners) and its taps.
-        if std::path::Path::new("/usr/local/bin/marionnet-natbridge.sh").exists() {
+        let natbridge = self.env.gates.join("marionnet-natbridge.sh");
+        if natbridge.exists() {
             let _ = Command::new("runuser")
-                .args([
-                    "-u",
-                    &self.env.run_user,
-                    "--",
-                    "/usr/local/bin/marionnet-natbridge.sh",
-                    "gc",
-                ])
+                .args(["-u", &self.env.run_user, "--"])
+                .arg(&natbridge)
+                .arg("gc")
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
@@ -570,6 +613,11 @@ pub fn pid_alive(pid: u32) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// The process that outlives a `marionnet-container` to remove its container.
+fn is_guardian(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "marionnet-guard")
 }
 
 /// Processes whose environment holds MRN_SESSION=<id>, with their command line.

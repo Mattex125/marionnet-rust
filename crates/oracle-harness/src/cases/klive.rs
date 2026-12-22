@@ -19,6 +19,8 @@
 // K3: labs whose devices all run kathara/quagga, which the import gives guignol (i386 UML: any
 //     host); K4: labs with Debian devices (kathara/base, core, frr, apache, bind), which the
 //     import gives trixie (x86_64 UML: hosts without AMX only).
+// With `--guests container` the devices have the lab's own images in both worlds, on one
+// kernel: nothing is left out for what a UML guest lacks, and no difference is excused.
 
 use super::common::sh;
 use super::k1;
@@ -591,7 +593,7 @@ enum Source {
     Own(&'static str),
 }
 
-/// Labs a case leaves out of the comparison, each with its reason.
+/// Labs a case leaves out of the comparison with UML guests, each with its reason.
 const OUT_OF_REACH: &[(&str, &str)] = &[
     (
         "main-labs/interdomain-routing/quagga/bgp-transit-as/kathara-lab_bgp-transit-as-tunnel-ipip",
@@ -624,8 +626,11 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
             else {
                 return skip("Kathara-Labs not fetched: MRN_KATHARA_LABS (ci/fetch-kathara.sh)");
             };
-            if let Some((_, why)) = OUT_OF_REACH.iter().find(|(l, _)| l == rel) {
-                return skip(format!("{rel}: {why}"));
+            match OUT_OF_REACH.iter().find(|(l, _)| l == rel) {
+                Some((_, why)) if ctx.env.containers.is_none() => {
+                    return skip(format!("{rel}: {why}"))
+                }
+                _ => {}
             }
             PathBuf::from(root).join(rel)
         }
@@ -793,7 +798,8 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
         if here.is_empty() {
             continue;
         }
-        match crate::contract::declared(ctx.case_id, obs, ctx.backend.name()) {
+        let declared = crate::contract::declared(ctx.case_id, obs, ctx.backend.name());
+        match declared.filter(|_| ctx.env.containers.is_none()) {
             Some(d) => {
                 if !ctx.diverged.contains(&d.id) {
                     ctx.diverged.push(d.id.clone());

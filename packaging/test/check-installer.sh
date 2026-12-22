@@ -40,7 +40,9 @@ rel=$(mktemp -d)
 d="$rel/download/v$version"
 mkdir -p "$d"
 cp "$files"/* "$d/"
-for f in "$d"/marionnet-rs_*_amd64.deb; do [[ -e $f ]] && cp "$f" "$d/marionnet-rs_amd64.deb"; done
+for a in amd64 arm64; do
+  for f in "$d"/marionnet-rs_*_$a.deb; do [[ ! -e $f ]] || cp "$f" "$d/marionnet-rs_$a.deb"; done
+done
 sed "s/^VERSION=@VERSION@$/VERSION=$version/" /src/packaging/install-release.sh > "$rel/install.sh"
 grep -qx "VERSION=$version" "$rel/install.sh" || fail "install.sh not bound to $version"
 if [[ -f /etc/arch-release ]]; then
@@ -149,7 +151,7 @@ grep -q /usr/local/bin/marionnet-tap.sh /etc/sudoers.d/marionnet || fail "the or
 # ...and takes its own away (Debian: the package is at hand to install again)
 if command -v apt-get >/dev/null; then
   rm /etc/sudoers.d/marionnet /usr/local/bin/marionnet*
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q /dist/marionnet-rs_*_amd64.deb >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q "/dist/marionnet-rs_${version}_$(dpkg --print-architecture).deb" >/dev/null
   /usr/bin/marionnet-sudoers.sh install student >/dev/null
   [[ -e /etc/sudoers.d/marionnet ]] || fail "marionnet-sudoers.sh install wrote nothing"
   apt-get remove -y -q marionnet-rs >/dev/null

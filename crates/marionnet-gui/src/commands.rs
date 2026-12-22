@@ -6,8 +6,10 @@
 //! carried inside this executable, unmodified): it reads the catalogue of marionnet.org (or of
 //! a local mirror, `--from DIR`), checks every artefact against its `SHA256SUMS` while
 //! extracting, and lays the kernels and filesystems under `<prefix>/share/marionnet/`, one of
-//! the places `marionnet` looks in (`inventory::installation_prefixes`).
+//! the places `marionnet` looks in (`inventory::installation_prefixes`). The container images
+//! (all there is on a processor that is not x86) are `marionnet_core::container::images`'s.
 
+use marionnet_core::container::{self, UML_RUNS_HERE};
 use marionnet_core::doctor;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,8 +19,20 @@ const INSTALLER: &str = include_str!("../../../host/marionnet-install.sh");
 pub const USAGE: &str = "usage: marionnet doctor
        marionnet images list [--from URL|DIR]
        marionnet images fetch [--system] [--all] [--only PATTERN]... [--from URL|DIR] [--dry-run]
+       marionnet images fetch --containers | IMAGE...
        marionnet import-kathara LAB_FOLDER|LAB.zip [-o PROJECT.mar] [--force-lab] [--force]
        marionnet --version";
+
+/// What `images` does where the machines are containers only.
+const CONTAINERS_HELP: &str = "marionnet images: the container images of the machines.
+
+  list                 what is published, and what is installed here
+  fetch                download and install them with Podman, for you alone (Kathará's
+                       base, frr and quagga: about 600 MB on the disk)
+    --only PATTERN     only those whose name contains PATTERN (repeatable)
+    --dry-run          say what would be done, change nothing
+  fetch IMAGE...       any container image that has bash, by its name (kathara/bind,
+                       debian:13): one more kind of machine";
 
 const IMAGES_HELP: &str = "marionnet images: the UML kernels and guest filesystems.
 
@@ -31,7 +45,12 @@ const IMAGES_HELP: &str = "marionnet images: the UML kernels and guest filesyste
                        `--only kernels_` for the kernels alone; names as `list` shows them)
     --from URL|DIR     another release directory, or a local mirror of it (a classroom
                        without Internet access)
-    --dry-run          say what would be done, change nothing";
+    --dry-run          say what would be done, change nothing
+  fetch --containers   instead, machines that are containers, run by Podman without root:
+                       Kathará's base, frr and quagga images (about 600 MB on the disk, for
+                       you alone); --only and --dry-run as above
+  fetch IMAGE...       any container image that has bash, by its name (kathara/bind,
+                       debian:13): one more kind of machine";
 
 /// The subcommand in `args`, run; `None` when `args` are the GUI's.
 pub fn dispatch(args: &[String]) -> Option<i32> {
@@ -72,8 +91,9 @@ fn import_kathara(args: &[String]) -> i32 {
                      \x20 -o PROJECT.mar  where to write it (default: the lab's name, here)\n\
                      \x20 --force-lab     a lab without lab.conf: one device per folder (kathara lstart -F)\n\
                      \x20 --force         replace PROJECT.mar if it exists\n\n\
-                     Images: kathara/base, frr and core run on the Debian trixie guest, kathara/quagga\n\
-                     on guignol; ~/.config/marionnet/kathara-images.conf (lines `image = epithet`)\n\
+                     Images: the lab's own, if `marionnet images fetch IMAGE` installed them; else\n\
+                     kathara/base, frr and core run on the Debian trixie guest, kathara/quagga on\n\
+                     guignol. ~/.config/marionnet/kathara-images.conf (lines `image = epithet`)\n\
                      chooses otherwise."
                 );
                 return 0;
@@ -211,10 +231,113 @@ pub fn installer_args(args: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// What `images fetch` is asked of the containers.
+#[derive(Debug, Default, PartialEq)]
+pub struct Containers {
+    wanted: Vec<String>,
+    only: Vec<String>,
+    dry_run: bool,
+}
+
+/// `images <args>` when it is about containers; `None` when it is about the User-Mode Linux
+/// guests, which `uml` says can run here.
+pub fn containers_request(args: &[String], uml: bool) -> Option<Result<Containers, String>> {
+    let (verb, rest) = args.split_first()?;
+    if verb != "fetch" {
+        return None;
+    }
+    let mut r = Containers::default();
+    let mut asked = !uml;
+    let mut refused = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--containers" => asked = true,
+            "--dry-run" => r.dry_run = true,
+            "--all" => {}
+            "--only" => match it.next() {
+                Some(p) => r.only.push(p.clone()),
+                None => refused = Some("--only needs a pattern".to_string()),
+            },
+            "--system" => {
+                refused = Some(
+                    "--system: Podman keeps the images of each user apart; fetch them as the \
+                     user who runs Marionnet"
+                        .into(),
+                )
+            }
+            "--from" => {
+                it.next();
+                refused = Some(
+                    "--from is for the User-Mode Linux images; without a network, `podman save` \
+                     and `podman load` carry the containers, then `images fetch` finds them"
+                        .into(),
+                )
+            }
+            x if x.starts_with('-') => refused = Some(format!("images: unknown option {x}")),
+            x => {
+                asked = true;
+                r.wanted.push(x.to_string());
+            }
+        }
+    }
+    asked.then(|| refused.map_or(Ok(r), Err))
+}
+
+/// Fetch container images, once Podman is known to work.
+fn fetch_containers(r: &Containers) -> i32 {
+    if !r.dry_run {
+        let problem = doctor::check_containers(doctor::family().0, true)
+            .into_iter()
+            .find(|c| c.level == doctor::Level::Fail);
+        if let Some(c) = problem {
+            eprintln!("marionnet images: {}", c.detail);
+            if let Some(fix) = c.fix {
+                eprintln!("  fix: {fix}");
+            }
+            return 1;
+        }
+    }
+    if !container::images::fetch(&r.wanted, &r.only, r.dry_run) {
+        return 1;
+    }
+    if !r.dry_run {
+        println!("{}", fetched());
+    }
+    0
+}
+
+fn fetched() -> String {
+    format!(
+        "\nThe images are installed (restart Marionnet if it is open). `{} doctor` checks the \
+         rest of the host.",
+        doctor::command_name()
+    )
+}
+
 fn images(args: &[String]) -> i32 {
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("{IMAGES_HELP}");
+        println!(
+            "{}",
+            if UML_RUNS_HERE {
+                IMAGES_HELP
+            } else {
+                CONTAINERS_HELP
+            }
+        );
         return if args.is_empty() { 2 } else { 0 };
+    }
+    match containers_request(args, UML_RUNS_HERE) {
+        Some(Ok(r)) => return fetch_containers(&r),
+        Some(Err(e)) => {
+            eprintln!("marionnet images: {e}");
+            return 2;
+        }
+        None => {}
+    }
+    if !UML_RUNS_HERE && args == ["list"] {
+        print!("{}", container::images::list());
+        return 0;
     }
     let iargs = match installer_args(args) {
         Ok(a) => a,
@@ -242,10 +365,9 @@ fn images(args: &[String]) -> i32 {
     match Command::new("bash").arg(&script).args(&iargs).status() {
         Ok(s) if s.success() => {
             if args[0] == "fetch" && !iargs.iter().any(|a| a == "--dry-run") {
-                println!(
-                    "\nThe images are installed (restart Marionnet if it is open). \
-                     `marionnet doctor` checks the rest of the host."
-                );
+                println!("{}", fetched());
+            } else if args[0] == "list" {
+                print!("\n{}", container::images::list());
             }
             0
         }
@@ -294,6 +416,36 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["--only", "kernels_"]));
         assert!(a.windows(2).any(|w| w == ["--only", "router"]));
         assert!(installer_args(&v(&["fetch", "--only"])).is_err());
+    }
+
+    #[test]
+    fn what_is_asked_of_the_containers() {
+        let of = |a: &[&str], uml: bool| containers_request(&v(a), uml);
+        // on x86, only when named
+        assert_eq!(of(&["fetch"], true), None);
+        assert_eq!(of(&["fetch", "--system", "--from", "/srv/m"], true), None);
+        assert_eq!(of(&["list"], true), None);
+        let all = Some(Ok(Containers::default()));
+        assert_eq!(of(&["fetch", "--containers"], true), all);
+        assert_eq!(of(&["fetch"], false), all);
+        assert_eq!(of(&["fetch", "--all"], false), all);
+        let r = of(&["fetch", "kathara/bind", "debian:13", "--dry-run"], true);
+        assert_eq!(
+            r,
+            Some(Ok(Containers {
+                wanted: v(&["kathara/bind", "debian:13"]),
+                only: vec![],
+                dry_run: true
+            }))
+        );
+        for bad in [
+            &["fetch", "--system"][..],
+            &["fetch", "--from", "/srv/m"],
+            &["fetch", "--only"],
+            &["fetch", "--frob"],
+        ] {
+            assert!(matches!(of(bad, false), Some(Err(_))), "{bad:?}");
+        }
     }
 
     #[test]

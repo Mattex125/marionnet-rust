@@ -1,0 +1,10 @@
+What a case of L3 gives when its guests are containers (`mrn-suite --guests container`), where
+that differs from the original's golden: only these files; every other verdict must be the
+original's own. Written by hand, one by one.
+
+- `L3-12/verdicts.json`: an interface that has only an IPv6 address comes up. On the original's
+  wheezy image it stays down (quirk Q-19).
+- `L3-16/exam-documents.json`: the end-of-session report is among the documents, as with the
+  original's recent images (trixie). Its wheezy image does not write one.
+- `L3-17/verdicts.json`: nothing is left behind by a Marionnet that was killed. With UML guests
+  the kernels' own processes are left to `marionnet-cleanup` (quirk Q-18).

@@ -1,0 +1,750 @@
+// Level C — the machines that are containers: what a course asks of them beyond the contract.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// With `--guests container`, L3 says that a container answers as a UML guest does, K3 and K4
+// that it does what a Kathará device does. These cases (played with `--guests container` only)
+// are about what has no reference elsewhere: a machine takes no privilege on the computer; the
+// tools of a networking course work in it, on the computer's own kernel, which loads what they
+// need on demand; the computer's AppArmor profiles do not reach its programs; its disk, its
+// terminals and its end are a machine's.
+//
+// A case asks many small facts, all of them, and tells together those that do not hold. A
+// fact that needs a module the kernel of the computer does not have at all (`modprobe` knows
+// none of that name) is named and left out.
+
+use super::common::*;
+use super::l3::{boot, write_work};
+use crate::ensure;
+use crate::session::{LaunchOpts, Session};
+use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const BASE: &str = "--distrib=kathara-base";
+
+/// What a machine answered: the output of a command that succeeded, or why it did not.
+type Answer = Result<String, String>;
+
+#[derive(Default)]
+struct Facts {
+    held: usize,
+    wrong: Vec<String>,
+    left_out: Vec<String>,
+}
+
+impl Facts {
+    fn holds(&mut self, what: &str, a: Answer) {
+        match a {
+            Ok(_) => self.held += 1,
+            Err(e) => self.wrong.push(format!("{what}: {e}")),
+        }
+    }
+
+    /// The same, for what needs `module` of the computer's kernel.
+    fn holds_with(&mut self, module: &str, what: &str, a: Answer) {
+        if a.is_err() && !kernel_has(module) {
+            self.left_out.push(format!("{what} (no {module})"));
+        } else {
+            self.holds(what, a);
+        }
+    }
+
+    fn tell(self, ctx: &mut Ctx) -> R {
+        ctx.note(format!("{} facts", self.held));
+        if !self.left_out.is_empty() {
+            ctx.note(format!(
+                "left out, this kernel cannot: {}",
+                self.left_out.join(", ")
+            ));
+        }
+        if self.wrong.is_empty() {
+            return Ok(());
+        }
+        fail(format!(
+            "{} of {} facts do not hold\n  {}",
+            self.wrong.len(),
+            self.wrong.len() + self.held,
+            self.wrong.join("\n  ")
+        ))
+    }
+}
+
+/// Does the kernel of this computer have `module`, loaded, built in, or to be loaded?
+fn kernel_has(module: &str) -> bool {
+    Command::new("modprobe")
+        .args(["-n", "-q", module])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Run a line of shell in a machine (blanks in a row become one: it is a control request).
+fn inside(s: &Session, vm: &str, line: &str) -> Answer {
+    let r = s.ctl(&format!("exec {vm} --timeout=60 -- {line}"))?;
+    let out = r.json["output"].as_str().unwrap_or(&r.raw).to_string();
+    if r.json["status"].as_i64() == Some(0) {
+        return Ok(out);
+    }
+    let last: Vec<&str> = out.lines().rev().take(4).collect();
+    let last: Vec<&str> = last.into_iter().rev().collect();
+    Err(format!("status {}: {}", r.json["status"], last.join(" / ")))
+}
+
+/// The same, tried once a second until it succeeds, `tries` times.
+fn soon(tries: u32, mut ask: impl FnMut() -> Answer) -> Answer {
+    let mut a = ask();
+    for _ in 1..tries {
+        if a.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        a = ask();
+    }
+    a
+}
+
+fn refused(a: Answer) -> Answer {
+    match a {
+        Ok(out) => Err(format!("it succeeded: {}", out.trim())),
+        Err(e) => Ok(e),
+    }
+}
+
+fn that(holds: bool, otherwise: impl Into<String>) -> Answer {
+    if holds {
+        Ok(String::new())
+    } else {
+        Err(otherwise.into())
+    }
+}
+
+fn text(a: Result<String, Fault>) -> Answer {
+    a.map_err(|f| match f {
+        Fault::Fail(m) | Fault::Skip(m) => m,
+    })
+}
+
+/// The process of this computer that is `vm`, and the folder it keeps for itself.
+fn process_of(s: &Session, vm: &str) -> Result<(u32, String), Fault> {
+    let word = format!("umid={vm}");
+    s.session_processes()
+        .into_iter()
+        .filter(|(_, c)| c.contains("marionnet-container"))
+        .find_map(|(p, c)| {
+            c.split_whitespace().any(|w| w == word).then_some(())?;
+            let control = c
+                .split_whitespace()
+                .find_map(|w| w.strip_prefix("control="))?;
+            Some((p, control.to_string()))
+        })
+        .ok_or_else(|| Fault::Fail(format!("no marionnet-container runs {vm}")))
+}
+
+/// The processes of a machine, by their numbers on this computer.
+fn inhabitants(s: &Session, vm: &str) -> Result<Vec<u32>, Fault> {
+    let (_, control) = process_of(s, vm)?;
+    let first = std::fs::read_to_string(Path::new(&control).join("pid"))?;
+    let ns = |pid: &str| std::fs::read_link(format!("/proc/{pid}/ns/pid")).ok();
+    let machine = ns(first.trim());
+    ensure!(machine.is_some(), "{vm} has no process {}", first.trim());
+    Ok(std::fs::read_dir("/proc")?
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|n| ns(n) == machine)
+        .filter_map(|n| n.parse().ok())
+        .collect())
+}
+
+/// The first and last of the identities /etc/subuid gives the run user for its containers.
+fn identities_given_to(user: &str) -> (u32, u32) {
+    std::fs::read_to_string("/etc/subuid")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| {
+            let mut f = l.split(':');
+            (f.next()? == user).then_some(())?;
+            let first: u32 = f.next()?.parse().ok()?;
+            let many: u32 = f.next()?.trim().parse().ok()?;
+            Some((first, first + many - 1))
+        })
+        .unwrap_or((0, 0))
+}
+
+// C-01 — whatever root does in a machine is done, on this computer, by an ordinary user.
+fn c_01(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    new_project(&s, "own.mar")?;
+    play(
+        &s,
+        &format!("add machine m1 {BASE}\nadd router r1\nadd switch s1\nconnect c1 m1:eth0 s1:port1\nconnect c2 r1:port1 s1:port2"),
+    )?;
+    boot(&s, &["s1", "m1", "r1"], &["m1", "r1"])?;
+    let user = s.env().run_uid;
+    let (first, last) = identities_given_to(&s.env().run_user);
+    let ns = |pid: u32| std::fs::read_link(format!("/proc/{pid}/ns/user")).ok();
+    for vm in ["m1", "r1"] {
+        let all = inhabitants(&s, vm)?;
+        ensure!(all.len() > 1, "{vm} has {} processes", all.len());
+        let mut strangers = vec![];
+        for p in &all {
+            let status = std::fs::read_to_string(format!("/proc/{p}/status")).unwrap_or_default();
+            let ids = status
+                .lines()
+                .find_map(|l| l.strip_prefix("Uid:"))
+                .unwrap_or("");
+            let ours = |id: u32| id == user || (first..=last).contains(&id);
+            if !ids
+                .split_whitespace()
+                .all(|i| i.parse().is_ok_and(|i: u32| i != 0 && ours(i)))
+            {
+                strangers.push(format!("process {p}: {}", ids.trim()));
+            }
+        }
+        f.holds(
+            &format!("every process of {vm} is the user's, or of an identity given to them"),
+            that(strangers.is_empty(), strangers.join(", ")),
+        );
+        f.holds(
+            &format!("{vm} is root of a user namespace of its own"),
+            that(
+                all.iter().all(|p| ns(*p).is_some() && ns(*p) != ns(1)),
+                "it shares the computer's",
+            ),
+        );
+    }
+    f.holds(
+        "no process that Marionnet starts is root's",
+        that(
+            s.session_processes().iter().all(|(p, _)| {
+                std::fs::metadata(format!("/proc/{p}")).map_or(true, |m| m.uid() == user)
+            }),
+            format!("{:?}", s.session_processes()),
+        ),
+    );
+    f.holds(
+        "a file root writes in the shared folder is the user's",
+        inside(&s, "m1", "touch /mnt/hostfs/by-root").and_then(|_| {
+            let found = text(sh(&format!(
+                "find '{}' -name by-root -printf '%U'",
+                s.dir.join("tmp").display()
+            )))?;
+            that(found.trim() == user.to_string(), format!("of `{found}`"))
+        }),
+    );
+    f.holds(
+        "a machine cannot open a disk of this computer",
+        refused(inside(
+            &s,
+            "m1",
+            "mknod /tmp/disk b 8 0 && head -c1 /tmp/disk",
+        )),
+    );
+    f.holds(
+        "a machine sees its own processes only",
+        refused(inside(&s, "m1", "pgrep -a 'marionnet-rs|vde_switch|Xvfb'")),
+    );
+    f.holds(
+        "a machine's network settings are its own",
+        inside(&s, "m1", "sysctl -w net.ipv4.icmp_ratelimit=777").and_then(|_| {
+            let here = text(sh("cat /proc/sys/net/ipv4/icmp_ratelimit"))?;
+            that(here.trim() != "777", "they changed this computer's")
+        }),
+    );
+    f.holds(
+        "no network card of a machine is on this computer's network",
+        text(sh("ip -o link")).and_then(|l| that(!l.contains(" 02:04:06:"), l)),
+    );
+    f.tell(ctx)
+}
+
+/// h --- m2 === m1: a switch and a cable between m1 and m2 (eth0 and eth1), a cable from m2,
+/// which routes, to h. The switch carries VLAN 10 on both ports.
+fn laboratory(ctx: &Ctx) -> Result<Session, Fault> {
+    let s = ctx.launch_default()?;
+    new_project(&s, "lab.mar")?;
+    play(
+        &s,
+        &format!(
+            "add machine m1 --ports=2 {BASE}\nadd machine m2 --ports=3 {BASE}\n\
+             add machine h {BASE}\nadd switch s1\n\
+             connect c1 m1:eth0 s1:port1\nconnect c2 m2:eth0 s1:port2\n\
+             connect c3 m1:eth1 m2:eth1 --crossover\nconnect c4 m2:eth2 h:eth0 --crossover\n\
+             ifconfig-set m1 eth0 ipv4-address 10.0.0.1/24\n\
+             ifconfig-set m2 eth0 ipv4-address 10.0.0.2/24\n\
+             ifconfig-set m2 eth2 ipv4-address 192.168.7.1/24\n\
+             ifconfig-set h eth0 ipv4-address 192.168.7.2/24\n\
+             ifconfig-set h eth0 ipv4-gateway 192.168.7.1"
+        ),
+    )?;
+    let vlan = "vlan/create 10\nvlan/addport 10 1\nvlan/addport 10 2\n";
+    let vlan = write_work(&s, "vlan.rc", vlan)?;
+    s.ok(&format!("rc-set s1 --from={vlan} --enable"))?;
+    boot(&s, &["s1", "m1", "m2", "h"], &["m1", "m2", "h"])?;
+    inside(&s, "m2", "sysctl -w net.ipv4.ip_forward=1")?;
+    inside(&s, "m1", "ip route add 192.168.7.0/24 via 10.0.0.2")?;
+    Ok(s)
+}
+
+/// The same line in m1 and m2: `ME` and `PEER` stand for 1 and 2, and the reverse.
+fn both(s: &Session, line: &str) -> Answer {
+    let of = |me: &str, peer: &str| line.replace("ME", me).replace("PEER", peer);
+    inside(s, "m1", &of("1", "2"))?;
+    inside(s, "m2", &of("2", "1"))
+}
+
+// C-02 — the network tools of a course.
+fn c_02(ctx: &mut Ctx) -> R {
+    let s = laboratory(ctx)?;
+    let mut f = Facts::default();
+    let m1 = |line: &str| inside(&s, "m1", line);
+    let m2 = |line: &str| inside(&s, "m2", line);
+    let h = |line: &str| inside(&s, "h", line);
+    let ping = |to: &str| soon(5, || m1(&format!("ping -c2 -i0.2 -W2 {to}")));
+
+    f.holds("ping through a switch", ping("10.0.0.2"));
+    f.holds("ping through a router", ping("192.168.7.2"));
+    f.holds(
+        "traceroute shows the router",
+        m1("traceroute -n -w1 -q1 192.168.7.2 | grep -E '^ *1 +10.0.0.2'"),
+    );
+    f.holds(
+        "the settings of /proc/sys, written from inside",
+        m1("sysctl -w net.ipv4.ip_forward=0 && grep -x 0 /proc/sys/net/ipv4/ip_forward && sysctl -w net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.icmp_ratelimit=0 net.ipv4.conf.all.send_redirects=0"),
+    );
+    f.holds(
+        "MTU and MAC address, changed while it runs",
+        m1("ip link set eth0 mtu 1400 && ip link set eth0 down && ip link set eth0 address 02:04:06:aa:bb:cc && ip link set eth0 up && ip link show eth0 | grep 02:04:06:aa:bb:cc && ip link set eth0 mtu 1500"),
+    );
+    f.holds("ping with the new MAC address", ping("10.0.0.2"));
+    f.holds(
+        "ifconfig, route, arping",
+        m1("ifconfig eth0 10.0.0.1 netmask 255.255.255.0 && route -n && arping -c2 -I eth0 10.0.0.2"),
+    );
+    f.holds(
+        "tcpdump sees the traffic",
+        m1("(ping -c6 -i0.4 10.0.0.2 >/dev/null 2>&1 &); timeout 10 tcpdump -c2 -ni eth0 icmp"),
+    );
+    // eth0 through the switch, which knows the VLAN; eth1 on a cable, which carries any frame
+    for (card, net, what) in [("eth0", 0, "a switch"), ("eth1", 1, "a cable")] {
+        let up = format!("ip link add link {card} name {card}.10 type vlan id 10 && ip addr add 10.10.{net}.ME/24 dev {card}.10 && ip link set {card} up && ip link set {card}.10 up");
+        let there = format!("10.10.{net}.2");
+        f.holds_with(
+            "8021q",
+            &format!("a tagged VLAN through {what}"),
+            both(&s, &up).and_then(|_| ping(&there)),
+        );
+    }
+    f.holds_with(
+        "bridge",
+        "a bridge with STP, by ip and by brctl",
+        m1("ip link add br0 type bridge stp_state 1 && ip link set br0 up && ip link del br0 && brctl addbr br1 && brctl stp br1 on && brctl delbr br1"),
+    );
+    // these need a device that comes with the module, which `ip tunnel` cannot have loaded
+    // from a machine: the stand-in of marionnet-container-init does
+    for (mode, module) in [("ipip", "ipip"), ("gre", "ip_gre")] {
+        let loaded = Path::new("/sys/module").join(module).exists();
+        let a = both(
+            &s,
+            &format!("ip tunnel add t{mode} mode {mode} local 10.0.0.ME remote 10.0.0.PEER && ip addr add 10.20.0.ME/30 dev t{mode} && ip link set t{mode} up"),
+        )
+        .and_then(|_| ping("10.20.0.2"));
+        if a.is_ok() && !loaded {
+            ctx.note(format!("{module} loaded on demand"));
+        }
+        f.holds_with(module, &format!("ip tunnel, {mode}"), a);
+        let _ = both(&s, &format!("ip tunnel del t{mode}"));
+    }
+    f.holds_with(
+        "vxlan",
+        "VXLAN between two machines",
+        both(&s, "ip link add vx0 type vxlan id 5 dev eth0 remote 10.0.0.PEER dstport 4789 && ip addr add 10.30.0.ME/24 dev vx0 && ip link set vx0 up")
+            .and_then(|_| ping("10.30.0.2")),
+    );
+    f.holds_with(
+        "sch_netem",
+        "tc netem: 50 ms of delay, measured",
+        m2("tc qdisc add dev eth0 root netem delay 50ms").and_then(|_| {
+            let a = m1("ping -c5 -i0.2 -W2 10.0.0.2 | awk -F/ '/^rtt/ {print; exit !($5 > 45 && $5 < 75)}'");
+            m2("tc qdisc del dev eth0 root")?;
+            a
+        }),
+    );
+    f.holds_with(
+        "sch_tbf",
+        "tc tbf",
+        m2("tc qdisc add dev eth0 root tbf rate 1mbit burst 32kbit latency 400ms && tc qdisc del dev eth0 root"),
+    );
+    f.holds(
+        "a route with two next hops",
+        m1("ip route add 9.9.9.0/24 nexthop via 10.0.0.2 nexthop via 10.0.0.3 && ip route show 9.9.9.0/24 | grep nexthop && ip route del 9.9.9.0/24"),
+    );
+    f.holds(
+        "policy routing (ip rule)",
+        m1("ip rule add from 5.5.5.5 table 100 && ip rule show | grep 5.5.5.5 && ip rule del from 5.5.5.5 table 100"),
+    );
+    f.holds_with(
+        "ipv6",
+        "IPv6 addresses from a router's announcements (radvd)",
+        m2("sysctl -qw net.ipv6.conf.all.forwarding=1 && printf 'interface eth0 { AdvSendAdvert on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; prefix 2001:db8:5::/64 { }; };' > /etc/radvd.conf && radvd -m logfile -l /tmp/radvd.log")
+            .and_then(|_| soon(15, || m1("ip -6 addr show dev eth0 | grep 2001:db8:5:"))),
+    );
+    f.holds(
+        "DHCP, from dnsmasq to dhclient",
+        m2("(dnsmasq -d -i eth2 --bind-interfaces --dhcp-range=192.168.7.50,192.168.7.60,1h --port=0 >/tmp/dnsmasq.log 2>&1 &)")
+            .and_then(|_| h("sleep 1; ip addr flush dev eth0; timeout 30 dhclient -1 -v eth0; ip -4 addr show dev eth0 | grep -E '192[.]168[.]7[.](5[0-9]|60)/'")),
+    );
+    f.tell(ctx)
+}
+
+// C-03 — the firewall: rules that the kernel of this computer applies in the machine only.
+fn c_03(ctx: &mut Ctx) -> R {
+    let s = laboratory(ctx)?;
+    let mut f = Facts::default();
+    let m1 = |line: &str| inside(&s, "m1", line);
+    let m2 = |line: &str| inside(&s, "m2", line);
+    let h = |line: &str| inside(&s, "h", line);
+    let once = "ping -c1 -W1 10.0.0.2";
+    soon(5, || m1(once))?;
+    f.holds(
+        "a DROP blocks, and its removal opens again",
+        m2("iptables -A INPUT -p icmp -j DROP")
+            .and_then(|_| refused(m1(once)))
+            .and_then(|_| m2("iptables -D INPUT -p icmp -j DROP"))
+            .and_then(|_| soon(3, || m1(once))),
+    );
+    f.holds(
+        "the state of the connections",
+        m2("iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT && iptables -A INPUT -m conntrack --ctstate INVALID -j DROP && iptables -F INPUT"),
+    );
+    f.holds(
+        "LOG, limit, multiport, REJECT",
+        m2("iptables -A FORWARD -p tcp -m multiport --dports 80,443 -m limit --limit 3/s -j LOG && iptables -A FORWARD -p tcp -j REJECT --reject-with tcp-reset && iptables -F FORWARD"),
+    );
+    f.holds(
+        "iptables-legacy, on a kernel with or without the old tables",
+        m2("iptables-legacy -A INPUT -p tcp --dport 81 -j DROP && iptables-legacy -S INPUT | grep 'dport 81' && iptables-legacy -F INPUT && iptables-legacy-save"),
+    );
+    f.holds_with(
+        "ipv6",
+        "ip6tables",
+        m2("ip6tables -A INPUT -p ipv6-icmp -j ACCEPT && ip6tables -S INPUT | grep icmp && ip6tables -F INPUT"),
+    );
+    f.holds(
+        "source NAT: m1 sees the router's address, not h's",
+        m2("iptables -t nat -A POSTROUTING -o eth0 -s 192.168.7.0/24 -j MASQUERADE")
+            .and_then(|_| h("(sleep 1; ping -c8 -i0.3 -W1 10.0.0.1) >/dev/null 2>&1 & true"))
+            .and_then(|_| m1("timeout 10 tcpdump -c1 -ni eth0 'icmp[icmptype]=icmp-echo' 2>/dev/null | grep '10.0.0.2 > 10.0.0.1'")),
+    );
+    f.holds(
+        "destination NAT: a port of the router is a service of h",
+        h("(cd /etc && python3 -m http.server 8000 >/dev/null 2>&1 &)")
+            .and_then(|_| m2("iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 80 -j DNAT --to 192.168.7.2:8000"))
+            .and_then(|_| soon(8, || m1("curl -fsS -m5 http://10.0.0.2/hostname | grep -x h"))),
+    );
+    let here = text(sh(
+        "iptables-save 2>/dev/null; nft list ruleset 2>/dev/null; true",
+    ));
+    f.holds(
+        "no rule of a machine is in this computer's firewall",
+        here.and_then(|l| that(!l.contains("192.168.7."), l)),
+    );
+    f.tell(ctx)
+}
+
+// C-04 — the computer's AppArmor profiles go by the path of a program, also in a container: a
+// machine's tcpdump, dnsmasq, named... must not be held to them. (Ubuntu has more of them at
+// every release.) The profile of the package, which the machines inherit, is what frees them.
+fn c_04(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    new_project(&s, "tools.mar")?;
+    play(&s, &format!("add machine m1 {BASE}"))?;
+    boot(&s, &["m1"], &["m1"])?;
+    let m1 = |line: &str| inside(&s, "m1", line);
+    let enabled = std::fs::read_to_string("/sys/module/apparmor/parameters/enabled")
+        .is_ok_and(|e| e.trim() == "Y");
+    if enabled {
+        let label = m1("tr -d '\\0' < /proc/self/attr/current")?;
+        ctx.note(format!("AppArmor: a machine is `{}`", label.trim()));
+        // a computer where only the sources are built has not the profile
+        if sh("cat /sys/kernel/security/apparmor/profiles")?.contains("marionnet-container ") {
+            f.holds(
+                "a machine's programs have the package's profile",
+                that(label.starts_with("marionnet-container"), label.trim()),
+            );
+        }
+    } else {
+        ctx.note("no AppArmor on this computer");
+    }
+    f.holds(
+        "a signal ends tcpdump",
+        m1("tcpdump -ni lo >/dev/null 2>&1 & p=$!; sleep 1; kill $p || exit 1; for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $p 2>/dev/null || exit 0; sleep 0.2; done; exit 1"),
+    );
+    f.holds(
+        "tcpdump writes a capture in any folder",
+        m1("mkdir -p /srv/x && cd /srv/x && (tcpdump -c1 -ni lo -w capture >/tmp/o 2>&1 & sleep 1; ping -c2 -i0.2 127.0.0.1 >/dev/null; sleep 1); cat /tmp/o; test -s capture && tcpdump -r capture"),
+    );
+    f.holds(
+        "dnsmasq with a configuration of the student's",
+        m1("mkdir -p /srv/y && printf 'port=5353\\nno-resolv\\naddress=/lab.test/10.9.8.7\\n' > /srv/y/d.conf && dnsmasq -C /srv/y/d.conf --pid-file=/srv/y/pid && dig +short +time=2 -p 5353 @127.0.0.1 lab.test | grep -x 10.9.8.7"),
+    );
+    f.holds(
+        "named with a zone of the student's",
+        m1("mkdir -p /srv/z && printf 'zone \"lab.test\" { type master; file \"/srv/z/db\"; };\\noptions { directory \"/srv/z\"; listen-on port 5300 { any; }; pid-file \"/srv/z/pid\"; recursion no; dnssec-validation no; };\\n' > /srv/z/named.conf && printf '$TTL 60\\n@ IN SOA ns root 1 60 60 60 60\\n@ IN NS ns\\nns IN A 10.1.1.1\\nwww IN A 10.4.5.6\\n' > /srv/z/db && chown -R bind /srv/z && named -u bind -c /srv/z/named.conf; sleep 1.5; dig +short +time=2 -p 5300 @127.0.0.1 www.lab.test | grep -x 10.4.5.6"),
+    );
+    f.holds(
+        "ping by an ordinary user of the machine",
+        m1("useradd -m tizio && su tizio -c 'ping -c1 -W1 127.0.0.1'"),
+    );
+    f.holds(
+        "less, ssh-keygen, python3, man",
+        m1("echo a | less -F && mkdir -p /srv/k && ssh-keygen -q -t ed25519 -N '' -f /srv/k/key && python3 -c 'print(1)' && man --version"),
+    );
+    f.tell(ctx)
+}
+
+// C-05 — the startup scripts and the disk: what a machine finds when it is switched on again.
+fn c_05(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    new_project(&s, "disk.mar")?;
+    play(&s, &format!("add machine m1 {BASE}\nadd machine m2 {BASE}"))?;
+    let leaves = write_work(&s, "leaves.rc", "echo from-the-script > /root/rc\nexit 3\n")?;
+    let slow = write_work(
+        &s,
+        "slow.rc",
+        "echo begun > /root/rc\nsleep 6\necho done >> /root/rc\n",
+    )?;
+    s.ok(&format!("rc-set m1 --from={leaves} --enable"))?;
+    s.ok(&format!("rc-set m2 --from={slow} --enable"))?;
+    boot(&s, &["m1", "m2"], &["m1", "m2"])?;
+    let m1 = |line: &str| inside(&s, "m1", line);
+    f.holds(
+        "an `exit` in the startup script ends that script only",
+        m1("grep -x from-the-script /root/rc && grep -w m1 /etc/hosts && test -e /run/marionnet-booted"),
+    );
+    f.holds(
+        "a script that takes its time runs to its end",
+        soon(15, || inside(&s, "m2", "grep -x done /root/rc")),
+    );
+    // what a layered disk could lose: deletions, a folder emptied and filled again, owners,
+    // special bits, capabilities, links, pipes
+    f.holds(
+        "changes of every kind",
+        m1("rm -rf /etc/apt && mkdir /etc/apt && echo x > /etc/apt/mine && rm /etc/issue && useradd -m caio && su caio -c 'echo t > /home/caio/f' && cp /bin/ping /root/ping && chmod 4755 /root/ping && setcap cap_net_raw+ep /root/ping && ln -s /etc/hostname /root/link && mknod /root/pipe p"),
+    );
+    let as_it_was = "[ \"$(ls /etc/apt)\" = mine ] && ! test -e /etc/issue && [ \"$(stat -c %U:%a /home/caio/f)\" = caio:644 ] && [ \"$(stat -c %a /root/ping)\" = 4755 ] && getcap /root/ping | grep cap_net_raw && [ \"$(readlink /root/link)\" = /etc/hostname ] && test -p /root/pipe && hostname | grep -x m1";
+    f.holds("they are there", m1(as_it_was));
+    s.ok("poweroff m1")?;
+    s.ok("wait m1 --state=off --timeout=60")?;
+    boot(&s, &["m1"], &["m1"])?;
+    f.holds("they are there after a power cut", m1(as_it_was));
+    // the exit status of the request says nothing here: the machine goes away under it
+    let _ = m1("echo again > /root/again; (sleep 1; poweroff) >/dev/null 2>&1 &");
+    f.holds(
+        "`poweroff` typed in a machine ends it",
+        s.ctl("wait m1 --state=off --timeout=60")
+            .and_then(|r| that(r.ok(), r.raw)),
+    );
+    boot(&s, &["m1"], &["m1"])?;
+    f.holds(
+        "what was written before it is on the disk",
+        m1(&format!("grep -x again /root/again && {as_it_was}")),
+    );
+    f.tell(ctx)
+}
+
+// C-06 — the windows: a terminal of a machine, and that of a router's daemon.
+fn c_06(ctx: &mut Ctx) -> R {
+    if sh("command -v xdotool").is_err() {
+        return skip("xdotool is not installed: it is what looks at the windows");
+    }
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    new_project(&s, "windows.mar")?;
+    play(&s, &format!("add machine m1 {BASE}\nadd router r1"))?;
+    s.ok("rc-set r1 --field=quagga_zebra --terminal")?;
+    boot(&s, &["m1", "r1"], &["m1", "r1"])?;
+    let window = |title: &str| {
+        text(sh(&format!(
+            "DISPLAY={} xdotool search --name '{title}' | head -1 | grep .",
+            s.display
+        )))
+    };
+    let shells = |many: &str| {
+        inside(
+            &s,
+            "m1",
+            &format!("[ \"$(ps -eo args | grep -c '[b]ash -l')\" = {many} ]"),
+        )
+    };
+    f.holds("the window of m1", soon(10, || window("m1")));
+    f.holds("a shell of m1 in it", soon(10, || shells("1")));
+    f.holds(
+        "the window closed, its shell goes, and the machine stays",
+        window("m1")
+            .and_then(|w| {
+                text(sh(&format!(
+                    "DISPLAY={} xdotool windowkill {}",
+                    s.display,
+                    w.trim()
+                )))
+            })
+            .and_then(|_| soon(10, || shells("0"))),
+    );
+    f.holds(
+        "the window of r1's zebra",
+        soon(15, || window("Quagga terminal")),
+    );
+    if sh("command -v telnet").is_ok() {
+        f.holds(
+            "connected to the daemon",
+            soon(15, || {
+                inside(
+                    &s,
+                    "r1",
+                    "ss -Htn state established '( dport = :2601 )' | grep 127.0.0.1",
+                )
+            }),
+        );
+    } else {
+        ctx.note("no telnet on this computer: what is in the window is not checked");
+    }
+    f.tell(ctx)
+}
+
+// C-07 — many machines, and two Marionnets whose machines have the same names.
+fn c_07(ctx: &mut Ctx) -> R {
+    const MANY: usize = 20; // on two switches: one has 16 ports at most
+    let s = ctx.launch(&LaunchOpts::default())?;
+    let mut f = Facts::default();
+    new_project(&s, "many.mar")?;
+    let mut lines = vec![
+        "add switch s0 --ports=16".to_string(),
+        "add switch s1 --ports=16".to_string(),
+        "connect between s0:port16 s1:port16 --crossover".to_string(),
+    ];
+    for i in 1..=MANY {
+        lines.push(format!("add machine m{i} {BASE}"));
+        lines.push(format!(
+            "connect c{i} m{i}:eth0 s{}:port{}",
+            i % 2,
+            i.div_ceil(2)
+        ));
+        lines.push(format!("ifconfig-set m{i} eth0 ipv4-address 10.0.0.{i}/24"));
+    }
+    play(&s, &lines.join("\n"))?;
+    let t0 = Instant::now();
+    s.ok("start-all")?;
+    s.ok("wait-all --state=on --timeout=120")?;
+    let ready = soon(30, || {
+        inside(&s, "m1", &format!("ping -c1 -W1 10.0.0.{MANY}"))
+    });
+    ctx.note(format!(
+        "{MANY} machines in {:.0} s",
+        t0.elapsed().as_secs_f64()
+    ));
+    f.holds("the first machine reaches the last", ready);
+
+    let other = ctx.launch(&LaunchOpts::default())?;
+    new_project(&other, "other.mar")?;
+    play(
+        &other,
+        &format!(
+            "add machine m1 {BASE}\nadd machine m2 {BASE}\nconnect c1 m1:eth0 m2:eth0 --crossover\n\
+             ifconfig-set m1 eth0 ipv4-address 10.0.0.1/24\nifconfig-set m2 eth0 ipv4-address 10.0.0.2/24"
+        ),
+    )?;
+    boot(&other, &["m1", "m2"], &["m1", "m2"])?;
+    f.holds(
+        "another Marionnet, its machines have the same names",
+        inside(
+            &other,
+            "m1",
+            "echo other > /root/whose; ping -c2 -i0.2 -W2 10.0.0.2",
+        ),
+    );
+    f.holds(
+        "each has its own",
+        refused(inside(&s, "m1", "cat /root/whose")),
+    );
+    let machines: Vec<u32> = (1..=MANY)
+        .map(|i| process_of(&s, &format!("m{i}")).map(|(p, _)| p))
+        .collect::<Result<_, _>>()?;
+    s.ok("poweroff-all")?;
+    s.ok("wait-all --state=off --timeout=120")?;
+    f.holds(
+        "the machines of the first gone, those of the other stay",
+        soon(5, || inside(&other, "m1", "ping -c1 -W1 10.0.0.2")),
+    );
+    let left = || {
+        machines
+            .iter()
+            .filter(|p| {
+                sh(&format!("pgrep -f '[m]arionnet-m[0-9]*-{p}$'"))
+                    .is_ok_and(|o| !o.trim().is_empty())
+            })
+            .count()
+    };
+    wait_until(Duration::from_secs(20), || left() == 0);
+    f.holds(
+        "no container of the first is left",
+        that(left() == 0, format!("{} are", left())),
+    );
+    f.tell(ctx)
+}
+
+const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
+
+const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
+    Case {
+        id,
+        level: Level::C,
+        title,
+        needs: NEEDS,
+        timeout: Duration::from_secs(600),
+        run,
+    }
+}
+
+pub static CASES: &[Case] = &[
+    case(
+        "C-01",
+        "a machine's root is an ordinary user of the computer",
+        c_01,
+    ),
+    case(
+        "C-02",
+        "the network tools of a course: VLANs, bridges, tunnels, tc, routes, DHCP, IPv6",
+        c_02,
+    ),
+    case(
+        "C-03",
+        "the firewall: filter, state, legacy tables, both NATs",
+        c_03,
+    ),
+    case(
+        "C-04",
+        "the computer's AppArmor profiles do not reach a machine",
+        c_04,
+    ),
+    case(
+        "C-05",
+        "startup scripts, and the disk after a power cut and a poweroff",
+        c_05,
+    ),
+    case(
+        "C-06",
+        "the windows: a machine's terminal, a Quagga terminal",
+        c_06,
+    ),
+    case(
+        "C-07",
+        "twenty machines, and two Marionnets with the same names",
+        c_07,
+    ),
+];

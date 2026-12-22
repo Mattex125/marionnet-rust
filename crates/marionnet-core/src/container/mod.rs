@@ -1,0 +1,160 @@
+// Machines that are containers: the second way to run a guest.
+// Copyright (C) 2026  marionnet-rs contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+//! The machines of the original Marionnet are User-Mode Linux kernels, which exist for x86
+//! only. Elsewhere (ARM), and on x86 for whoever fetches them, a machine is a container run by
+//! Podman *as the user*, with Kathará's own images: no privilege on this computer, before or
+//! after the installation.
+//!
+//! Everything else is unchanged, and does not know: `marionnet-container` (the program,
+//! [`machine`]) is started in a kernel's place, with a kernel's command line, and answers as a
+//! kernel does, on the same control socket. The network stays VDE's: the switches, the cables
+//! and their defects are the same processes. So the simulation level ([`crate::uml`],
+//! [`crate::vm`]) treats it as one more kernel, called `container`, skipping what only a UML
+//! guest needs (the ghost tap and `eth42`, the swap file, the X server's access list).
+//!
+//! What differs, seen from the user:
+//! - one kernel for all the machines: this computer's (its version, its modules);
+//! - no memory limit, and no graphical programs in the machines;
+//! - a disk state is the list of the changed files (a tar), and only a container can read it.
+
+pub mod images;
+mod machine;
+mod net;
+
+pub(crate) use machine::podman;
+use std::path::{Path, PathBuf};
+
+/// Can this processor run the guests of the original Marionnet?
+pub const UML_RUNS_HERE: bool = cfg!(any(target_arch = "x86_64", target_arch = "x86"));
+
+/// The epithet of the "kernel" of the container machines.
+pub const KERNEL: &str = "container";
+/// The program that runs one machine: installed in `<prefix>/lib/marionnet-rs`.
+pub const PROGRAM: &str = "marionnet-container";
+/// Where, in the folder of a machine, the reason of a failure is.
+const ERROR_FILE: &str = "error";
+
+/// The folder where the program of the machine `umid` keeps its control socket and its log,
+/// in the working directory of a session.
+pub fn control_dir(working_dir: &Path, umid: &str) -> PathBuf {
+    working_dir.join(format!("{umid}.container"))
+}
+
+/// Why the machine `umid` did not start, or what went wrong with it.
+pub fn error_of(working_dir: &Path, umid: &str) -> Option<String> {
+    let file = control_dir(working_dir, umid).join(ERROR_FILE);
+    let text = std::fs::read_to_string(file).ok()?;
+    Some(text.trim().trim_end_matches('.').to_string()).filter(|t| !t.is_empty())
+}
+
+/// The program, when it is installed.
+pub fn program() -> Option<PathBuf> {
+    crate::config::private_program(PROGRAM)
+}
+
+/// The image a file of the inventory names: its first line that is not a comment.
+pub fn image_of_file(file: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    // a disk image given by mistake is not read whole
+    std::fs::File::open(file)
+        .ok()?
+        .take(4096)
+        .read_to_string(&mut text)
+        .ok()?;
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| !l.contains(char::is_whitespace) && !l.starts_with('-'))
+        .map(String::from)
+}
+
+/// How many ids a `/proc/<pid>/uid_map` maps.
+pub(crate) fn ids_of(uid_map: &str) -> u64 {
+    uid_map
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(2)?.parse::<u64>().ok())
+        .sum()
+}
+
+/// The command line of `marionnet-container` (`args`: without the program's name).
+pub fn main(args: &[String]) -> i32 {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words[..] {
+        ["--version" | "-V"] => {
+            println!("{PROGRAM} {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        // for `marionnet doctor`: under which AppArmor profile does this program run?
+        ["confinement"] => {
+            let label = std::fs::read_to_string("/proc/self/attr/current").unwrap_or_default();
+            println!("{}", label.trim_end_matches(['\n', '\0']));
+            0
+        }
+        ["terminal", container] => machine::terminal(container),
+        ["telnet", control, port, timeout] => match (port.parse(), timeout.parse()) {
+            (Ok(p), Ok(t)) => machine::telnet(Path::new(control), p, t),
+            _ => usage(),
+        },
+        _ if words.iter().any(|w| w.starts_with("umid=")) => machine::run(args),
+        _ => usage(),
+    }
+}
+
+fn usage() -> i32 {
+    eprintln!(
+        "{PROGRAM}: runs a machine of Marionnet as a container; Marionnet starts it, with the \
+         command line of a User-Mode Linux kernel.\n\
+         usage: {PROGRAM} umid=NAME hostfs=DIR control=DIR ubda=COW,IMAGE_FILE \
+         [ethN=daemon,MAC,unix,SOCKET]...\n\
+         \x20      {PROGRAM} terminal CONTAINER\n\
+         \x20      {PROGRAM} telnet CONTROL_DIR PORT SECONDS\n\
+         \x20      {PROGRAM} confinement | --version"
+    );
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_names_an_image() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("machine-x");
+        let named = |text: &str| {
+            std::fs::write(&f, text).unwrap();
+            image_of_file(&f)
+        };
+        assert_eq!(
+            named("docker.io/kathara/base:latest\n").as_deref(),
+            Some("docker.io/kathara/base:latest")
+        );
+        assert_eq!(
+            named("# a course's image\n\n  localhost/course:1  \n").as_deref(),
+            Some("localhost/course:1")
+        );
+        assert_eq!(named(""), None);
+        // an option of podman's is no image, nor are two words
+        assert_eq!(named("--privileged\n"), None);
+        assert_eq!(named("a b\n"), None);
+        assert_eq!(image_of_file(&d.path().join("absent")), None);
+    }
+
+    #[test]
+    fn the_ids_of_a_user() {
+        assert_eq!(ids_of("0 1000 1\n1 100000 65536\n"), 65537);
+        assert_eq!(ids_of("         0       1000          1\n"), 1);
+        assert_eq!(ids_of(""), 0);
+    }
+
+    #[test]
+    fn the_command_line_without_a_machine_is_a_usage_error() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(main(&v(&[])), 2);
+        assert_eq!(main(&v(&["telnet", "r1", "x", "45"])), 2);
+        assert_eq!(main(&v(&["--version"])), 0);
+    }
+}
