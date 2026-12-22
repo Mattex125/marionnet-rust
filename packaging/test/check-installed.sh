@@ -129,6 +129,14 @@ if [[ $(running) != 2 ]]; then
 fi
 ask "exec m1 --timeout=30 ping -c3 -W2 10.0.0.2" | tee /dev/stderr | grep -q ' 0% packet loss' \
   || fail "m1 does not reach m2"
+# a machine's disk is taken from Podman's storage and put back there: it depends on its version
+ask "exec m1 --timeout=30 -- echo still-here > /root/note" >/dev/null || fail "exec: a file on the disk"
+for request in "poweroff-all" "wait-all --state=off --timeout=30" "start m1" "wait m1 --state=on --timeout=40"; do
+  ask "$request" >/dev/null || fail "$request"
+done
+for _ in $(seq 60); do [[ $(running) != 1 ]] || break; sleep 0.5; done
+ask "exec m1 --timeout=30 -- cat /root/note" | tee /dev/stderr | grep -q 'still-here' \
+  || fail "m1's disk was lost at a poweroff"
 ask "poweroff-all" >/dev/null || fail "poweroff-all"
 ask "wait-all --state=off --timeout=30" >/dev/null || fail "the machines did not stop"
 [[ -z $(su student -c "podman ps -aq") ]] || fail "a container was left"
