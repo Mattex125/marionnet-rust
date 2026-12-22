@@ -17,7 +17,7 @@ against Kathará); otherwise it would have native cases, recorded from the port 
 
 | Crate | Role |
 |---|---|
-| `crates/marionnet-core` | headless engine: `.mar` v3 persistence, network model, the `--control-socket` protocol, process orchestration |
+| `crates/marionnet-core` | headless engine: `.mar` v3 persistence, network model, the `--control-socket` protocol, process orchestration; also `marionnet-container` (below) |
 | `crates/marionnet-gui` | the end-user executable `marionnet`: the GTK 4 / libadwaita GUI (Phase 4), also `--headless` and the console port helper |
 | `crates/oracle-harness` | the differential suite and its runner, `mrn-suite` |
 
@@ -31,6 +31,30 @@ against Kathará); otherwise it would have native cases, recorded from the port 
 - Host side: the same programs with the same arguments (`vde_switch`, `wirefilter`,
   `slirpvde`, UML kernels), the same name formats (MACs, sockets, COW files), and the original
   privileged helper scripts, reused as they are.
+
+## Machines that are containers
+
+User-Mode Linux exists for x86 only, so on ARM a machine is a rootless Podman container with one
+of Kathará's images (on x86-64 it can be, for a distribution that is a container image). The
+engine does not know: where it starts a UML kernel it starts `marionnet-container`
+(`crates/marionnet-core/src/container/`), a small program that takes the same command line and
+answers in the same way, so everything built around a kernel (states, consoles, `exec`, suspend,
+history) is one code. Its three contracts:
+
+- **the command line** of a UML kernel: `umid`, `ubda` (the disk's state, the image), `eth0` …
+  (the hublets), `hostfs`, the guest's parameters;
+- **the mconsole socket**, on which it answers `version`, `cad`, `halt`, `stop`, `go`, `sysrq`;
+- **the files of the hostfs folder**: `boot_parameters`, the startup scripts, the relay of
+  `exec` and `report`, which the script inside the machine
+  (`src/scripts/marionnet-container-init.sh`) reads as a guest's relay does.
+
+It creates the container with no network and no privilege, plugs each card with `vde_plug2tap`,
+run in the container's own network namespace, and packs the files the machine changed (the
+overlay's upper folder, as a tar) in the history's file when the machine stops. No daemon is
+involved, and nothing runs as root on the computer; an installed package adds one AppArmor
+profile (`data/apparmor/`), because Ubuntu forbids user namespaces to programs without one.
+The images are Kathará's, at the digests this release was tested with
+(`src/container/images.rs`): none is built or kept by this project.
 
 ## The oracle environment
 
@@ -66,6 +90,7 @@ bash /opt/oracle/src/bin/scripts/marionnet-install.sh --fetch-only --prefix /opt
 | 4.7 | startup scripts and presets: a GtkSourceView editor (shell highlighting for the guests' scripts) with a snippet library kept as data files (`resources/snippets/`: forwarding, routes, addresses, masquerade, services, host names, the readiness marker of `wait --ready`, a switch VLAN, zebra/RIP/OSPF lines under the oracle's own Quagga templates), and VM templates: a component's settings, scripts and interfaces saved outside any project (`$XDG_DATA_HOME/marionnet/templates`), offered in the dock, applied to a new component with the same verbs. Fix (core): `wait --ready` never answered ready; it now follows the oracle (the guest's marker, newer than its current boot, on a running component) | L2-24 (new, golden from the oracle: `wait --ready`); presets test: snippets reach the scripts and the oracle reads them identically, a template made in one project gives the same component in another; live test: the IPv4 forwarding preset routes between two subnets |
 | 4.9 | polish and release: every action reachable from the keyboard (shortcuts in one table, also shown in a Shortcuts window; the canvas's menu with the Menu key; Enter opens a terminal), every icon-only button named for screen readers, a light/dark/system style preference, the desktop entry, icon and `.mar` MIME type, `scripts/install.sh`, our own `marionnet_telnet.sh`, and the user guide (`USER-GUIDE.md`) | keyboard-access test (57 actions); the whole suite on the three backends |
 | 5 | distribution to students and labs (`docs/FASE5-PLAN.md`): the images looked for where packages and users put them; `marionnet doctor` (and System Check in the window); `marionnet images list/fetch` (the original installer, built in); the original privileged gates carried in `host/`; the `.deb` (Ubuntu 24.04/26.04, Debian 13) and the Arch PKGBUILDs (with `slirpvde` built from Debian's vde2 2.3.2, since Arch's vde2 2.3.3 dropped it; `vdeterm` for `unixterm`); the application icon and the refined glyphs; the README's screenshots, taken with real guests by `tests/screenshots.rs`, and the projects of Marionnet 1.x (format v2: OCaml `Marshal` files, read by `persist::marshal`, converted to v3 on save, as the oracle does) | L1-23 (new, golden from the oracle: v2 projects made by the original before its JSON format); `packages` workflow: install and check in fresh ubuntu:24.04, ubuntu:26.04, debian:13 and archlinux containers (real UML kernels, a switch, a world gateway, the window); suite unchanged |
+| 6 | ARM: machines that are containers (above), a second way to run a guest beside User-Mode Linux, chosen by the distribution; the images (`images fetch --containers`, or any image by name), what `doctor` checks for them, the Kathará import on a lab's own images; the `.deb`, the tarball and the installer for aarch64. Fix, in the packages of 0.1.0 and 0.2.0: the gates of the NAT and LAN bridges read a library of the original's, `bashbricks.sh`, which was not in the package | L3 on containers, against the original's verdicts; K3 and K4 with the same image on both sides (no difference); C-01..07 (new); all three on GitHub's ARM runners with the package installed, and on x86-64; the packages' own check now builds a NAT bridge |
 
 **Phase 4 is complete (steps 4.0–4.7 and 4.9; 4.8, remote attach, is optional and not
 done): the graphical `marionnet`** draws, edits and runs networks with the core in the same
@@ -122,8 +147,8 @@ it prints the two commands that restore them.
 Continuous integration (`.github/workflows/`):
 
 - `ci.yml`, every push and pull request: formatting, clippy, unit and property tests, L1 on the
-  Rust backend against the goldens (with an image skeleton instead of the images), and the GUI
-  (its tests and L1 on the `gui` backend, under Xvfb);
+  Rust backend against the goldens (with an image skeleton instead of the images), on x86-64 and
+  on ARM, and the GUI (its tests and L1 on the `gui` backend, under Xvfb);
 - `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
   own runners:
   - K1 and K2 on every push and pull request (Kathará's lab reader and the import, against
@@ -131,7 +156,9 @@ Continuous integration (`.github/workflows/`):
   - the heavy jobs nightly, on demand (Actions → compat → Run workflow, any branch), and for
     every release: the original built from Launchpad at the pinned commit, then L1, L2 and L3
     (twice) on the oracle, `marionnet-rs` and the GUI, one job each; K2-03 (the imported
-    projects opened by the original); K3/K4 (Kathará's labs live, in Docker). They test
+    projects opened by the original); K3/K4 (Kathará's labs live, in Docker); then, with the
+    `.deb` installed on ARM (Ubuntu 24.04 and 26.04) and on a PC, L3, C and K3/K4 with
+    containers for guests. They test
     against what this project does not control (the original under load, Docker Hub, the
     runners and their caches), so they do not block a push: a red nightly run is looked into
     (GitHub mails it); they do block a release (below). Run them on demand before merging
@@ -149,21 +176,32 @@ scripts/compat-local.sh                              # L1, L2, L3, K1, K2 on the
 scripts/compat-local.sh --levels K1,K2 --backends rust
 ```
 
-It needs Linux x86_64, sudo, `/dev/net/tun`, about 15 GB free, Python 3.12+ for K1 to K4 and a Docker daemon for K3 and K4 (Kathará goes
-into a venv under `~/.cache/marionnet-ci`), and a CPU without AMX for L3-18.
+It needs Linux x86_64, sudo, `/dev/net/tun`, about 15 GB free, Python 3.12+ for K1 to K4 and a
+Docker daemon for K3 and K4 (Kathará goes into a venv under `~/.cache/marionnet-ci`), and a CPU
+without AMX for L3-18. With containers for guests, on ARM too, it is two commands, on a computer
+that can be thrown away (a virtual machine: the first changes its system, installs the package,
+and creates the user `mrn` with its images):
+
+```bash
+sudo ci/setup-containers.sh dist/marionnet-rs_*.deb
+sudo env INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container
+```
 
 Three levels: **L1** (`.mar` format and control-channel contract, no process), **L2**
 (command spying: every program the backend runs, through PATH shims and a fake UML kernel),
 **L3** (real UML guests: reachability, routing, VLANs, STP, NAT, defects, history…), and the
 Kathará levels, compared live with Kathará: **K1** (its lab reader), **K2** (the import,
 without guests), **K3** and **K4** (labs started in Kathará and in the port, the devices
-compared; K4 needs a CPU without AMX). L1, L2, K1 and K2 run in parallel; L3, K3 and K4 run
+compared; K4 needs a CPU without AMX). A level more is for the machines that are containers:
+**C**, what neither the original nor Kathará can be asked (`--guests container` only, which also
+plays L3, K3 and K4 with containers). L1, L2, K1 and K2 run in parallel; L3, K3, K4 and C run
 sequentially. Goldens are recorded from the oracle
 (`mrn-suite record`) and stored, normalized, under `crates/oracle-harness/golden/`; the goldens
 of native cases, when there are any, are recorded from the port (`mrn-suite record --backend
-rust --native`) under `crates/oracle-harness/golden-native/`. Outcomes: `PASS`, `DIVERGED` (a difference declared in
-`divergences.toml`, allowed on non-contract cases, and on the routes and pings of K3/K4),
-`FAIL`, `SKIP`.
+rust --native`) under `crates/oracle-harness/golden-native/`. The few verdicts that containers
+give better than the original's guests are under `crates/oracle-harness/golden-containers/`.
+Outcomes: `PASS`, `DIVERGED` (a difference declared in `divergences.toml`, allowed on
+non-contract cases, and on the routes and pings of K3/K4), `FAIL`, `SKIP`.
 
 On hosts whose CPU has AMX (Intel Sapphire Rapids and later), the published x86_64 UML kernel
 cannot run guests; the i386 guest images cover the L3 topologies, and the one case that needs
@@ -172,8 +210,9 @@ the x86_64 image is reported as SKIP with the reason.
 ## Releasing
 
 The `packages` workflow (`.github/workflows/packages.yml`) builds the `.deb` and the binary
-tarball on Ubuntu 24.04, installs and checks them in fresh containers (Ubuntu 24.04 and 26.04,
-Debian 13, Arch from the binary and from the sources), and on a tag `v<version>` (equal to the
+tarball on Ubuntu 24.04, for x86-64 and for ARM (each on its own runners: nothing is
+cross-compiled), installs and checks them in fresh containers (Ubuntu 24.04 and 26.04, Debian 13;
+on x86-64 also Arch, from the binary and from the sources), and on a tag `v<version>` (equal to the
 `version` of `Cargo.toml`) runs the whole compatibility suite (`compat.yml`, called) on the
 tagged commit, then publishes the GitHub release: the packages, their version-less copies
 (the README's "latest" links), `SHA256SUMS`, and the AUR recipes with their checksums and

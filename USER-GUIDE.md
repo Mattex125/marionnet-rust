@@ -2,7 +2,8 @@
 
 Marionnet is a virtual network laboratory: you draw a network of Linux machines, routers,
 switches, hubs and links to the outside world, then run it. Every machine is a real Linux
-system (User-Mode Linux), every cable a real link with the defects you give it. This is the
+system (User-Mode Linux, or [a container](#machines-that-are-containers)), every cable a real
+link with the defects you give it. This is the
 guide of the Rust version's graphical interface, `marionnet`. Its projects are the original
 Marionnet's `.mar` files: it opens the original's projects, old formats included, and saves
 them in the current format (v3), which an original Marionnet from August 2026 on opens (an
@@ -19,9 +20,13 @@ sudo marionnet images fetch --system   # for every account (a computer lab)
 marionnet images list            # what is published, and what is installed
 ```
 
+On an ARM computer the images are Kathará's, and each account has its own
+([below](#machines-that-are-containers)).
+
 `marionnet doctor` checks the host: the images, VDE, xterm, telnet, Graphviz, the 32-bit C
-library of the routers' kernel, `/dev/net/tun`, the privileged helpers and their sudoers
-rule, the working directory; each problem comes with the command that fixes it. The same
+library of the routers' kernel, Podman where the machines are containers, `/dev/net/tun`, the
+privileged helpers and their sudoers rule, what the NAT bridge needs, the working directory;
+each problem comes with the command that fixes it. The same
 report is in the window (main menu, **System Check**), and a banner says when no guest image
 is installed.
 
@@ -105,6 +110,48 @@ The views at the top (`Alt+1` to `Alt+5`) show the whole project at once: **Inte
 **Snapshots** are the saved disk states of the machines and routers; their menu starts a
 component in a state, exports a state as a variant, or deletes states (each component always
 keeps its first one). **Documents** are files kept in the project: import, open, remove.
+
+## Machines that are containers
+
+On an ARM computer every machine and router is a container, run by Podman as you, without any
+privilege. On a PC it is one when its **distribution** is a container image; `marionnet images
+fetch --containers` downloads Kathará's. It is used like any other machine: console, startup
+scripts, interfaces, the routers' Quagga terminals, suspension, snapshots, `exec` and `report`
+from a script. What is different:
+
+- **One kernel for all of them**, your computer's. What needs a module of the kernel works when
+  your computer has it, and nearly all do: VLANs, tunnels, netfilter, traffic control, multipath
+  routes, `ip rule`, VXLAN. `iptables-legacy` gives its rules to the newer nftables where the
+  kernel no longer has the old tables.
+- **Memory** is not a limit: a machine takes what it needs, about 10 MB when it does nothing.
+- **No graphical programs** in the machines, and no `eth42`, the original's hidden card that
+  gives your computer access to a guest: to reach one from outside, use a *NAT bridge*.
+- **No systemd**: a service starts with `service NAME start` (or `/etc/init.d/NAME start`).
+- **Disks**: a snapshot holds the files that changed since the image. One made by a container
+  cannot start a User-Mode Linux machine, nor the reverse: a project that comes from the other
+  kind of computer opens, says so, and its machines start from a clean disk.
+
+**Other images.** Any container image that has `bash` can be a machine:
+
+```bash
+marionnet images fetch kathara/bind debian:13      # from Docker Hub, or any registry
+podman build -t course . && marionnet images fetch localhost/course     # your own
+```
+
+Each becomes a distribution (`kathara-bind`, `debian-13`, `course`). It is a line of text in
+`~/.local/share/marionnet/containers/machine-<name>`: remove that file to take it off the list,
+and `podman rmi` the image to free the disk. A file called `router-<name>` does the same for a
+router, whose image must have Quagga.
+
+**A classroom without a network.** On a computer that has the images, then on each account of
+the others:
+
+```bash
+podman save -m -o images.tar kathara/base kathara/frr:9 kathara/quagga
+podman load -i images.tar && marionnet images fetch --containers
+```
+
+(The second command complains that it cannot reach the network, then takes what was loaded.)
 
 ## Templates
 

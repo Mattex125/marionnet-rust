@@ -100,6 +100,27 @@ One difference stays, and the K cases would show it if it changed a lab's routes
 Quagga honours `ospf cost` written without `ip`, Debian 12's ignores it (and keeps the cost
 10), so OSPF metrics differ in labs that write it so.
 
+## Machines that are containers
+
+On an ARM computer there is no User-Mode Linux: every machine is a container (Podman, without
+any privilege) with one of Kathará's images; on a PC it can be. The contract does not change,
+and the same suite holds it, on ARM and on x86-64 runners, with `--guests container`:
+
+- **L3**: the same cases, a container in the place of each guest, against what was recorded from
+  the original with its own guests. Three verdicts are better than the original's (an interface
+  with only an IPv6 address comes up; the end-of-session report is written; nothing is left
+  behind by a Marionnet that was killed): each has its own expected result, with the reason, in
+  [`crates/oracle-harness/golden-containers/`](crates/oracle-harness/golden-containers/README.md).
+- **K3** and **K4**: every device runs the very image it runs in Kathará, so nothing is bridged
+  and no difference is declared, not even the ones below; the lab of IP-in-IP tunnels, which
+  the User-Mode Linux guests cannot run, is played too.
+- **C** (C-01 … C-07), what has no reference elsewhere: a machine takes no privilege on the
+  computer; the tools of a networking course work in it; the computer's own protections
+  (AppArmor) do not reach its programs; its disk, its terminals and its end are a machine's.
+
+What differs from a User-Mode Linux guest is in the
+[user guide](USER-GUIDE.md#machines-that-are-containers).
+
 ## Which original
 
 The reference is the original at commit `a13af26` (`git.launchpad.net/marionnet`, version
@@ -132,8 +153,8 @@ the host's kernel: multipath routing, IP-in-IP and GRE tunnels, VXLAN, policy ro
 the import's report names every device whose scripts use them, and those commands fail.
 
 Three official labs are left out of the comparison. One builds its BGP sessions over IP-in-IP
-tunnels, which the guests cannot create. The other two are the BGP transit labs that
-redistribute BGP into RIP. The "nondeterministic" one shows, by design, a choice that changes from one start to
-the next; on the "deterministic" one Kathará also gave different routes on two starts, and
-where its starts agree two routers reach one more address in Marionnet, a difference not yet
-explained.
+tunnels, which the User-Mode Linux guests cannot create (containers play it). The other two are
+the BGP transit labs that redistribute BGP into RIP. The "nondeterministic" one shows, by design,
+a choice that changes from one start to the next. So does the "deterministic" one, in the end:
+Kathará gives different routes on two starts, because RIP finds two exits at the same distance
+and keeps the one it hears of first; two containers of the same image differ in the same way.
