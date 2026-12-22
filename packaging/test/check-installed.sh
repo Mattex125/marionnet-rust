@@ -118,7 +118,14 @@ for request in "new /tmp/lab2.mar" "add machine m1 --distrib=kathara-base" \
     "start-all" "wait-all --state=on --timeout=40"; do
   ask "$request" || fail "$request"
 done
-[[ $(su student -c "podman ps -q" | wc -l) == 2 ]] || fail "not two containers"
+# (a machine is "on" as soon as it is switched on: its container comes a moment later)
+running() { su student -c "podman ps -q" | wc -l; }
+for _ in $(seq 60); do [[ $(running) != 2 ]] || break; sleep 0.5; done
+if [[ $(running) != 2 ]]; then
+  su student -c "podman version; podman ps -a" || true
+  ask "log m1 boot" || true
+  fail "not two containers"
+fi
 ask "exec m1 --timeout=30 ping -c3 -W2 10.0.0.2" | tee /dev/stderr | grep -q ' 0% packet loss' \
   || fail "m1 does not reach m2"
 ask "poweroff-all" >/dev/null || fail "poweroff-all"
