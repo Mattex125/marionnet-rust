@@ -52,12 +52,23 @@ marionnet-sudoers.sh install --enable-natbridge mrn
 
 # in a session of the user's, as a terminal would open; the runners give everybody the
 # configuration folder of the runner's own user
-"$here/ci/retry.sh" 3 systemd-run --quiet --pipe --wait --collect --uid=mrn -p PAMName=login \
-  -p WorkingDirectory=/home/mrn -- /usr/bin/env -u XDG_CONFIG_HOME \
-  marionnet images fetch --containers 2>&1 | grep -vE '^(Copying|Writing|Trying|Getting|Storing)' || true
-runuser -u mrn -- env HOME=/home/mrn "XDG_RUNTIME_DIR=/run/user/$(id -u mrn)" bash -c 'cd && marionnet doctor' || true
-[[ -f /home/mrn/.local/share/marionnet/containers/machine-kathara-base ]] || {
-  echo "setup-containers.sh: the images were not downloaded" >&2
-  exit 1
+as_mrn() {
+  systemd-run --quiet --pipe --wait --collect --uid=mrn -p PAMName=login \
+    -p WorkingDirectory=/home/mrn -- /usr/bin/env -u XDG_CONFIG_HOME "$@" 2>&1
 }
+for i in 1 2 3; do
+  as_mrn marionnet images fetch --containers | grep -vE '^(Copying|Writing|Trying|Getting|Storing)' && break
+  ((i < 3)) || { echo "setup-containers.sh: the images were not downloaded" >&2; exit 1; }
+  sleep $((20 * i))
+done
+as_mrn marionnet doctor
+
+# the lab of the original that L3-06 plays, from its sources at the oracle's commit
+src=/opt/oracle/src
+if [[ ! -d $src/doc-src/labs ]]; then
+  commit=$(sed -n 's/^ORACLE_COMMIT=.*:-\([0-9a-f]\{40\}\)}"$/\1/p' "$here/oracle/setup-native.sh")
+  git init -q "$src"
+  "$here/ci/retry.sh" 3 git -C "$src" fetch -q --depth 1 https://git.launchpad.net/marionnet "$commit"
+  git -C "$src" checkout -q FETCH_HEAD -- doc-src/labs
+fi
 echo "network modules loaded: $(lsmod | awk 'NR > 1 {print $1}' | grep -E '^(x_tables|ip_tables|xt_|nf_|nft_|bridge|8021q|ipip|ip_gre|vxlan|sch_|tun$)' | sort | tr '\n' ' ')"

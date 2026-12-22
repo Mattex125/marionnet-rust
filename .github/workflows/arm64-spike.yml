@@ -1,130 +1,33 @@
-# A proof, on a branch that is never merged: can Marionnet run on ARM with its machines as
-# rootless Podman containers? Read the PASS/FAIL lines of each job (or the job's summary).
-name: arm64-spike
-
+name: trial
 on:
   push:
     branches: [claude/arm64-spike]
-
 permissions:
   contents: read
-
-env:
-  CARGO_TERM_COLOR: always
-
+concurrency:
+  group: trial
+  cancel-in-progress: true
 jobs:
-  # What a laboratory needs, asked of the containers alone. ubuntu-24.04 (x86) is the control:
-  # what fails there too is not ARM's doing.
-  machines:
+  trial:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, ubuntu-26.04-arm, ubuntu-24.04]
+        os: ["ubuntu-24.04-arm", "ubuntu-24.04"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - name: A student's computer
-        run: sudo ci/arm64-spike/setup.sh
-      - name: The images, and Podman as this user sees it
-        run: sudo ci/arm64-spike/as-student.sh pull.sh
-      - name: "Pass A: a freshly started computer, nothing prepared"
-        run: sudo ci/arm64-spike/as-student.sh all.sh log-a security tools base cables | tee pass-a.txt
-      - name: What a package would prepare, once
-        run: sudo ci/arm64-spike/prepare.sh
-      - name: "Pass B: with that"
-        run: |
-          sudo ci/arm64-spike/as-student.sh all.sh log-b tools base cables routing gateway life | tee pass-b.txt
-          sudo N=20 ci/arm64-spike/as-student.sh all.sh log-b scale | tee -a pass-b.txt
-      - name: What the scripts complained of
-        if: always()
-        run: sudo sh -c 'tail -n 20 /home/studente/spike/log-*/*.err'
-      - name: The verdict
-        if: always()
-        run: |
-          { echo "### ${{ matrix.os }}"; echo '```'; echo "-- A: nothing prepared"; cat pass-a.txt; echo "-- B: prepared"; cat pass-b.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          grep -h '^FAIL' pass-b.txt && exit 1
-          grep -c '^PASS' pass-b.txt
-
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04-arm, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p marionnet-core
-      - run: file target/release/marionnet-rs
-      - uses: actions/upload-artifact@v7
-        with:
-          name: bin-${{ matrix.os }}
-          path: |
-            target/release/marionnet-rs
-            target/release/marionnet_uml_port_helper
-
-  # marionnet-rs as it is in 0.2.0, with a "kernel" that is a container
-  marionnet:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-24.04-arm, bin: bin-ubuntu-24.04-arm }
-          - { os: ubuntu-26.04-arm, bin: bin-ubuntu-24.04-arm }
-          - { os: ubuntu-24.04, bin: bin-ubuntu-24.04 }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: ${{ matrix.bin }}
-          path: bin
-      - name: A student's computer
-        run: |
-          sudo ci/arm64-spike/setup.sh
-          sudo install -m 755 -o studente bin/* /home/studente/spike/
-      - run: sudo ci/arm64-spike/as-student.sh pull.sh
-      - run: sudo ci/arm64-spike/prepare.sh
-      - name: A laboratory, from start to end
-        run: |
-          printf '#!/bin/bash\nxvfb-run -a bash marionnet.sh ./marionnet-rs\n' | sudo tee /home/studente/spike/lab-in-x.sh >/dev/null; sudo chmod 755 /home/studente/spike/lab-in-x.sh
-          sudo VERBOSE=1 ci/arm64-spike/as-student.sh lab-in-x.sh | tee marionnet.txt
-          { echo "### marionnet-rs on ${{ matrix.os }}"; echo '```'; grep -E '^(PASS|FAIL|INFO)' marionnet.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          ! grep '^FAIL' marionnet.txt
-
-  # The project itself on arm64: unit tests, the window, L1 against the original's goldens
-  project:
-    if: ${{ !contains(github.event.head_commit.message, '[machines only]') }}
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.100.1"
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get -qq -o Acquire::Retries=5 update && sudo apt-get -qq -o Acquire::Retries=5 install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb fonts-cantarell graphviz
+      - run: sudo apt-get -qq update && sudo apt-get -qq install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev >/dev/null
       - run: cargo build --release
-      - run: cargo test --workspace --release
-      - run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
-      - name: The window under Xvfb
-        if: always()
-        env: { GDK_BACKEND: x11, GSK_RENDERER: cairo, NO_AT_BRIDGE: "1", GTK_A11Y: none }
+      - name: A student's computer
         run: |
-          export MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet"
-          for t in smoke canvas editing inspector tables presets a11y; do xvfb-run -a cargo test --release -p marionnet-gui --test $t; done
-      - name: L1, headless and with the window
-        if: always()
-        run: |
-          for b in rust gui; do
-            sudo env "PATH=$PATH" MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet" MARIONNET_RS_BIN="$PWD/target/release/marionnet-rs" \
-              MARIONNET_GUI_BIN="$PWD/target/release/marionnet" ./target/release/mrn-suite check --backend $b --level L1 --out results-$b
-          done
+          mkdir bin
+          cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,marionnet-container,mrn-suite,mrn-spy,mrn-fake-uml} bin/
+          packaging/deb/build-deb.sh 0 bin
+          sudo ci/setup-containers.sh --without-docker bin/marionnet-rs_*.deb
+      - name: The cases
+        run: sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container --filter C-05 --filter L3-06 --filter L3-10 

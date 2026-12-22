@@ -507,6 +507,41 @@ fn c_04(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+/// What a layered disk could lose: each change, and the test that finds it.
+const CHANGES: [(&str, &str, &str); 7] = [
+    (
+        "a folder of the image emptied, and filled again",
+        "rm -rf /etc/apt && mkdir /etc/apt && echo x > /etc/apt/mine",
+        "ls /etc/apt; [ \"$(ls /etc/apt)\" = mine ]",
+    ),
+    (
+        "a file of the image removed",
+        "rm /etc/issue",
+        "ls /etc/issue; ! test -e /etc/issue",
+    ),
+    (
+        "a file of another user's",
+        "useradd -m caio && su caio -c 'echo t > /home/caio/f'",
+        "stat -c %U:%a /home/caio/f | tee /dev/stderr | grep -x caio:644",
+    ),
+    (
+        "a setuid program",
+        "cp /bin/ping /root/ping && chmod 4755 /root/ping",
+        "stat -c %a /root/ping | tee /dev/stderr | grep -x 4755",
+    ),
+    (
+        "the capabilities of a program",
+        "cp /bin/ping /root/ping2 && setcap cap_net_raw+ep /root/ping2",
+        "getcap /root/ping2 | tee /dev/stderr | grep cap_net_raw",
+    ),
+    (
+        "a symbolic link",
+        "ln -s /etc/hostname /root/link",
+        "readlink /root/link | tee /dev/stderr | grep -x /etc/hostname",
+    ),
+    ("a pipe", "mknod /root/pipe p", "test -p /root/pipe"),
+];
+
 // C-05 — the startup scripts and the disk: what a machine finds when it is switched on again.
 fn c_05(ctx: &mut Ctx) -> R {
     let s = ctx.launch_default()?;
@@ -531,18 +566,24 @@ fn c_05(ctx: &mut Ctx) -> R {
         "a script that takes its time runs to its end",
         soon(15, || inside(&s, "m2", "grep -x done /root/rc")),
     );
-    // what a layered disk could lose: deletions, a folder emptied and filled again, owners,
-    // special bits, capabilities, links, pipes
     f.holds(
-        "changes of every kind",
-        m1("rm -rf /etc/apt && mkdir /etc/apt && echo x > /etc/apt/mine && rm /etc/issue && useradd -m caio && su caio -c 'echo t > /home/caio/f' && cp /bin/ping /root/ping && chmod 4755 /root/ping && setcap cap_net_raw+ep /root/ping && ln -s /etc/hostname /root/link && mknod /root/pipe p"),
+        "the files it makes are a plain Linux's, whatever the user's umask",
+        m1("umask | tee /dev/stderr | grep -x 0022"),
     );
-    let as_it_was = "[ \"$(ls /etc/apt)\" = mine ] && ! test -e /etc/issue && [ \"$(stat -c %U:%a /home/caio/f)\" = caio:644 ] && [ \"$(stat -c %a /root/ping)\" = 4755 ] && getcap /root/ping | grep cap_net_raw && [ \"$(readlink /root/link)\" = /etc/hostname ] && test -p /root/pipe && hostname | grep -x m1";
-    f.holds("they are there", m1(as_it_was));
+    for (what, change, _) in CHANGES {
+        f.holds(what, m1(change));
+    }
+    let look = |f: &mut Facts, when: &str| {
+        for (what, _, test) in CHANGES {
+            f.holds(&format!("{when}: {what}"), m1(test));
+        }
+        f.holds(&format!("{when}: its name"), m1("hostname | grep -x m1"));
+    };
+    look(&mut f, "there");
     s.ok("poweroff m1")?;
     s.ok("wait m1 --state=off --timeout=60")?;
     boot(&s, &["m1"], &["m1"])?;
-    f.holds("they are there after a power cut", m1(as_it_was));
+    look(&mut f, "after a power cut");
     // the exit status of the request says nothing here: the machine goes away under it
     let _ = m1("echo again > /root/again; (sleep 1; poweroff) >/dev/null 2>&1 &");
     f.holds(
@@ -551,9 +592,10 @@ fn c_05(ctx: &mut Ctx) -> R {
             .and_then(|r| that(r.ok(), r.raw)),
     );
     boot(&s, &["m1"], &["m1"])?;
+    look(&mut f, "after a poweroff");
     f.holds(
         "what was written before it is on the disk",
-        m1(&format!("grep -x again /root/again && {as_it_was}")),
+        m1("grep -x again /root/again"),
     );
     f.tell(ctx)
 }

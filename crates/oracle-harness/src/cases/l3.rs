@@ -574,7 +574,10 @@ fn l3_10(ctx: &mut Ctx) -> R {
         .and_then(|o| o.parse::<u32>().ok());
     ensure!(
         st == 0 && leased.map(|o| (100..=200).contains(&o)).unwrap_or(false),
-        "no lease in .100–.200: {out}"
+        "no lease in .100–.200: {out}\nthe DHCP servers of the computer: {}\n{}\n{}",
+        sh("pgrep -a dnsmasq || true")?.trim(),
+        s.ctl("notifications").map(|r| r.raw).unwrap_or_default(),
+        sh("ip -br addr; ls -l /run/marionnet-natbridge/*; journalctl -n 12 --no-pager -t dnsmasq -t dnsmasq-dhcp -t sudo -t kernel || true")?
     );
     ensure!(
         reachable(&s, "m1", "192.168.213.1")?,
