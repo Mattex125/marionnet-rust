@@ -1212,8 +1212,9 @@ fn l3_21(ctx: &mut Ctx) -> R {
     out_by_ipv6(ctx, WHEEZY)
 }
 
-// L3-22 — the same with the image of a new machine, trixie, where systemd-networkd sees to it
-// (needs a host without AMX).
+// L3-22 — the same with the image of a new machine, trixie (needs a host without AMX). The user
+// asks for the lease there too: its systemd-networkd has orders to, but waits for ever for udev,
+// which the image does not have.
 fn l3_22(ctx: &mut Ctx) -> R {
     out_by_ipv6(ctx, "")
 }
@@ -1244,8 +1245,7 @@ fn out_by_ipv6(ctx: &mut Ctx, image: &str) -> R {
     let while_on = u.forwarding()?;
     boot(&s, &["m1"], &["m1"])?;
     // the lease puts the interface up; the rest is the kernel's own work
-    let lease = "pidof systemd-networkd || dhclient -1 eth0";
-    exec(&s, "m1", &format!("sh -c '{lease} >/dev/null 2>&1'"), 60)?;
+    exec(&s, "m1", "sh -c 'dhclient -1 eth0 >/dev/null 2>&1'", 60)?;
     let (mut addr, mut route) = (String::new(), String::new());
     let numbered = wait_until(Duration::from_secs(40), || {
         let ask = |cmd: &str| exec(&s, "m1", cmd, 10).map(|(_, out)| out);
@@ -1290,52 +1290,6 @@ fn out_by_ipv6(ctx: &mut Ctx, image: &str) -> R {
             "no_leftovers": true
         }),
     )
-}
-
-// Trial only: what trixie does by itself behind a NAT bridge with IPv6.
-fn l3_98(ctx: &mut Ctx) -> R {
-    let u = Uplink::new()?;
-    let s = l3_session_with(
-        ctx,
-        LaunchOpts {
-            netns: Some(u.home.clone()),
-            ..LaunchOpts::default()
-        },
-    )?;
-    new_project(&s, "nat6.mar")?;
-    play(
-        &s,
-        "add nat_bridge nb1\nset nb1 network_address 192.168.214.0\nset nb1 ipv6_address fd00:192:168:214::1/64\n\
-         set nb1 ipv6_enabled true\nset nb1 radvd_enabled true\n\
-         add machine m1\nconnect c1 m1:eth0 nb1:port1",
-    )?;
-    s.ok("start nb1")?;
-    wait_on(&s, "nb1", Duration::from_secs(600))?;
-    boot(&s, &["m1"], &["m1"])?;
-    let mut told = String::new();
-    let state = "cat /proc/uptime; ip -br link; ip -br addr; ip route; ip -6 route; networkctl --no-pager --no-legend list";
-    let mut ask = |cmd: &str| {
-        let r = exec(&s, "m1", &format!("sh -c '{cmd}'"), 60);
-        let r = r.map(|(c, out)| format!("[{c}]\n{out}"));
-        let r = r.unwrap_or_else(|_| "[no answer]\n".into());
-        told.push_str(&format!("$ {cmd}\n{r}\n"));
-    };
-    ask(state);
-    ask("systemctl --no-pager is-active systemd-networkd systemd-udevd marionnet-relay; ps ax | grep -i \"[u]dev\\|[n]etworkd\\|[d]hc\"");
-    ask("networkctl --no-pager status eth0 | cat");
-    ask("udevadm info /sys/class/net/eth0; ls -la /run/udev/data | grep n; cat /run/systemd/netif/links/*");
-    ask("journalctl --no-pager -b -u systemd-networkd -u systemd-udevd -o short-monotonic | tail -40");
-    ask("grep . /proc/sys/net/ipv6/conf/eth0/accept_ra /proc/sys/net/ipv6/conf/eth0/disable_ipv6 /proc/sys/net/ipv6/conf/eth0/forwarding /proc/sys/net/ipv6/conf/eth0/addr_gen_mode");
-    std::thread::sleep(Duration::from_secs(20));
-    ask(state);
-    ask("ip link set eth0 up; sleep 12");
-    ask(state);
-    ask("networkctl --no-pager reconfigure eth0; sleep 12");
-    ask(state);
-    ask("dhclient -1 -v eth0; sleep 8");
-    ask(state);
-    ask("journalctl --no-pager -b -u systemd-networkd -o short-monotonic | tail -40");
-    Err(told.into())
 }
 
 const IMG: &[Need] = &[Need::Images, Need::I386, Need::NetAdmin];
@@ -1508,14 +1462,6 @@ pub static CASES: &[Case] = &[
         needs: IMG,
         timeout: Duration::from_secs(1800),
         run: l3_21,
-    },
-    Case {
-        id: "L3-98",
-        level: Level::L3,
-        title: "trial",
-        needs: &[Need::Images, Need::NetAdmin, Need::Uml64],
-        timeout: Duration::from_secs(1800),
-        run: l3_98,
     },
     Case {
         id: "L3-22",

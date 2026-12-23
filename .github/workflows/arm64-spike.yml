@@ -34,8 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [rust]
-        try: [1, 2, 3, 4]
+        backend: [oracle, rust, gui]
+        try: [1, 2, 3]
     name: trixie (${{ matrix.backend }}, try ${{ matrix.try }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -77,7 +77,8 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
         run: |
-          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" L3 1 -- --filter L3-98 || true
+          rc=0
+          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" L3 2 -- --filter L3-18 --filter L3-22 || rc=1
           for r in results/*-check.json; do
             for i in $(jq -r '.[-1] | keys[]' "$r"); do
               m=$(jq -r ".[-1][$i] | \"\(.id) \(.outcome) \(.seconds)s \(.detail // \"\")\"" "$r")
@@ -86,3 +87,4 @@ jobs:
               n=0; while [[ -n $m ]]; do n=$((n+1)); echo "::notice title=$BACKEND $n::${m:0:3500}"; m=${m:3500}; done
             done
           done
+          exit $rc
