@@ -47,8 +47,8 @@ pub struct Scene {
     pub nodes: Vec<SceneNode>,
     pub cables: Vec<SceneCable>,
     pub layout: Option<Layout>,
-    /// IPv4 address (with its prefix) of each `(node, port)` that has one.
-    pub addresses: BTreeMap<(String, String), String>,
+    /// The addresses (with their prefix) of each `(node, port)` that has some: IPv4, then IPv6.
+    pub addresses: BTreeMap<(String, String), Vec<String>>,
     /// The ports (`(node, port)`) and the cables (`(cable, "")`) with an active defect
     /// (loss, duplication, flipped bits or delay above zero, in a direction).
     pub defective: std::collections::BTreeSet<(String, String)>,
@@ -66,7 +66,8 @@ impl Scene {
         let mut addresses = BTreeMap::new();
         for node in &net.ifconfig.rows {
             for port in &node.children {
-                let a = port.str("IPv4 address");
+                let mut a = vec![port.str("IPv4 address"), port.str("IPv6 address")];
+                a.retain(|a| !a.is_empty());
                 if !a.is_empty() {
                     addresses.insert((node.str("Name"), port.str("Name")), a);
                 }

@@ -432,8 +432,10 @@ fn draw_cable(cr: &cairo::Context, m: &Model, p: &Palette, c: &SceneCable, inter
             row += 13.0;
         }
         if m.labels.ip {
-            if let Some(addr) = m.addresses.get(&(node.clone(), port.clone())) {
-                tag(cr, p, addr, at.0, at.1 + row, p.accent);
+            let addresses = m.addresses.get(&(node.clone(), port.clone()));
+            for address in addresses.into_iter().flatten() {
+                tag(cr, p, address, at.0, at.1 + row, p.accent);
+                row += 13.0;
             }
         }
     }

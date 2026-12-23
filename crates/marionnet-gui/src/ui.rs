@@ -268,7 +268,7 @@ fn canvas_toolbar() -> gtk::Box {
 
     let view = gio::Menu::new();
     view.append(Some("Port Names"), Some("win.show-ports"));
-    view.append(Some("IPv4 Addresses"), Some("win.show-addresses"));
+    view.append(Some("IP Addresses"), Some("win.show-addresses"));
     let export = gio::Menu::new();
     export.append(Some("PNG Image…"), Some("win.export-png"));
     export.append(Some("SVG Image…"), Some("win.export-svg"));

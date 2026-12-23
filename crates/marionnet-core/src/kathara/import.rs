@@ -658,7 +658,6 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
                 ),
             );
         }
-        let (payload, has_hosts) = payload(lab_dir, key, &d.name, &mut p.report)?;
         let ipv6 = d
             .meta
             .other
@@ -666,6 +665,15 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
             .and_then(|v| v.as_str())
             .and_then(|v| super::py::strtobool(v).ok())
             .unwrap_or(false);
+        if ipv6 && container && !crate::container::has_ipv6() {
+            p.report.add(
+                Level::Unsupported,
+                Some(&d.name),
+                "ipv6",
+                "turned off in the kernel of this computer, which is also the machine's: it has none",
+            );
+        }
+        let (payload, has_hosts) = payload(lab_dir, key, &d.name, &mut p.report)?;
         let dev = script::Device {
             kathara_name: &d.name,
             lab_name: &lab_name,
@@ -1123,6 +1131,35 @@ mod tests {
         assert!(mine("kathara/core:2", "docker.io/kathara/core:2"));
         assert!(!mine("kathara/core:2", "kathara/core"));
         assert!(!mine("ghcr.io/kathara/core", "kathara/core"));
+    }
+
+    #[test]
+    fn a_container_asked_for_ipv6_is_reported_where_this_computer_has_none() {
+        let d = tempfile::tempdir().unwrap();
+        let conf = "pc1[0]=\"A\"\npc1[image]=\"kathara/base\"\npc1[ipv6]=\"True\"\n\
+                    pc2[0]=\"A\"\npc2[image]=\"kathara/base\"\n";
+        std::fs::write(d.path().join("lab.conf"), conf).unwrap();
+        let image = d.path().join("machine-kathara-base");
+        std::fs::write(&image, "docker.io/kathara/base:latest").unwrap();
+        let mut inv = Inventory::default();
+        inv.machine.filesystems = vec![crate::inventory::Filesystem {
+            epithet: "kathara-base".into(),
+            path: image,
+            supported_kernels: vec![crate::container::KERNEL.into()],
+            ..Default::default()
+        }];
+        let lab = super::super::load(d.path(), false).lab.unwrap();
+        let p = plan(&lab, d.path(), &inv, &Options::default()).unwrap();
+        let told: Vec<_> = p.report.items.iter().filter(|i| i.what == "ipv6").collect();
+        if crate::container::has_ipv6() {
+            assert!(told.is_empty());
+        } else {
+            assert_eq!(told.len(), 1);
+            assert_eq!(told[0].device.as_deref(), Some("pc1"));
+        }
+        let script = |m: &str| &p.scripts.iter().find(|(n, _)| n == m).unwrap().1;
+        assert!(script("pc1").contains("net.ipv6.conf.eth0.forwarding=1"));
+        assert!(script("pc2").contains("net.ipv6.conf.eth0.disable_ipv6=1"));
     }
 
     #[test]

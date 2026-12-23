@@ -1938,25 +1938,25 @@ fn non_defective_defaults() -> Vec<(&'static str, Item)> {
 }
 
 fn router_completions(kind: Kind) -> Vec<(&'static str, Vec<(&'static str, Item)>)> {
-    if kind == Kind::Router {
-        vec![(
-            "port0",
-            vec![
-                ("IPv4 address", Item::Str(router_port0_default_ipv4())),
-                ("IPv6 address", Item::Str(String::new())),
-            ],
-        )]
-    } else {
-        vec![]
+    if kind != Kind::Router {
+        return vec![];
     }
-}
-
-/// `Initialization.router_port0_default_ipv4_config`.
-fn router_port0_default_ipv4() -> String {
-    std::env::var("MARIONNET_ROUTER_PORT0_DEFAULT_IPV4_CONFIG")
-        .ok()
-        .filter(|v| net::is_valid_ipv4_config(v))
-        .unwrap_or_else(|| "192.168.1.254/24".into())
+    // `Initialization.router_port0_default_ipv4_config` and its IPv6 sister
+    let setting = |version: u8| {
+        let name = format!("MARIONNET_ROUTER_PORT0_DEFAULT_IPV{version}_CONFIG");
+        crate::config::variable(&name)
+    };
+    let ipv4 = setting(4)
+        .and_then(|v| net::ipv4_canonical_config(&v))
+        .unwrap_or_else(|| "192.168.1.254/24".into());
+    let ipv6 = setting(6)
+        .and_then(|v| net::ipv6_canonical_config(&v))
+        .unwrap_or_default();
+    let port0 = vec![
+        ("IPv4 address", Item::Str(ipv4)),
+        ("IPv6 address", Item::Str(ipv6)),
+    ];
+    vec![("port0", port0)]
 }
 
 fn parse_quagga_key(k: &str) -> Option<(&'static str, &'static str)> {

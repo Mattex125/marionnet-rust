@@ -230,7 +230,7 @@ pub fn setpriv_is_usable() -> bool {
 
 /// `Initialization.Path.vde_prefix`.
 pub fn vde_prefix() -> String {
-    std::env::var("MARIONNET_VDE_PREFIX").unwrap_or_default()
+    crate::config::variable("MARIONNET_VDE_PREFIX").unwrap_or_default()
 }
 
 /// A fresh socket name `<dir>/<prefix><digits>` that does not exist.

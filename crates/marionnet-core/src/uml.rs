@@ -23,6 +23,7 @@ pub const UML_HIERARCHY_KILL_DEADLINE: f64 = 75.0;
 /// How long a start waits for the kernel to serve its mconsole socket (see `Uml::spawn`).
 pub const MCONSOLE_READY_DEADLINE: f64 = 5.0;
 
+const RELAY_IPV6: &str = include_str!("scripts/marionnet-relay.00-ipv6.sh");
 const RELAY_00: &str = include_str!("scripts/marionnet-relay.00-journal.sh");
 const RELAY_ZZ: &str = include_str!("scripts/marionnet-relay.zz-journal.sh");
 const REPORT: &str = include_str!("scripts/marionnet-report.sh");
@@ -736,6 +737,14 @@ pub(crate) fn reopen(path: &Path) -> bool {
     mine
 }
 
+/// Has this guest a card that its image would leave down, with an IPv6 address and no IPv4 one?
+/// The images with systemd, the newer ones, bring it up; a container's cards are configured from
+/// outside.
+fn left_down_by_its_relay(g: &Guest) -> bool {
+    let only_ipv6 = |f: &Iface| !f.ipv6.is_empty() && f.ipv4.is_empty();
+    !g.container && g.init_system != "systemd" && g.ifaces.iter().any(only_ipv6)
+}
+
 /// The hostfs directory of a guest, written when its device is created.
 fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
     let h = &g.hostfs;
@@ -767,6 +776,12 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
         ("report_deadline", deadline.as_bytes()),
     ] {
         write(name.as_ref(), content, 0o666);
+    }
+    let relay_ipv6 = "marionnet-relay.00-ipv6";
+    if left_down_by_its_relay(g) {
+        write(relay_ipv6.as_ref(), RELAY_IPV6.as_bytes(), 0o666);
+    } else {
+        let _ = std::fs::remove_file(h.join(relay_ipv6));
     }
     let mut bp = vec![("x11_display_number".to_string(), guest_display_dot_screen())];
     bp.push(("ethernet_interfaces_no".into(), g.ifaces.len().to_string()));

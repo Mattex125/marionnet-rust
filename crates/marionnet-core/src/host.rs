@@ -157,6 +157,8 @@ pub struct NatBridge {
     pub guest_range: String,
     pub owner_pid: i64,
     pub instance: Option<i64>,
+    /// Has it an IPv6 network? Not where this computer has no IPv6 connection itself.
+    pub ipv6: bool,
 }
 
 pub fn natbridge_script() -> String {
@@ -174,6 +176,7 @@ fn nat_of_json(v: &Value) -> Result<NatBridge, GateError> {
                 .and_then(Value::as_i64)
                 .unwrap_or(owner_pid() as i64),
             instance: v.get("instance").and_then(Value::as_i64),
+            ipv6: v.get("ipv6") == Some(&Value::Bool(true)),
             bridge,
             subnet,
         }),
@@ -228,6 +231,13 @@ fn nat_status() -> Result<Vec<NatBridge>, GateError> {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|e| nat_of_json(e).ok()).collect())
         .unwrap_or_default())
+}
+
+/// `Nat_bridge_host.has_ipv6_uplink`: an IPv6 address and a default route of this computer's own.
+/// Asked again each time: a Wi-Fi network, a phone or a VPN changes the answer.
+pub fn has_ipv6_uplink() -> bool {
+    call(&natbridge_script(), &strings(&["check-ipv6"]))
+        .is_ok_and(|v| v.get("uplink") == Some(&Value::Bool(true)))
 }
 
 static NAT_USABLE: Mutex<Option<bool>> = Mutex::new(None);

@@ -177,10 +177,19 @@ pub fn nat_is_valid_ipv6_address(s: &str) -> bool {
 
 /// The NAT bridge's canonical spelling (lowercase, zeros compressed); total.
 pub fn nat_canonical_ipv6_address(s: &str) -> String {
-    match ipv6_config_of_string(s) {
-        Some((a, cidr)) => format!("{}/{}", ipv6_to_string(&a), cidr),
-        None => s.to_string(),
-    }
+    ipv6_canonical_config(s).unwrap_or_else(|| s.to_string())
+}
+
+/// `Ipv6.string_of_config` of an `<address>/<cidr>`.
+pub fn ipv6_canonical_config(s: &str) -> Option<String> {
+    let (a, cidr) = ipv6_config_of_string(s)?;
+    Some(format!("{}/{cidr}", ipv6_to_string(&a)))
+}
+
+/// `Ipv4.string_of_config` of an `<address>/<cidr>`.
+pub fn ipv4_canonical_config(s: &str) -> Option<String> {
+    let ((a, b, c, d), cidr) = ipv4_config_of_string(s)?;
+    Some(format!("{a}.{b}.{c}.{d}/{cidr}"))
 }
 
 /// `192.168.101.0` → `fd00:192:168:101::1/64` (`None` when the address does not parse).

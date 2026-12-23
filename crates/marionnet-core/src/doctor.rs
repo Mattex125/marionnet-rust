@@ -547,6 +547,21 @@ pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
         ));
         return out;
     };
+    if !crate::container::has_ipv6() {
+        let at_boot = std::fs::read_to_string("/proc/cmdline")
+            .is_ok_and(|l| l.split_whitespace().any(|w| w == "ipv6.disable=1"));
+        out.push(Check::bad(
+            Level::Warn,
+            "IPv6",
+            "turned off in the kernel of this computer, which is also that of the machines that \
+             are containers: they have none",
+            at_boot.then(|| {
+                "take ipv6.disable=1 off the kernel's command line, in the configuration of the \
+                 boot loader (GRUB: /etc/default/grub, then update-grub), and restart"
+                    .into()
+            }),
+        ));
+    }
     let confined = std::fs::read_to_string("/sys/module/apparmor/parameters/enabled")
         .is_ok_and(|t| t.trim() == "Y");
     if confined {

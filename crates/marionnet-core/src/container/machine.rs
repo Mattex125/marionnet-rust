@@ -557,11 +557,19 @@ impl Machine {
             args.extend(["--tz".into(), zone.into()]);
         }
         // a kernel's own defaults, not those of this computer's network
-        for s in [
+        let mut settings = vec![
             format!("net.ipv4.ip_forward={forward}"),
             "net.ipv4.conf.all.rp_filter=0".into(),
             "net.ipv4.conf.default.rp_filter=0".into(),
-        ] {
+        ];
+        if super::has_ipv6() {
+            settings.extend([
+                format!("net.ipv6.conf.all.forwarding={forward}"),
+                "net.ipv6.conf.all.disable_ipv6=0".into(),
+                "net.ipv6.conf.default.disable_ipv6=0".into(),
+            ]);
+        }
+        for s in settings {
             args.extend(["--sysctl".into(), s]);
         }
         if std::fs::metadata("/dev/net/tun").is_ok_and(|m| m.file_type().is_char_device()) {

@@ -53,7 +53,7 @@ pub struct Model {
     pub zoom: f64,
     pub pan: (f64, f64),
     pub labels: Labels,
-    pub addresses: BTreeMap<(String, String), String>,
+    pub addresses: BTreeMap<(String, String), Vec<String>>,
     pub defective: BTreeSet<(String, String)>,
     /// Cables that carried traffic a moment ago (their LEDs flash).
     pub flashing: BTreeSet<String>,

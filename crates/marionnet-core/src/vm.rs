@@ -90,6 +90,25 @@ fn ifaces_of(st: &State, name: &str, port_no: i64) -> Vec<Iface> {
         .collect()
 }
 
+/// A container has the kernel of this computer. Where that one has IPv6 turned off, the
+/// addresses the user gave are not in the machine, and nothing else would say so.
+fn tell_of_no_ipv6(st: &mut State, g: &Guest) {
+    let title = "No IPv6 in the machines that are containers";
+    if !g.container
+        || crate::container::has_ipv6()
+        || g.ifaces.iter().all(|f| f.ipv6.is_empty())
+        || st.notes.list.iter().any(|n| n.title == title)
+    {
+        return;
+    }
+    let body = format!(
+        "The kernel of this computer has IPv6 turned off, and a machine that is a container has \
+         no other kernel: \"{}\", like every other one, starts without its IPv6 addresses.",
+        crate::host::markup_escape(&g.umid)
+    );
+    st.notes.push("warning", title, &body, vec![]);
+}
+
 /// The part of `create_right_now` proper to a guest: after the hublets are up, a new history
 /// state, the `uml_process` constructor, and (routers) the Quagga terminals.
 pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
@@ -141,6 +160,7 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
         show_unix_terminal: router && n.show_unix_terminal,
         container: n.kernel == crate::container::KERNEL,
     };
+    tell_of_no_ipv6(st, &g);
     let uml = Uml::prepare(&g, source, &mut st.net.rng);
     if router {
         for q in n.quagga.iter().filter(|q| q.terminal) {
