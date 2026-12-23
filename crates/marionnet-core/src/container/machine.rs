@@ -50,8 +50,10 @@ const OWNER_LABEL: &str = "org.marionnet.owner";
 /// How long a machine may take to shut down before it is killed (Marionnet's own limit, for
 /// any machine, is `uml::UML_HIERARCHY_KILL_DEADLINE`).
 const STOP_DEADLINE: Duration = Duration::from_secs(65);
-/// How long the network cards may take to appear in the container.
-const PLUG_DEADLINE: Duration = Duration::from_secs(10);
+/// How long the network cards may take to appear in the container: far more than they need, for
+/// a computer that is slow, or busy with many machines that start together. A plug that cannot
+/// work ends by itself, at once.
+const PLUG_DEADLINE: Duration = Duration::from_secs(60);
 
 // ---- the command line ----------------------------------------------------------------------
 
@@ -435,6 +437,9 @@ struct Machine {
     pid: i32,
     /// A handle on that very process, never on a later one with the same number.
     pidfd: Option<Arc<OwnedFd>>,
+    /// Our end of the pipe where its init waits for the network cards: open as long as the
+    /// machine lives, since a reader that comes late to a pipe without a writer waits for ever.
+    go: Option<File>,
     plugs: Vec<Child>,
     suspended: bool,
     /// How much of the boot's log went to Marionnet's console journal.
@@ -480,6 +485,7 @@ impl Machine {
             upper: None,
             pid: 0,
             pidfd: None,
+            go: None,
             plugs: vec![],
             suspended: false,
             journalled: 0,
@@ -780,14 +786,7 @@ impl Machine {
         self.plug()?;
         self.log(&format!("{} network cards plugged", self.cards.len()));
         go.write_all(b"go\n").map_err(|e| e.to_string())?;
-        // its end is kept open until the machine has read it
-        std::thread::spawn(move || {
-            let t0 = Instant::now();
-            while plugged.exists() && t0.elapsed() < Duration::from_secs(60) {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            drop(go);
-        });
+        self.go = Some(go);
         Ok(())
     }
 

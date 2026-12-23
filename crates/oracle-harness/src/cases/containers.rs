@@ -990,6 +990,68 @@ fn c_09(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+/// In place of `vde_plug2tap`: it stops the machine, then takes longer than a computer in good
+/// health for everything.
+const LATE_PLUG: &str = r#"#!/bin/bash
+control=$(tr '\0' '\n' < /proc/$PPID/cmdline | sed -n 's/^control=//p')
+kill -STOP "$(cat "$control/pid")"
+sleep 12
+exec vde_plug2tap "$@"
+"#;
+
+// C-10 — a computer that is very slow, or busy with many machines that start together: the
+// network cards of a machine take seconds to come, and the machine comes to them more than a
+// minute later. It starts all the same.
+fn c_10(ctx: &mut Ctx) -> R {
+    let programs = ctx.env.scratch.join("late-programs");
+    std::fs::create_dir_all(&programs)?;
+    for own in ["vde_switch", "wirefilter"] {
+        let real = sh(&format!("command -v {own}"))?;
+        let _ = std::os::unix::fs::symlink(real.trim(), programs.join(own));
+    }
+    let plug = programs.join("vde_plug2tap");
+    std::fs::write(&plug, LATE_PLUG)?;
+    sh(&format!("chmod 755 '{}'", plug.display()))?;
+    let mut o = LaunchOpts::default();
+    let prefix = format!("{}/", programs.display());
+    o.extra_env.push(("MARIONNET_VDE_PREFIX".into(), prefix));
+    let s = ctx.launch(&o)?;
+    let mut f = Facts::default();
+    new_project(&s, "late.mar")?;
+    play(
+        &s,
+        &format!("add machine m1 {BASE}\nifconfig-set m1 eth0 ipv4-address 10.0.0.1/24"),
+    )?;
+    s.ok("start m1")?;
+    s.ok("wait m1 --state=on --timeout=60")?;
+    let (_, control) = process_of(&s, "m1")?;
+    let of_its_own = |file: &str| {
+        std::fs::read_to_string(Path::new(&control).join(file)).map_err(|e| {
+            format!(
+                "{file}: {e}; {}",
+                s.ctl("notifications").map_or_else(|e| e, |r| r.raw)
+            )
+        })
+    };
+    f.holds(
+        "network cards that take twelve seconds to come",
+        soon(40, || {
+            of_its_own("log").and_then(|l| that(l.contains("network cards plugged"), l))
+        }),
+    );
+    std::thread::sleep(Duration::from_secs(65));
+    f.holds(
+        "a machine that comes to them a minute later",
+        of_its_own("pid")
+            .and_then(|p| text(sh(&format!("kill -CONT {}", p.trim()))))
+            .and_then(|_| {
+                let it_has = "ip -o addr show dev eth0 | grep 10.0.0.1/24";
+                soon(2, || inside(&s, "m1", it_has))
+            }),
+    );
+    f.tell(ctx)
+}
+
 const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
 
 const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
@@ -1048,5 +1110,10 @@ pub static CASES: &[Case] = &[
         "C-09",
         "what a machine leaves in its shared folder and in its disk, and what it must not know",
         c_09,
+    ),
+    case(
+        "C-10",
+        "a very slow computer: the network cards, and the machine, take their time",
+        c_10,
     ),
 ];
