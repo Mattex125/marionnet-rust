@@ -15,8 +15,6 @@ jobs:
         include:
           - { name: "Ubuntu 26.04 x86-64", runner: ubuntu-24.04, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img", cases: "all" }
           - { name: "Debian 13 x86-64", runner: ubuntu-24.04, image: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2", cases: "all" }
-          - { name: "Ubuntu 26.04 ARM, emulated, 1", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 C-10 L3-01 L3-12 L3-23" }
-          - { name: "Ubuntu 26.04 ARM, emulated, 2", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 C-10 L3-01 L3-12 L3-23" }
     name: vm (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120

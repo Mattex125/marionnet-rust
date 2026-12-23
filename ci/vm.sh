@@ -44,7 +44,8 @@ if [[ $(uname -m) == aarch64 ]]; then
     -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd "${common[@]}"
 else
   sudo chmod 666 /dev/kvm
-  qemu-system-x86_64 -machine q35 -cpu host -accel kvm "${common[@]}"
+  # a PC, whatever processor this runner has: the new image's kernel does not run where AMX is
+  qemu-system-x86_64 -machine q35 -cpu host,-amx-tile,-amx-int8,-amx-bf16 -accel kvm "${common[@]}"
 fi
 o=(-i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ServerAliveInterval=20)
 vm() { ssh "${o[@]}" -p 2222 mrn@127.0.0.1 "$@"; }
