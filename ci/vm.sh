@@ -3,7 +3,22 @@
 # user's session), Marionnet installed in it with the README's command, then the suite's cases
 set -euo pipefail
 url=$1; shift
-say() { echo; echo "=== [$(date +%T)] $*"; }
+step=start
+say() { step=$*; echo; echo "=== [$(date +%T)] $*"; }
+exec > >(tee vm-all.log) 2>&1
+base=$PWD
+# where it stopped and its last lines, on the page of the run
+the_end() {
+  local rc=$?
+  trap - EXIT; set +e
+  tail -5 "$base/vm/console.log" | cut -c1-200
+  if ((rc)); then
+    sleep 1
+    echo "::error title=stopped with $rc at $(sed 's/%/%25/g; s/:/%3A/g; s/,/%2C/g' <<<"$step")::$(grep -v '^[A-Za-z0-9+/=]\{100,\}$' "$base/vm-all.log" | tail -45 | cut -c1-300 | sed 's/%/%25/g; s/\r//g' | sed ':a;N;$!ba;s/\n/%0A/g')"
+  fi
+  exit $rc
+}
+trap the_end EXIT
 sudo ci/apt-install.sh --no-install-recommends qemu-system-arm qemu-system-x86 qemu-efi-aarch64 qemu-utils cloud-image-utils ipxe-qemu >/dev/null
 mkdir -p vm && cd vm
 say "the image $url"
@@ -33,7 +48,6 @@ else
 fi
 o=(-i key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ServerAliveInterval=20)
 vm() { ssh "${o[@]}" -p 2222 mrn@127.0.0.1 "$@"; }
-trap 'tail -5 console.log | cut -c1-200' EXIT
 t0=$SECONDS
 until vm -o ConnectTimeout=10 true 2>/dev/null; do
   ((SECONDS - t0 < 900)) || { echo "no ssh after 15 minutes" >&2; tail -40 console.log; exit 1; }
@@ -85,8 +99,7 @@ if (($#)); then
   vm "sudo apt-get -qq install -y git >/dev/null 2>&1; cd src && sudo ci/setup-containers.sh bin/marionnet-rs_*.deb && sudo BIN_DIR=\$PWD/bin INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container ${filters[*]}" 2>&1 | tee suite.log || rc=$?
   # the outcome, on the page of the run
   vm "cd src && sudo tar -c results" | tar -x -C ..
-  cd ..
-  echo "::notice title=$(uname -m), cases::$(grep -hE '^(PASS|FAIL|SKIP|DIVERGED) ' vm/suite.log | cut -c1-300 | sed 's/%/%25/g' | paste -sd'|' | sed 's/|/%0A/g')"
-  bash ci/say-failures.sh
+  echo "::notice title=$(uname -m), cases::$(grep -hE '^(PASS|FAIL|SKIP|DIVERGED) ' suite.log | cut -c1-300 | sed 's/%/%25/g' | paste -sd'|' | sed 's/|/%0A/g')"
+  (cd .. && bash ci/say-failures.sh)
   exit $rc
 fi

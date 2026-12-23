@@ -13,9 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "ARM, emulated, L3-23", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "L3-23" }
-          - { name: "ARM, emulated, L3-12 L3-23", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "L3-12 L3-23" }
-          - { name: "ARM, emulated, as before", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 L3-01 L3-12 L3-23" }
+          - { name: "Ubuntu 26.04 ARM, emulated, 1", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 L3-01 L3-12 L3-23" }
+          - { name: "Ubuntu 26.04 ARM, emulated, 2", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 L3-01 L3-12 L3-23" }
+          - { name: "Ubuntu 26.04 ARM, emulated, 3", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 L3-01 L3-12 L3-23" }
     name: vm (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -34,4 +34,4 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           packaging/deb/build-deb.sh "$version" bin
       - name: A whole computer
-        run: CASES_ONLY=yes bash ci/vm.sh "${{ matrix.image }}" ${{ matrix.cases }}
+        run: bash ci/vm.sh "${{ matrix.image }}" ${{ matrix.cases }}
