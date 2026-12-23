@@ -244,6 +244,9 @@ impl Session {
             std::process::id(),
             SEQ.fetch_add(1, Ordering::SeqCst)
         );
+        let mut started = env.sessions.lock().unwrap_or_else(|p| p.into_inner());
+        started.push(id.clone());
+        drop(started);
         let dir = env.scratch.join(&id);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&env.scratch).map_err(|e| e.to_string())?;
@@ -550,19 +553,6 @@ impl Session {
         self.teardown();
     }
 
-    /// Kill the processes of this session that `which` selects; how many they were.
-    fn kill_marked(&self, which: impl Fn(u32) -> bool) -> usize {
-        let marked = processes_with_marker(&self.id);
-        let chosen: Vec<u32> = marked.iter().map(|m| m.0).filter(|p| which(*p)).collect();
-        for p in &chosen {
-            unsafe {
-                libc::kill(*p as i32, libc::SIGCONT);
-                libc::kill(*p as i32, libc::SIGKILL);
-            }
-        }
-        chosen.len()
-    }
-
     fn teardown(&mut self) {
         unsafe {
             libc::kill(-(self.pid as i32), libc::SIGKILL);
@@ -581,11 +571,11 @@ impl Session {
         };
         let t0 = Instant::now();
         while guarded() && t0.elapsed() < Duration::from_secs(300) {
-            self.kill_marked(|p| !is_guard(p));
+            cut_off(&self.id);
             std::thread::sleep(Duration::from_millis(100));
         }
         for _ in 0..3 {
-            if self.kill_marked(|_| true) == 0 {
+            if kill_marked(&self.id, |_| true) == 0 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(200));
@@ -632,6 +622,24 @@ impl Drop for Session {
             self.quit();
         }
     }
+}
+
+/// Kill the processes of session `id` that `which` selects; how many they were.
+fn kill_marked(id: &str, which: impl Fn(u32) -> bool) -> usize {
+    let marked = processes_with_marker(id);
+    let chosen: Vec<u32> = marked.iter().map(|m| m.0).filter(|p| which(*p)).collect();
+    for p in &chosen {
+        unsafe {
+            libc::kill(*p as i32, libc::SIGCONT);
+            libc::kill(*p as i32, libc::SIGKILL);
+        }
+    }
+    chosen.len()
+}
+
+/// Kill the processes of session `id`, but for those that remove its containers.
+pub fn cut_off(id: &str) {
+    kill_marked(id, |p| !is_guard(p));
 }
 
 pub fn pid_alive(pid: u32) -> bool {
