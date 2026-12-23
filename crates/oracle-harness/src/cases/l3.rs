@@ -29,8 +29,10 @@ fn l3_session_with(ctx: &Ctx, o: LaunchOpts) -> Result<Session, Fault> {
     ctx.launch(&o)
 }
 
-/// Run a command in a guest; (exit status, output).
+/// Run a command in a guest; (exit status, output). It has `timeout` seconds, and never less
+/// than a minute: a slow computer is not a failure.
 fn exec(s: &Session, vm: &str, cmd: &str, timeout: u32) -> Result<(i64, String), Fault> {
+    let timeout = timeout.max(60);
     let r = s.ctl(&format!("exec {vm} {cmd} --timeout={timeout}"))?;
     if !r.ok() {
         return fail(format!("exec {vm} `{cmd}` refused: {}", r.raw));
@@ -74,7 +76,9 @@ pub(super) fn boot(s: &Session, names: &[&str], guests: &[&str]) -> R {
     let t0 = Instant::now();
     for g in guests {
         loop {
-            if let Ok(r) = s.ctl(&format!("exec {g} true --timeout=10")) {
+            // (a question given up is answered all the same, before the next one: on a slow
+            // computer, always too late)
+            if let Ok(r) = s.ctl(&format!("exec {g} true --timeout=60")) {
                 if r.ok() && r.json["status"] == 0 {
                     break;
                 }
