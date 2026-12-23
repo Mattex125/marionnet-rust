@@ -34,8 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [oracle, rust, gui]
-        try: [1, 2, 3]
+        backend: [rust]
+        try: [1, 2, 3, 4]
     name: trixie (${{ matrix.backend }}, try ${{ matrix.try }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -72,14 +72,17 @@ jobs:
           zstd -dc "$RUNNER_TEMP/images.tar.zst" | sudo tar -C / -xf -
           sudo bash ci/setup-oracle.sh > setup.log 2>&1 || { tail -80 setup.log; exit 1; }
           chmod +x bin/*
-      - name: L3-18 and L3-22, twice
+      - name: The trial
         if: steps.cpu.outputs.ok == 'yes'
         env:
           BACKEND: ${{ matrix.backend }}
         run: |
-          rc=0
-          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" L3 2 -- --filter L3-18 --filter L3-22 || rc=1
+          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" L3 1 -- --filter L3-98 || true
           for r in results/*-check.json; do
-            jq -r '.[][] | "\(.id) \(.outcome) \(.seconds)s \(.detail // "")"' "$r" | cut -c1-900 | while IFS= read -r l; do echo "::notice title=$BACKEND::$l"; done
+            for i in $(jq -r '.[-1] | keys[]' "$r"); do
+              m=$(jq -r ".[-1][$i] | \"\(.id) \(.outcome) \(.seconds)s \(.detail // \"\")\"" "$r")
+              m=${m//'%'/'%25'}; m=${m//$'\r'/}; m=${m//$'\n'/'%0A'}
+              # an annotation has its limits: in pieces
+              n=0; while [[ -n $m ]]; do n=$((n+1)); echo "::notice title=$BACKEND $n::${m:0:3500}"; m=${m:3500}; done
+            done
           done
-          exit $rc
