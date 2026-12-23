@@ -172,8 +172,9 @@ Continuous integration (`.github/workflows/`):
     reports, never blocks);
 - `packages.yml`: the packages, installed and checked in fresh containers (see Releasing).
 
-Every job calls a script of `ci/`, and `scripts/compat-local.sh` runs the same scripts on a
-developer's machine, with the same report in `results/`:
+Every job calls a script of `ci/`. A red job of `compat.yml` says on the page of its run which
+cases failed and why, a green one which cases it could not play. `scripts/compat-local.sh` runs
+the same scripts on a developer's machine, with the same report in `results/`:
 
 ```bash
 scripts/compat-local.sh --setup                      # once: build the original, fetch the images
@@ -209,8 +210,8 @@ Outcomes: `PASS`, `DIVERGED` (a difference declared in `divergences.toml`, allow
 non-contract cases, and on the routes and pings of K3/K4), `FAIL`, `SKIP`.
 
 On hosts whose CPU has AMX (Intel Sapphire Rapids and later), the published x86_64 UML kernel
-cannot run guests; the i386 guest images cover the L3 topologies, and the one case that needs
-the x86_64 image is reported as SKIP with the reason.
+cannot run guests; the i386 guest images cover the L3 topologies, and the cases that need the
+x86_64 image (L3-18, L3-22, K4) are reported as SKIP with the reason.
 
 ## Releasing
 

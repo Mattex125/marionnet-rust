@@ -121,6 +121,9 @@ jobs:
           eval "$(sed 's/^/export /' <<<"$kvars")"
           sudo env "PATH=$PATH" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" MRN_KATHARA_LABS="$MRN_KATHARA_LABS" \
             bash ci/suite.sh rust K1,K2
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
 
   build:
     needs: plan
@@ -306,6 +309,9 @@ jobs:
           expected=""; [[ $LEVEL != L3 ]] || ! grep -q ' amx_tile' /proc/cpuinfo || expected="L3-18 L3-22"
           bash ci/no-silent-skip.sh $expected || rc=1
           exit $rc
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
       - name: The original's own differences, as a warning
         if: matrix.backend == 'oracle' && steps.suite.outcome == 'failure'
         env:
@@ -420,6 +426,9 @@ jobs:
             bash ci/no-silent-skip.sh $expected || rc=1
           fi
           exit $rc
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -463,6 +472,9 @@ jobs:
           # C-08 wants the original's guests too, which an ARM computer cannot run
           expected=C-08; [[ $(uname -m) != x86_64 ]] || expected=""
           bash ci/no-silent-skip.sh $expected
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -512,6 +524,9 @@ jobs:
             MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh rust K3,K4 1 -- --guests container \
             $(printf -- '--filter %s ' $FILTER)
           bash ci/no-silent-skip.sh
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
