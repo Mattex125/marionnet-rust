@@ -11,9 +11,9 @@
 #               (K3,K4 on request: Kathará's labs live, about 4 minutes each; Docker)
 #   --repeat    rounds of each (default 1; the CI plays L3 twice)
 #
-# Needs: Linux x86_64, root (sudo), /dev/net/tun, about 15 GB free; for L3-18 a CPU without
-# AMX; for K1 to K4 Python 3.12+ (Kathará is installed in a venv under ~/.cache/marionnet-ci),
-# and for K3 and K4 a Docker daemon.
+# Needs: Linux x86_64, root (sudo), /dev/net/tun, about 15 GB free; for L3-18, L3-22 and K4 a
+# CPU without AMX; for K1 to K4 Python 3.12+ (Kathará is installed in a venv under
+# ~/.cache/marionnet-ci), and for K3 and K4 a Docker daemon.
 # Without --setup, the cases that need the original or the images report SKIP with the reason.
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later

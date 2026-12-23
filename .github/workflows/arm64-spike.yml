@@ -7,18 +7,11 @@ permissions:
 concurrency:
   group: trial-${{ github.sha }}
   cancel-in-progress: false
+env:
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: "4"
 jobs:
-  vm:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: "Ubuntu 26.04 x86-64", runner: ubuntu-24.04, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img", cases: "all" }
-          - { name: "Debian 13 x86-64", runner: ubuntu-24.04, image: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2", cases: "all" }
-          - { name: "Ubuntu 26.04 ARM, emulated", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 L3-01 L3-12" }
-    name: vm (${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+  build:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
@@ -27,11 +20,66 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev >/dev/null
       - run: cargo build --release
-      - name: The package
-        run: |
+      - run: |
           mkdir bin
           cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,marionnet-container,mrn-suite,mrn-spy,mrn-fake-uml} bin/
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          packaging/deb/build-deb.sh "$version" bin
-      - name: A whole computer
-        run: PAGES="${{ matrix.pages }}" bash ci/vm.sh "${{ matrix.image }}" ${{ matrix.cases }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin
+          path: bin/
+          retention-days: 3
+  # the cases of the newer Debian only, as many times as it takes to find a CPU that it starts on
+  trixie:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [oracle, rust, gui]
+        try: [1, 2, 3]
+    name: trixie (${{ matrix.backend }}, try ${{ matrix.try }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - id: cpu
+        run: |
+          grep -m1 "model name" /proc/cpuinfo
+          if grep -q ' amx_tile' /proc/cpuinfo; then echo "::notice title=Not here::a CPU with AMX"; else echo "ok=yes" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v7
+        if: steps.cpu.outputs.ok == 'yes'
+      - uses: actions/download-artifact@v8
+        if: steps.cpu.outputs.ok == 'yes'
+        with:
+          name: bin
+          path: bin
+      - uses: actions/cache/restore@v6
+        if: steps.cpu.outputs.ok == 'yes'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/oracle.tar.zst
+          key: oracle-pinned-${{ hashFiles('oracle/setup-native.sh', 'oracle/opam-switch.lock') }}
+      - uses: actions/cache/restore@v6
+        if: steps.cpu.outputs.ok == 'yes'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/images.tar.zst
+          key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
+      - name: The original, its gates and the run user
+        if: steps.cpu.outputs.ok == 'yes'
+        run: |
+          bash ci/ensure-tarball.sh oracle
+          bash ci/ensure-tarball.sh images
+          zstd -dc "$RUNNER_TEMP/oracle.tar.zst" | sudo tar -C / -xf -
+          zstd -dc "$RUNNER_TEMP/images.tar.zst" | sudo tar -C / -xf -
+          sudo bash ci/setup-oracle.sh > setup.log 2>&1 || { tail -80 setup.log; exit 1; }
+          chmod +x bin/*
+      - name: L3-18 and L3-22, twice
+        if: steps.cpu.outputs.ok == 'yes'
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          rc=0
+          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" L3 2 -- --filter L3-18 --filter L3-22 || rc=1
+          for r in results/*-check.json; do
+            jq -r '.[][] | "\(.id) \(.outcome) \(.seconds)s \(.detail // "")"' "$r" | cut -c1-900 | while IFS= read -r l; do echo "::notice title=$BACKEND::$l"; done
+          done
+          exit $rc

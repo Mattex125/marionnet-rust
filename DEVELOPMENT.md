@@ -183,9 +183,9 @@ scripts/compat-local.sh --levels K1,K2 --backends rust
 
 It needs Linux x86_64, sudo, `/dev/net/tun`, about 15 GB free, Python 3.12+ for K1 to K4 and a
 Docker daemon for K3 and K4 (Kathará goes into a venv under `~/.cache/marionnet-ci`), and a CPU
-without AMX for L3-18. With containers for guests, on ARM too, it is two commands, on a computer
-that can be thrown away (a virtual machine: the first changes its system, installs the package,
-and creates the user `mrn` with its images):
+without AMX for L3-18, L3-22 and K4. With containers for guests, on ARM too, it is two commands,
+on a computer that can be thrown away (a virtual machine: the first changes its system, installs
+the package, and creates the user `mrn` with its images):
 
 ```bash
 sudo ci/setup-containers.sh dist/marionnet-rs_*.deb

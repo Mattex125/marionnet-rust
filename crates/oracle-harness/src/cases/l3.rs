@@ -8,8 +8,8 @@
 // never parallelizes L3): they share the host network, the eth42 address plan and NET_ADMIN.
 //
 // Guest images: the i386 images (debian-wheezy, guignol machine and router, kernel
-// linux-6.12.95-i386). The x86_64 trixie image is exercised by L3-18, which needs a host
-// without AMX (see Need::Uml64). With `--guests container` the same cases are played with
+// linux-6.12.95-i386). The x86_64 trixie image is exercised by L3-18 and L3-22, which need a
+// host without AMX (see Need::Uml64). With `--guests container` the same cases are played with
 // Kathará's images in their place (Session::for_its_guests), on any processor.
 
 use super::common::*;
@@ -667,6 +667,17 @@ fn ping6(s: &Session, vm: &str, target: &str, tries: u32) -> Result<Option<u32>,
     Ok(None)
 }
 
+/// A card with an IPv6 address and no IPv4 one, in `vm`, whose IPv6 gateway is `peer`.
+fn ipv6_alone(s: &Session, vm: &str, peer: &str) -> Result<Value, Fault> {
+    let (_, link) = exec(s, vm, "ip link show dev eth0", 10)?;
+    let (_, route) = exec(s, vm, "ip -6 route show", 10)?;
+    Ok(json!({
+        "interface_up": link.contains(",UP"),
+        "default_route": route.contains(&format!("default via {peer}")),
+        "ping6": ping6(s, vm, peer, 2)?.is_some()
+    }))
+}
+
 // L3-12 — IPv6 address and gateway, MTU and MAC from ifconfig-set. A second pair is given
 // IPv6 only: on the original's wheezy image the interface stays DOWN (quirk Q-19), which the
 // port does not keep (divergences.toml).
@@ -706,17 +717,11 @@ fn l3_12(ctx: &mut Ctx) -> R {
         "IPv6 default route missing:\n{route}"
     );
     ensure!(got > 0, "ping6 failed:\n{p6}");
-    let (_, link3) = exec(&s, "m3", "ip link show dev eth0", 10)?;
-    let (_, route3) = exec(&s, "m3", "ip -6 route show", 10)?;
-    let v6only = json!({
-        "interface_up": link3.contains(",UP"),
-        "default_route": route3.contains("default via fc00:2::4"),
-        "ping6": ping6(&s, "m3", "fc00:2::4", 2)?.is_some()
-    });
+    let v6only = ipv6_alone(&s, "m3", "fc00:2::4")?;
     ensure!(
         matches!(ctx.backend, Backend::Oracle)
             || v6only == json!({"interface_up": true, "default_route": true, "ping6": true}),
-        "an interface with an IPv6 address only does not work: {v6only}\n{link3}\n{route3}"
+        "an interface with an IPv6 address only does not work: {v6only}"
     );
     ctx.golden("verdicts", &json!({
         "dual_stack": {"address": true, "mtu": true, "mac": true, "default_route": true, "ping6": true}
@@ -979,18 +984,32 @@ fn l3_17(ctx: &mut Ctx) -> R {
     )
 }
 
-// L3-18 — the x86_64 trixie image boots and talks (needs a host without AMX).
+// L3-18 — the x86_64 trixie image, the one of a new machine, boots and talks: a pair with IPv4,
+// another with IPv6 only (needs a host without AMX).
 fn l3_18(ctx: &mut Ctx) -> R {
+    if ctx.env.containers.is_some() && !kernel_has_ipv6() {
+        return skip(NO_IPV6);
+    }
     let s = l3_session(ctx)?;
     new_project(&s, "trixie.mar")?;
-    play(&s, "add machine m1\nadd machine m2\nconnect c1 m1:eth0 m2:eth0 --crossover\nifconfig-set m1 eth0 ipv4-address 10.0.0.1/24\nifconfig-set m2 eth0 ipv4-address 10.0.0.2/24")?;
-    boot(&s, &["m1", "m2"], &["m1", "m2"])?;
+    play(
+        &s,
+        "add machine m1\nadd machine m2\nconnect c1 m1:eth0 m2:eth0 --crossover\n\
+         ifconfig-set m1 eth0 ipv4-address 10.0.0.1/24\nifconfig-set m2 eth0 ipv4-address 10.0.0.2/24\n\
+         add machine m3\nadd machine m4\nconnect c2 m3:eth0 m4:eth0 --crossover\n\
+         ifconfig-set m3 eth0 ipv6-address 2001:db8:1::3/64\nifconfig-set m4 eth0 ipv6-address 2001:db8:1::4/64\n\
+         ifconfig-set m3 eth0 ipv6-gateway 2001:db8:1::4",
+    )?;
+    boot(&s, &["m1", "m2", "m3", "m4"], &["m1", "m2", "m3", "m4"])?;
     ensure!(
         reachable(&s, "m1", "10.0.0.2")?,
         "trixie guests cannot talk"
     );
-    ctx.golden("verdicts", &json!({"trixie_pair_reachable": true}))?;
-    Ok(())
+    let v6only = ipv6_alone(&s, "m3", "2001:db8:1::4")?;
+    ctx.golden(
+        "verdicts",
+        &json!({"trixie_pair_reachable": true, "ipv6_only": v6only}),
+    )
 }
 
 // L3-19 — what a machine writes until the end is in the saved project: closing it waits for a
@@ -1190,6 +1209,17 @@ impl Drop for Uplink {
 // goes out, by IPv4 and by IPv6, through the translations. The Internet is ours: a runner of the
 // CI has no IPv6 of its own, and nothing is asked of the network of this computer.
 fn l3_21(ctx: &mut Ctx) -> R {
+    out_by_ipv6(ctx, WHEEZY)
+}
+
+// L3-22 — the same with the image of a new machine, trixie, where systemd-networkd sees to it
+// (needs a host without AMX).
+fn l3_22(ctx: &mut Ctx) -> R {
+    out_by_ipv6(ctx, "")
+}
+
+/// A guest of the distribution `image` behind a NAT bridge with IPv6.
+fn out_by_ipv6(ctx: &mut Ctx, image: &str) -> R {
     if !kernel_has_ipv6() {
         return skip(NO_IPV6);
     }
@@ -1206,7 +1236,7 @@ fn l3_21(ctx: &mut Ctx) -> R {
     play(&s, &format!(
         "add nat_bridge nb1\nset nb1 network_address 192.168.214.0\nset nb1 ipv6_address fd00:192:168:214::1/64\n\
          set nb1 ipv6_enabled true\nset nb1 radvd_enabled true\n\
-         add machine m1 {WHEEZY}\nconnect c1 m1:eth0 nb1:port1"
+         add machine m1 {image}\nconnect c1 m1:eth0 nb1:port1"
     ))?;
     // each step of the gate is a `sudo` of its own: long, on a slow computer
     s.ok("start nb1")?;
@@ -1214,7 +1244,8 @@ fn l3_21(ctx: &mut Ctx) -> R {
     let while_on = u.forwarding()?;
     boot(&s, &["m1"], &["m1"])?;
     // the lease puts the interface up; the rest is the kernel's own work
-    exec(&s, "m1", "sh -c 'dhclient -1 eth0 >/dev/null 2>&1'", 60)?;
+    let lease = "pidof systemd-networkd || dhclient -1 eth0";
+    exec(&s, "m1", &format!("sh -c '{lease} >/dev/null 2>&1'"), 60)?;
     let (mut addr, mut route) = (String::new(), String::new());
     let numbered = wait_until(Duration::from_secs(40), || {
         let ask = |cmd: &str| exec(&s, "m1", cmd, 10).map(|(_, out)| out);
@@ -1403,7 +1434,7 @@ pub static CASES: &[Case] = &[
     Case {
         id: "L3-18",
         level: Level::L3,
-        title: "x86_64 trixie image boots and talks",
+        title: "x86_64 trixie image boots and talks, by IPv4 and by IPv6",
         needs: &[Need::Images, Need::NetAdmin, Need::Uml64],
         timeout: Duration::from_secs(600),
         run: l3_18,
@@ -1431,6 +1462,14 @@ pub static CASES: &[Case] = &[
         needs: IMG,
         timeout: Duration::from_secs(1800),
         run: l3_21,
+    },
+    Case {
+        id: "L3-22",
+        level: Level::L3,
+        title: "NAT bridge with IPv6: the same with the image of a new machine",
+        needs: &[Need::Images, Need::NetAdmin, Need::Uml64],
+        timeout: Duration::from_secs(1800),
+        run: l3_22,
     },
 ];
 

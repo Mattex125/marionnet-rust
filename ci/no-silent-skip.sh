@@ -11,4 +11,6 @@ if [[ $skipped != "$expected" ]]; then
   echo "::error::skipped: ${skipped:-nothing}; expected: ${expected:-nothing}"
   exit 1
 fi
+# said on the page of the run too: nobody opens the log of a green job
+[[ -z $skipped ]] || echo "::notice title=Not played here, as expected::$skipped"
 echo "skipped, as expected: ${skipped:-nothing}"
