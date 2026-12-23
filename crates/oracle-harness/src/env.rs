@@ -7,6 +7,7 @@
 
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 fn var(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|s| !s.is_empty())
@@ -37,6 +38,9 @@ pub struct Env {
     /// account that has them, Podman's images and the files that name them
     /// (`marionnet images fetch --containers`, run by the run user).
     pub containers: Option<PathBuf>,
+    /// The replies that the sessions of the original sent twice (`ctl::Client`): each case has
+    /// its own list, and says them in its result.
+    pub copies: Arc<Mutex<Vec<String>>>,
 }
 
 /// The home directory of an account.
@@ -104,6 +108,7 @@ impl Env {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/opt/oracle/src")),
             containers: None,
+            copies: Arc::default(),
         }
     }
 

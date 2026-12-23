@@ -62,7 +62,10 @@ port and the GUI do against those goldens, and the interoperability cases, which
 original live. One tolerance for the original's own behaviour under load, never for the
 port's: when its GTK thread is slow to answer, or it leaves a request without a reply while its
 process runs on (a lock its garbage collector takes twice; seen four times in all the runs so
-far), the case is played once more, from the start.
+far), the case is played once more, from the start. And a reply that the original sends twice is
+read once: it copies itself at each connection to the port it keeps for the X clients of its
+guests, another original that starts tries that port, and the copy, as it ends, writes again
+what it found on its way out (seen twice). The case says so in its result.
 
 A feature the original lacks, with no other reference either, would be tested by a **native**
 case, whose expected results are recorded from the port (`mrn-suite record --backend rust
