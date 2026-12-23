@@ -33,6 +33,12 @@ machine that could not start (without Podman, or with a kernel that this compute
 text, and what a project loses when it is opened, because an image is not installed, is said in a
 dialog, before you save it.
 
+**IPv6 everywhere.** Between machines, across routers (static routes, RIPng, OSPFv3), out to the
+Internet through a NAT bridge, and in Kathará's own IPv6 lab, with both kinds of machines. A Debian
+machine of the original's that had only an IPv6 address was cut off, in the original too: now it
+works. The drawing shows the IPv6 addresses beside the others. And where your computer has no IPv6,
+so that a bridge or a container cannot have it, Marionnet says so.
+
 **Repaired too.** *Restart Now*, after a change to a running machine's address, restarts it. A
 project is not copied elsewhere while it runs, nor a running machine's disk exported, as in the
 original: the copy would have been half written. Where an old Marionnet was installed, a new
@@ -48,7 +54,7 @@ stranger's program; the machines that are containers see that folder only.
 
 **Tested as before, on both processors.** The suite that compares marionnet-rs with the original
 Marionnet and with Kathará now also runs on ARM computers, with the package installed: the same
-networks, the same verdicts, and 29 labs started in Kathará and in marionnet-rs with no
+networks, the same verdicts, and 30 labs started in Kathará and in marionnet-rs with no
 difference to declare
 ([COMPATIBILITY.md](https://github.com/Mattex125/marionnet-rust/blob/main/COMPATIBILITY.md)).
 It was tried in a whole ARM virtual machine too, but not on a real Mac: if you try it there, an
