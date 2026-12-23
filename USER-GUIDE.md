@@ -97,7 +97,9 @@ Selecting one component or one cable opens the panel on the right:
   scripts**, edited with highlighting and a menu of ready-made snippets (enable forwarding,
   routes, addresses, NAT, services, RIP and OSPF lines…).
 - **Interfaces**: the MAC address, MTU, IPv4 and IPv6 addresses and gateways of each port
-  (an address with the length of its network: `192.168.1.10/24`, `2001:db8:1::10/64`).
+  (an address with the length of its network: `192.168.1.10/24`, `2001:db8:1::10/64`). A port
+  without an address starts down: in the machine's console, `dhclient eth0` asks for one, where
+  there is a DHCP service (the *world gateway* and the *NAT bridge* have their own).
 - **Link Quality**: loss, duplication, flipped bits and delays, per port and direction (per
   direction for a cable).
 - **Journals** of a machine or router (boot, startup script, console, commands…), and
@@ -117,11 +119,18 @@ keeps its first one). **Documents** are files kept in the project: import, open,
 
 A port can have an IPv4 address, an IPv6 one, or both; a machine can also give them to itself,
 in its console or in its startup script (`ip -6 …`, `radvd`). Routers forward both, and the
-Quagga services of a router include RIPng and OSPFv3. Two things depend on your computer:
+Quagga services of a router include RIPng and OSPFv3.
+
+An address is written with the length of its network, `2001:db8:1::10/64`, a gateway without. What
+no machine would take (a `::` forgotten, no length, an MTU under 1280) is said over the fields of
+its port, and again when the machine starts.
+
+Two things depend on your computer:
 
 - **Out of the virtual network** IPv6 goes through a *NAT bridge*, with **IPv6** turned on in its
-  properties: it announces a private network, and the machines number themselves from it. It works
-  only where your computer has IPv6 itself, with a way to the Internet: elsewhere the fields are
+  properties: it announces a private network, and a machine numbers itself from it as soon as its
+  card is up (`dhclient eth0`, for an IPv4 address too, or `ip link set eth0 up`). It works only
+  where your computer has IPv6 itself, with a way to the Internet: elsewhere the fields are
   greyed, and a bridge that asks for it starts with IPv4 only, and says so. The *world gateway* is
   IPv4 only, as in the original Marionnet.
 - **In the machines that are containers** IPv6 is that of your computer's kernel. Nearly all have

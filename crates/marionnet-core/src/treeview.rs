@@ -626,23 +626,20 @@ fn number_between(s: &str, lo: f64, hi: f64) -> bool {
     }
 }
 
+/// What a cell of the defects is worth: the number that its column has taken, "5%" included. The
+/// original takes that one too, then does not start the component that has it.
+pub fn defect(s: &str) -> f64 {
+    let whole = ocaml::float_of_string_opt(s);
+    whole.or_else(|| ocaml::Scan::new(s).float()).unwrap_or(0.0)
+}
+
 /// The two `Scanf` shapes of the ifconfig MAC validator: six hexadecimal numbers separated by
-/// colons, and two characters per group.
+/// colons, and two characters (any: the digits may be one) per group.
 pub fn is_valid_mac(s: &str) -> bool {
+    let mut sc = ocaml::Scan::new(s);
+    let mut number = |g: usize| (g == 0 || sc.lit(b':').is_some()) && sc.hex(usize::MAX).is_some();
     let b = s.as_bytes();
-    if b.len() < 17 {
-        return false;
-    }
-    for g in 0..6 {
-        let i = g * 3;
-        if !(b[i].is_ascii_hexdigit() && b[i + 1].is_ascii_hexdigit()) {
-            return false;
-        }
-        if g < 5 && b[i + 2] != b':' {
-            return false;
-        }
-    }
-    true
+    (0..6).all(&mut number) && b.len() >= 17 && (0..5).all(|g| b[g * 3 + 2] == b':')
 }
 
 /// `UnixExtra.date ~dot:" " ()`: the history's timestamp format.
@@ -663,16 +660,9 @@ pub fn defects_edit_side_effects(
     header: &str,
     new_content: &str,
 ) -> (Option<(String, String)>, Option<String>) {
-    let f0 = |s: &str| {
-        if s.is_empty() {
-            0.0
-        } else {
-            ocaml::float_of_string_opt(s).unwrap_or(0.0)
-        }
-    };
     let (adjusted, warning) = if header == MIN_DELAY {
-        let min = f0(new_content);
-        let max = f0(&tv.field(row_id, MAX_DELAY));
+        let min = defect(new_content);
+        let max = defect(&tv.field(row_id, MAX_DELAY));
         if min > max {
             let v = string_of_float(min);
             tv.set_field(row_id, MAX_DELAY, Item::Str(v.clone()));
@@ -681,8 +671,8 @@ pub fn defects_edit_side_effects(
             (None, None)
         }
     } else if header == MAX_DELAY {
-        let max = f0(new_content);
-        let min = f0(&tv.field(row_id, MIN_DELAY));
+        let max = defect(new_content);
+        let min = defect(&tv.field(row_id, MIN_DELAY));
         if min > max {
             let v = string_of_float(max);
             tv.set_field(row_id, MIN_DELAY, Item::Str(v.clone()));
@@ -691,7 +681,7 @@ pub fn defects_edit_side_effects(
             (None, None)
         }
     } else {
-        let w = (header == "Flipped bits %" && f0(new_content) > 1.0)
+        let w = (header == "Flipped bits %" && defect(new_content) > 1.0)
             .then(|| "This value may be too high".to_string());
         (None, w)
     };
@@ -699,12 +689,53 @@ pub fn defects_edit_side_effects(
     let defective = tv
         .find(row_id)
         .map(|r| {
-            r.fields.iter().any(|(k, v)| {
-                (k.ends_with(')') || k.ends_with('%'))
-                    && ocaml::float_of_string_opt(v.as_str()).unwrap_or(0.0) > 0.0
-            })
+            r.fields
+                .iter()
+                .any(|(k, v)| (k.ends_with(')') || k.ends_with('%')) && defect(v.as_str()) > 0.0)
         })
         .unwrap_or(false);
     tv.set_field(row_id, HIGHLIGHT, Item::Check(defective));
     (adjusted, warning)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{defect, is_valid_mac, number_between};
+
+    #[test]
+    fn a_defect_is_worth_what_its_column_has_taken() {
+        for (text, value) in [
+            ("", 0.0),
+            ("12.5", 12.5),
+            ("5%", 5.0),
+            ("5 % ", 5.0),
+            ("1_0.5", 10.5),
+            ("0x10", 16.0),
+            (".5", 0.5),
+        ] {
+            assert!(number_between(text, 0.0, 100.0));
+            assert_eq!(defect(text), value, "{text}");
+        }
+        assert_eq!(defect("bogus"), 0.0);
+    }
+
+    #[test]
+    fn mac_addresses_as_the_original_reads_them() {
+        for s in [
+            "02:04:06:00:00:01",
+            "FF:ff:Aa:00:00:01 x",
+            "2_:04:06:00:00:0g",
+        ] {
+            assert!(is_valid_mac(s), "{s}");
+        }
+        for s in [
+            "",
+            "2:4:6:0:0:1",
+            "02:04:06:00:00:1",
+            "02-04-06-00-00-01",
+            "_2:04:06:00:00:01",
+        ] {
+            assert!(!is_valid_mac(s), "{s}");
+        }
+    }
 }

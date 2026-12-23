@@ -412,7 +412,10 @@ impl Session {
         }
         .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
         let pid = child.id();
-        let client = Client::new(&socket);
+        let client = match backend {
+            Backend::Oracle => Client::of_the_original(&socket, env.copies.clone()),
+            _ => Client::new(&socket),
+        };
         let mut s = Session {
             id,
             dir,

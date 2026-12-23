@@ -198,9 +198,97 @@ pub fn nat_ipv6_of_network_address(network_address: &str) -> Option<String> {
     Some(format!("fd00:{a}:{b}:{c}::1/64"))
 }
 
+/// What is written for the IPv6 of a card and does not give it the address that was meant, one
+/// sentence each (Pango markup). The rules above, which are the original's, take any run of
+/// groups of digits; a guest takes whole addresses only, one without a length as a network of
+/// its own, and none on a card with a small MTU. In each case the machine reaches nobody, and
+/// nothing else says why.
+pub fn ipv6_at_fault(written: &str, gateway: &str, mtu: &str) -> Vec<String> {
+    let fault = |address: &str| match address.parse::<std::net::Ipv6Addr>() {
+        Err(_) => Some("is not a whole address"),
+        Ok(a) if a.is_unspecified() || a.is_loopback() || a.is_multicast() => {
+            Some("cannot be the address of a card")
+        }
+        Ok(_) => None,
+    };
+    let plain = |length: &str| {
+        let n = length.parse::<u8>();
+        n.is_ok_and(|n| n <= 128 && n.to_string() == length)
+    };
+    let shown = crate::host::markup_escape;
+    let (written, gateway, mtu) = (written.trim(), gateway.trim(), mtu.trim());
+    let mut out = vec![];
+    if !written.is_empty() {
+        let text = shown(written);
+        let (address, length) = match written.split_once('/') {
+            Some((a, n)) => (a, Some(n)),
+            None => (written, None),
+        };
+        if let Some(why) = fault(address) {
+            out.push(format!("\"{text}\" {why}: the machine starts without it."));
+        } else if length.is_none() {
+            out.push(format!(
+                "\"{text}\" has no length: the machine takes /128, a network with nobody else in \
+                 it. \"{text}/64\" is the usual one."
+            ));
+        } else if !length.is_some_and(plain) {
+            out.push(format!(
+                "the length in \"{text}\" is not a plain number: the machine may read another one."
+            ));
+        }
+        if mtu.parse::<u32>().is_ok_and(|m| m < 1280) {
+            out.push(format!(
+                "a card with an MTU of {mtu} has no IPv6, which asks for 1280 at least."
+            ));
+        }
+    }
+    if let Some(why) = fault(gateway).filter(|_| !gateway.is_empty()) {
+        let text = shown(gateway);
+        out.push(format!(
+            "the gateway \"{text}\" {why}: the machine starts without it."
+        ));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_ipv6_address_that_a_guest_does_not_take_is_told() {
+        for (address, gateway, mtu) in [
+            ("", "", ""),
+            ("", "", "576"),
+            ("2001:db8:1::10/64", "2001:db8:1::1", "1500"),
+            ("2001:DB8:1:2:3:4:5:6/0", "fe80::1", "1280"),
+            ("fe80::7/128", "", ""),
+        ] {
+            assert!(ipv6_at_fault(address, gateway, mtu).is_empty(), "{address}");
+        }
+        for (address, why) in [
+            // the "::" forgotten; nine groups; what only the original's reader takes for digits
+            ("2001:db8:1:10/64", "is not a whole address"),
+            ("1:2:3:4::5:6:7:8/64", "is not a whole address"),
+            (":::/64", "is not a whole address"),
+            ("1_0::2/64", "is not a whole address"),
+            ("::/0", "cannot be the address of a card"),
+            ("::1/64", "cannot be the address of a card"),
+            ("ff02::1/64", "cannot be the address of a card"),
+            ("2001:db8::1/+64", "is not a plain number"),
+            ("2001:db8::1/064", "is not a plain number"),
+            ("2001:db8::1/64 eth0", "is not a plain number"),
+            ("2001:db8::10", "\"2001:db8::10/64\" is the usual one"),
+        ] {
+            assert!(is_valid_ipv6(address) || is_valid_ipv6_config(address));
+            let told = ipv6_at_fault(address, "", "");
+            assert!(told.len() == 1 && told[0].contains(why), "{told:?}");
+        }
+        let told = ipv6_at_fault("2001:db8:1::10/64", "2001:db8:1:1", "1000");
+        assert!(told[0].starts_with("a card with an MTU of 1000 has no IPv6"));
+        assert!(told[1].starts_with("the gateway \"2001:db8:1:1\" is not a whole"));
+        assert_eq!(told.len(), 2);
+    }
 
     #[test]
     fn ipv4_rules() {
@@ -209,6 +297,10 @@ mod tests {
         assert!(!is_valid_ipv4_config("300.1.1.1/24"));
         assert!(!is_valid_ipv4("bogus"));
         assert!(is_valid_ipv4("1.2.3.4 trailing"));
+        assert_eq!(
+            ipv4_config_of_string("1.2.3.4 /24"),
+            Some(((1, 2, 3, 4), 24))
+        );
         assert!(ipv4_import_is_config("192.168.1.254/24"));
     }
 
@@ -222,6 +314,8 @@ mod tests {
             "fd00::1/64"
         );
         assert!(nat_is_valid_ipv6_address("fd00:1::1/64"));
+        assert!(nat_is_valid_ipv6_address("fd00:1::1 /64"));
+        assert!(is_valid_ipv6("1_50::") && !is_valid_ipv6("1_500::"));
         assert!(!nat_is_valid_ipv6_address("nonsense"));
         assert_eq!(
             nat_ipv6_of_network_address("192.168.150.0").unwrap(),

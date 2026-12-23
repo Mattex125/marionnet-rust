@@ -335,7 +335,9 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
             return res;
         }
     }
-    let env2 = env.clone();
+    let mut env2 = env.clone();
+    env2.copies = Arc::default();
+    let copies = env2.copies.clone();
     let backend = cfg.backend.clone();
     let mode = cfg.mode;
     // a native case's goldens come from the port (contract.rs), and live apart
@@ -391,7 +393,8 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
             res.outcome = "FAIL".into();
             res.detail = format!("timeout after {:?}", case.timeout);
         }
-        Some((r, skipped, g, notes, diverged)) => {
+        Some((r, skipped, g, mut notes, diverged)) => {
+            notes.append(&mut copies.lock().unwrap_or_else(|p| p.into_inner()));
             res.goldens = g;
             match r {
                 Ok(()) if !diverged.is_empty() => {

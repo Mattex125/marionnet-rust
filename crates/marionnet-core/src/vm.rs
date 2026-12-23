@@ -109,6 +109,30 @@ fn tell_of_no_ipv6(st: &mut State, g: &Guest) {
     st.notes.push("warning", title, &body, vec![]);
 }
 
+/// An IPv6 address that the tables take and the guest does not, or that isolates it: said when
+/// the guest starts, once for the same words.
+fn tell_of_ipv6_at_fault(st: &mut State, g: &Guest) {
+    let kind = if g.router { "port" } else { "eth" };
+    let cards = g.ifaces.iter().enumerate();
+    let faults: Vec<String> = cards
+        .flat_map(|(i, f)| {
+            let of_card = crate::net::ipv6_at_fault(&f.ipv6, &f.ipv6_gateway, &f.mtu);
+            of_card.into_iter().map(move |x| format!("{kind}{i}: {x}"))
+        })
+        .collect();
+    let title = format!("\"{}\": IPv6 settings to correct", g.umid);
+    let body = format!(
+        "{}\n\nAn IPv6 address is written as 2001:db8:1::10/64: eight groups of digits (\"::\", \
+         once, stands for those that are zero), then the length of its network. A gateway has no \
+         length.",
+        faults.join("\n")
+    );
+    let mut told = st.notes.list.iter();
+    if !faults.is_empty() && !told.any(|n| n.title == title && n.body == body) {
+        st.notes.push("warning", &title, &body, vec![]);
+    }
+}
+
 /// The part of `create_right_now` proper to a guest: after the hublets are up, a new history
 /// state, the `uml_process` constructor, and (routers) the Quagga terminals.
 pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
@@ -161,6 +185,7 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
         container: n.kernel == crate::container::KERNEL,
     };
     tell_of_no_ipv6(st, &g);
+    tell_of_ipv6_at_fault(st, &g);
     let uml = Uml::prepare(&g, source, &mut st.net.rng);
     if router {
         for q in n.quagga.iter().filter(|q| q.terminal) {

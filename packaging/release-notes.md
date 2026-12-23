@@ -36,8 +36,9 @@ dialog, before you save it.
 **IPv6 everywhere.** Between machines, across routers (static routes, RIPng, OSPFv3), out to the
 Internet through a NAT bridge, and in Kathará's own IPv6 lab, with both kinds of machines. A Debian
 machine of the original's that had only an IPv6 address was cut off, in the original too: now it
-works. The drawing shows the IPv6 addresses beside the others. And where your computer has no IPv6,
-so that a bridge or a container cannot have it, Marionnet says so.
+works. The drawing shows the IPv6 addresses beside the others. An address written by halves
+(`2001:db8:1:10/64`, a `::` forgotten) is told to you, not left for you to find out. And where your
+computer has no IPv6, so that a bridge or a container cannot have it, Marionnet says so.
 
 **Nothing goes on running behind your back.** When Marionnet was killed, or you left your desktop
 session with it open, pieces of its machines stayed, in the original too, and each could keep a
@@ -48,7 +49,8 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
 project is not copied elsewhere while it runs, nor a running machine's disk exported, as in the
 original: the copy would have been half written. Where an old Marionnet was installed, a new
 machine gets the newest kernel it can run on, no longer an old one that does not boot; and the
-kernels, images and variants you keep in `~/.marionnet` are seen.
+kernels, images and variants you keep in `~/.marionnet` are seen. A loss written `5%`, with the
+sign, is a loss: it counted for nothing.
 
 **The projects of others.** A `.mar` file made on purpose could lead Marionnet to other files of
 the computer (by a link in it, or by the name of a document): it is not opened now. Nor does

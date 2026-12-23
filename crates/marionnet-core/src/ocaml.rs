@@ -112,53 +112,36 @@ pub fn int_of_string_opt(s: &str) -> Option<i64> {
 }
 
 fn parse_int(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    let mut i = 0;
-    let mut neg = false;
-    if i < b.len() && (b[i] == b'-' || b[i] == b'+') {
-        neg = b[i] == b'-';
-        i += 1;
-    }
-    let mut radix = 10;
-    if i + 1 < b.len() && b[i] == b'0' {
-        match b[i + 1] {
-            b'x' | b'X' => radix = 16,
-            b'o' | b'O' => radix = 8,
-            b'b' | b'B' => radix = 2,
-            b'u' | b'U' => radix = 10,
-            _ => {}
-        }
-        if radix != 10 || matches!(b[i + 1], b'u' | b'U') {
-            i += 2;
-        }
-    }
-    let digits = &s[i..];
-    if digits.is_empty() || digits.starts_with('_') {
-        return None;
-    }
-    let mut acc: i128 = 0;
-    let mut any = false;
+    let (negative, size) = signed(s);
+    // written with a prefix, a number may take the 63 bits of an integer, the sign's included
+    let (radix, digits, max) = match size.get(..2) {
+        Some("0x" | "0X") => (16, &size[2..], u64::MAX >> 1),
+        Some("0o" | "0O") => (8, &size[2..], u64::MAX >> 1),
+        Some("0b" | "0B") => (2, &size[2..], u64::MAX >> 1),
+        Some("0u" | "0U") => (10, &size[2..], u64::MAX >> 1),
+        _ => (10, size, (1 << 62) - u64::from(!negative)),
+    };
+    let mut n: Option<u64> = None;
     for c in digits.chars() {
-        if c == '_' {
-            continue;
-        }
-        let d = c.to_digit(radix)? as i128;
-        acc = acc * radix as i128 + d;
-        if acc > (1i128 << 63) {
-            return None;
-        }
-        any = true;
+        n = match (c, n) {
+            ('_', Some(_)) => n,
+            _ => {
+                let more = n.unwrap_or(0).checked_mul(radix.into())?;
+                Some(more.checked_add(c.to_digit(radix)?.into())?)
+            }
+        };
     }
-    if !any {
-        return None;
+    let n = n.filter(|n| *n <= max)?;
+    let n = if negative { n.wrapping_neg() } else { n };
+    Some((n << 1) as i64 >> 1)
+}
+
+/// A sign that is there or not, and what follows.
+fn signed(s: &str) -> (bool, &str) {
+    match s.strip_prefix('-') {
+        Some(size) => (true, size),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
     }
-    // OCaml ints are 63-bit.
-    let max = (1i128 << 62) - 1;
-    let v = if neg { -acc } else { acc };
-    if radix == 10 && (v > max || v < -(max + 1)) {
-        return None;
-    }
-    Some(v as i64)
 }
 
 /// `bool_of_string`.
@@ -174,35 +157,49 @@ pub fn string_of_bool(b: bool) -> String {
     if b { "true" } else { "false" }.into()
 }
 
-/// `float_of_string` (decimal forms, `_` separators, nan/inf).
+/// `float_of_string`: that of C, after its blanks, without the `_`.
 pub fn float_of_string(s: &str) -> Result<f64, Exn> {
     float_of_string_opt(s).ok_or_else(|| Exn::Failure("float_of_string".into()))
 }
 
 pub fn float_of_string_opt(s: &str) -> Option<f64> {
-    let t: String = s.chars().filter(|&c| c != '_').collect();
-    if t.is_empty() || t.trim() != t {
+    let text = s.replace('_', "").to_ascii_lowercase();
+    let (negative, size) = signed(text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']));
+    let value = match size.strip_prefix("0x") {
+        Some(hex) => hex_float(hex)?,
+        None if size.starts_with(['-', '+']) => return None,
+        None => size.parse().ok()?,
+    };
+    Some(if negative { -value } else { value })
+}
+
+/// What follows `0x` in a float: `1.8p3` is 1.5 times 2^3.
+fn hex_float(text: &str) -> Option<f64> {
+    let (digits, exponent) = text.split_once('p').unwrap_or((text, "0"));
+    let mut exponent = i64::from(exponent.parse::<i32>().ok()?);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    if whole.is_empty() && fraction.is_empty() {
         return None;
     }
-    let lower = t.to_ascii_lowercase();
-    match lower.trim_start_matches(['-', '+']) {
-        "nan" => return Some(f64::NAN),
-        "inf" | "infinity" => {
-            return Some(if lower.starts_with('-') {
-                f64::NEG_INFINITY
-            } else {
-                f64::INFINITY
-            })
+    let mut n: u64 = 0;
+    for (i, c) in whole.chars().chain(fraction.chars()).enumerate() {
+        let (digit, in_fraction) = (c.to_digit(16)?, i >= whole.len());
+        if n < 1 << 56 {
+            n = n << 4 | u64::from(digit);
+            exponent -= if in_fraction { 4 } else { 0 };
+        } else {
+            // more than a float holds: all that counts is whether something follows
+            n |= u64::from(digit != 0);
+            exponent += if in_fraction { 0 } else { 4 };
         }
-        _ => {}
     }
-    if !t
-        .chars()
-        .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '-' | '+'))
-    {
-        return None;
+    let (mut value, mut left) = (n as f64, exponent.clamp(-2200, 2200) as i32);
+    while left != 0 {
+        let step = left.clamp(-1000, 1000);
+        value *= 2f64.powi(step);
+        left -= step;
     }
-    t.parse::<f64>().ok()
+    Some(value)
 }
 
 /// `string_of_float`: `%.12g`, plus a trailing `.` when the result looks like an integer.
@@ -280,64 +277,47 @@ impl<'a> Scan<'a> {
             None
         }
     }
-    /// `%i`: optionally signed integer, with base prefixes.
+    /// `%i`: optionally signed integer, with base prefixes (`0O` and `0B` are none here).
     pub fn int_i(&mut self) -> Option<i64> {
         let start = self.pos;
-        let mut neg = false;
-        if let Some(c @ (b'-' | b'+')) = self.peek() {
-            neg = c == b'-';
-            self.pos += 1;
+        self.pos += usize::from(matches!(self.peek(), Some(b'-' | b'+')));
+        let radix = match self.s.get(self.pos..self.pos + 2) {
+            Some(b"0x" | b"0X") => 16,
+            Some(b"0o") => 8,
+            Some(b"0b") => 2,
+            _ => 10,
+        };
+        if radix != 10 {
+            self.pos += 2;
         }
-        let mut radix = 10;
-        if self.peek() == Some(b'0') {
-            if let Some(n) = self.s.get(self.pos + 1) {
-                radix = match n {
-                    b'x' | b'X' => 16,
-                    b'o' | b'O' => 8,
-                    b'b' | b'B' => 2,
-                    _ => 10,
-                };
-                if radix != 10 {
-                    self.pos += 2;
-                }
-            }
+        let read = self.digits(radix, usize::MAX);
+        let text = std::str::from_utf8(&self.s[start..self.pos]).unwrap_or("");
+        let value = read.and_then(|_| int_of_string_opt(text));
+        if value.is_none() {
+            self.pos = start;
         }
-        let v = self.digits(radix, usize::MAX);
-        match v {
-            Some(v) => Some(if neg { -v } else { v }),
-            None => {
-                self.pos = start;
-                None
-            }
-        }
+        value
     }
-    /// `%<width>x`: unsigned hexadecimal, at most `width` digits.
+    /// `%<width>x`: unsigned hexadecimal, at most `width` characters.
     pub fn hex(&mut self, width: usize) -> Option<i64> {
         self.digits(16, width)
     }
+    /// A digit, then digits and `_`: these count for the width too.
     fn digits(&mut self, radix: u32, width: usize) -> Option<i64> {
+        let first = self.pos;
         let mut acc: i64 = 0;
-        let mut n = 0;
-        while n < width {
-            match self.peek() {
-                Some(c) if (c as char).is_digit(radix) => {
-                    acc = acc
-                        .saturating_mul(radix as i64)
-                        .saturating_add((c as char).to_digit(radix).unwrap_or(0) as i64);
-                    self.pos += 1;
-                    n += 1;
-                }
-                Some(b'_') if n > 0 => {
-                    self.pos += 1;
-                }
-                _ => break,
+        while self.pos - first < width {
+            match self.peek().map(char::from) {
+                Some('_') if self.pos > first => {}
+                Some(c) => match c.to_digit(radix) {
+                    Some(d) => acc = acc.saturating_mul(radix.into()).saturating_add(d.into()),
+                    None => break,
+                },
+                None => break,
             }
+            self.pos += 1;
         }
-        if n == 0 {
-            None
-        } else {
-            Some(acc)
-        }
+        (self.pos > first).then_some(acc)
     }
     /// `%s`: up to the next whitespace (or the end).
     pub fn word(&mut self) -> &'a str {
@@ -350,64 +330,33 @@ impl<'a> Scan<'a> {
         }
         std::str::from_utf8(&self.s[start..self.pos]).unwrap_or("")
     }
-    /// `%s@c`: up to `c` (excluded) or whitespace; the bounding character is consumed when
-    /// it is `c`.
+    /// `%s@c`: up to `c`, which is consumed; blanks do not end it, as they do a plain `%s`.
     pub fn word_until(&mut self, c: u8) -> Option<&'a str> {
-        let start = self.pos;
-        while let Some(x) = self.peek() {
-            if x == c || matches!(x, b' ' | b'\t' | b'\n' | b'\r') {
-                break;
-            }
-            self.pos += 1;
-        }
-        let w = std::str::from_utf8(&self.s[start..self.pos]).unwrap_or("");
-        if self.peek() == Some(c) {
-            self.pos += 1;
-            Some(w)
-        } else {
-            None
-        }
+        let rest = &self.s[self.pos..];
+        let n = rest.iter().position(|x| *x == c)?;
+        self.pos += n + 1;
+        Some(std::str::from_utf8(&rest[..n]).unwrap_or(""))
     }
-    /// `%f`: a float prefix.
+    /// `%f`: a float prefix. The digits before the point may be missing, those after an `e` not.
     pub fn float(&mut self) -> Option<f64> {
         let start = self.pos;
-        if let Some(b'-' | b'+') = self.peek() {
+        let sign = |c: Option<u8>| matches!(c, Some(b'-' | b'+'));
+        self.pos += usize::from(sign(self.peek()));
+        // (`_` may come first here: the reader of the integer part asks for no digit)
+        while matches!(self.peek(), Some(b'0'..=b'9' | b'_')) {
             self.pos += 1;
-        }
-        let d0 = self.pos;
-        while matches!(self.peek(), Some(c) if c.is_ascii_digit() || c == b'_') {
-            self.pos += 1;
-        }
-        if self.pos == d0 {
-            self.pos = start;
-            return None;
         }
         if self.peek() == Some(b'.') {
             self.pos += 1;
-            while matches!(self.peek(), Some(c) if c.is_ascii_digit() || c == b'_') {
-                self.pos += 1;
-            }
+            let _ = self.digits(10, usize::MAX);
         }
         if let Some(b'e' | b'E') = self.peek() {
-            let save = self.pos;
             self.pos += 1;
-            if let Some(b'-' | b'+') = self.peek() {
-                self.pos += 1;
-            }
-            let e0 = self.pos;
-            while matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
-                self.pos += 1;
-            }
-            if self.pos == e0 {
-                self.pos = save;
-            }
+            self.pos += usize::from(sign(self.peek()));
+            self.digits(10, usize::MAX)?;
         }
-        let t: String = std::str::from_utf8(&self.s[start..self.pos])
-            .unwrap_or("")
-            .chars()
-            .filter(|&c| c != '_')
-            .collect();
-        t.parse().ok()
+        let read = std::str::from_utf8(&self.s[start..self.pos]).unwrap_or("");
+        read.replace('_', "").parse().ok()
     }
 }
 
@@ -493,6 +442,49 @@ mod tests {
         assert!(int_of_string("abc").is_err());
         assert!(int_of_string("").is_err());
         assert!(int_of_string(" 1").is_err());
+        assert!(int_of_string("4611686018427387904").is_err());
+        assert_eq!(int_of_string("-4611686018427387904").unwrap(), -(1 << 62));
+        assert_eq!(int_of_string("0u4611686018427387904").unwrap(), -(1 << 62));
+        assert_eq!(int_of_string("0x7fffffffffffffff").unwrap(), -1);
+        assert!(int_of_string("0xffffffffffffffff").is_err());
+    }
+
+    #[test]
+    fn floats_parse_like_ocaml() {
+        for (text, value) in [
+            ("-1_0.5", -10.5),
+            (" 5", 5.0),
+            ("0x10", 16.0),
+            ("-0X1.8p3", -12.0),
+            ("0x.1P-1", 0.03125),
+            ("0x1p-1074", 5e-324),
+            ("0x1.00000000000008001", 1.0 + f64::EPSILON),
+            ("1e309", f64::INFINITY),
+        ] {
+            assert_eq!(float_of_string(text).unwrap(), value, "{text}");
+        }
+        for text in ["", "_", ".", "5 ", "1e", "+-5", "0x", "0x.", "0x1p", "0xg"] {
+            assert!(float_of_string(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn floats_scan_like_ocaml() {
+        let read = |s: &str| Scan::new(s).float();
+        for (text, value) in [
+            ("12.5", 12.5),
+            (".5", 0.5),
+            ("5.", 5.0),
+            ("-1_0.2_5e1", -102.5),
+            ("7 per cent", 7.0),
+            ("0x10", 0.0),
+            ("1._5", 1.0),
+        ] {
+            assert_eq!(read(text), Some(value), "{text}");
+        }
+        for text in ["", ".", "+", "x", "e5", "1e", "1e+", "nan", " 5"] {
+            assert_eq!(read(text), None, "{text}");
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@
 use crate::model::{DevState, Kind};
 use crate::project::State;
 use crate::sim::{self, Defects, Process, Spawner};
-use crate::treeview::{Row, Treeview};
+use crate::treeview::{defect, Row, Treeview};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -235,26 +235,22 @@ fn device_type(kind: Kind) -> &'static str {
     }
 }
 
-fn has_ledgrid(kind: Kind) -> bool {
+pub(crate) fn has_ledgrid(kind: Kind) -> bool {
     matches!(
         kind,
         Kind::Router | Kind::Switch | Kind::Hub | Kind::WorldGateway
     )
 }
 
-fn float0(s: &str) -> f64 {
-    crate::ocaml::float_of_string_opt(s).unwrap_or(0.0)
-}
-
 fn defects_of_row(r: Option<&Row>) -> Defects {
     match r {
         None => Defects::default(),
         Some(r) => Defects {
-            loss: float0(&r.str("Loss %")),
-            duplication: float0(&r.str("Duplication %")),
-            flip: float0(&r.str("Flipped bits %")),
-            min_delay: float0(&r.str("Minimum delay (ms)")),
-            max_delay: float0(&r.str("Maximum delay (ms)")),
+            loss: defect(&r.str("Loss %")),
+            duplication: defect(&r.str("Duplication %")),
+            flip: defect(&r.str("Flipped bits %")),
+            min_delay: defect(&r.str("Minimum delay (ms)")),
+            max_delay: defect(&r.str("Maximum delay (ms)")),
         },
     }
 }

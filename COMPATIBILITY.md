@@ -13,8 +13,8 @@ difference is declared, so none happens by accident.
 | Area | What is guaranteed | Cases of the suite |
 |---|---|---|
 | Project files | A project saved by marionnet-rs opens identically in the original, and the reverse. The formats of Marionnet 1.x (v1, v2) are read | L1-16, L1-19, L1-20 (15 projects × 2 directions × 3 hops), L1-23 |
-| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22, L1-24 |
-| Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects give the same results, with IPv6 as with IPv4 (alone too: across routers, with RIPng and OSPFv3, and out through a NAT bridge) | L3-01 … L3-22 |
+| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22, L1-24 … L1-26 |
+| Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects give the same results, with IPv6 as with IPv4 (alone too: across routers, with RIPng and OSPFv3, and out through a NAT bridge) | L3-01 … L3-23 |
 | Privileged helpers | The original helper scripts (carried unmodified in `host/`) are called with the arguments they accept | L2-14, L2-15, L2-21 |
 | Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original, and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-03, K3-01 … K3-18, K4-01 … K4-14 |
 
@@ -33,7 +33,10 @@ corner case of the original is reproduced. There the port may improve on the ori
 - exact process command lines (for example the original gives `vde_switch` world-writable
   sockets with `-mod 777`);
 - waits and timings imitated from the original (a stop artificially lasting 2.5 s);
-- bugs of the original, for example a cable's minimum/maximum delay applied as min ± max;
+- bugs of the original, for example a cable's minimum/maximum delay applied as min ± max; a
+  component that does not start when one of its defects is written `5%`, which the table takes,
+  or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has given it
+  a network that is none, refuses every right one;
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
   was. A project called `tmp.mar`, which the original saves empty, is saved like any other;
@@ -43,7 +46,9 @@ corner case of the original is reproduced. There the port may improve on the ori
 - what the original leaves unsaid: a project opened where no guest image is installed loses its
   machines and routers in both, and the port says so, in the window with a dialog, since saving
   the project then would lose them for good. A NAT bridge asked for IPv6 on a computer that has
-  none starts with IPv4 only in both, and the port says that too;
+  none starts with IPv4 only in both, and the port says that too. An IPv6 address that the tables
+  take and a guest does not (`2001:db8:1:10/64`, a `::` forgotten) leaves its card without one in
+  both: the port says it, on the card and when the machine starts;
 - features the original does not have. The Kathará import is one, but it is not free: its
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.
@@ -62,7 +67,10 @@ port and the GUI do against those goldens, and the interoperability cases, which
 original live. One tolerance for the original's own behaviour under load, never for the
 port's: when its GTK thread is slow to answer, or it leaves a request without a reply while its
 process runs on (a lock its garbage collector takes twice; seen four times in all the runs so
-far), the case is played once more, from the start.
+far), the case is played once more, from the start. And a reply that the original sends twice is
+read once: it copies itself at each connection to the port it keeps for the X clients of its
+guests, another original that starts tries that port, and the copy, as it ends, writes again
+what it found on its way out (seen twice). The case says so in its result.
 
 A feature the original lacks, with no other reference either, would be tested by a **native**
 case, whose expected results are recorded from the port (`mrn-suite record --backend rust

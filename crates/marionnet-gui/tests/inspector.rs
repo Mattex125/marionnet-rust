@@ -62,9 +62,9 @@ fn values(f: &FieldSpec, current: &str, choices: &[String]) -> (Option<String>, 
     match f.ty {
         FieldType::Text if f.key == "label" => (Some("a label".into()), None),
         FieldType::Text => (None, None), // the name: renamed separately
-        FieldType::Int { min, max } => {
+        FieldType::Int { min, max, step } => {
             let v = if current == min.to_string() {
-                min + 1
+                min + step
             } else {
                 min
             };
@@ -227,6 +227,28 @@ async fn interfaces_and_defects(ui: &Rc<Ui>) -> R {
             ui.inspector_error("ifconfig:eth0:ipv4-address"),
             want["detail"]
         ));
+    }
+    // an IPv6 address that the model takes and a guest does not: said, until it is a whole one
+    for (address, said) in [
+        ("2001:db8:1:10/64", "not a whole address"),
+        ("2001:db8:1::10", "has no length"),
+        ("2001:db8:1::10/64", ""),
+    ] {
+        inspect(ui, "M", false).await?;
+        ui.inspector_edit("ifconfig:eth0:ipv6-address", address)
+            .await;
+        ui.canvas.select(&[]);
+        until("no inspector", || !ui.inspector_ready("M")).await?;
+        inspect(ui, "M", false).await?;
+        let shown = ui.inspector_value("ifconfig:eth0:ipv6-address");
+        let note = ui.inspector_note("ifconfig:eth0:ipv6-address");
+        let right = match &note {
+            Some(n) => !said.is_empty() && n.contains(said),
+            None => said.is_empty(),
+        };
+        if shown.as_deref() != Some(address) || !right {
+            return Err(format!("the address {address}: {shown:?}, {note:?}"));
+        }
     }
     // a port defect
     inspect(ui, "M", false).await?;

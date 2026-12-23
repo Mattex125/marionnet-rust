@@ -1,0 +1,14 @@
+{
+  "m1": [
+    "ipv6_address_eth0='2001:db8:1:10/64'",
+    "ipv6_gateway_eth0='2001:db8:1:1'",
+    "ipv6_address_eth1='2001:db8:2::10'"
+  ],
+  "r1": [
+    "ipv6_address_eth0='2001:db8:3::1'"
+  ],
+  "right": [
+    "ipv6_address_eth0='2001:db8:1::11/64'",
+    "ipv6_gateway_eth0='2001:db8:1::1'"
+  ]
+}

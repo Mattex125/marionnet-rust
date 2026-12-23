@@ -84,7 +84,7 @@ impl Scene {
                     "Maximum delay (ms)",
                 ]
                 .iter()
-                .any(|h| r.str(h).trim().parse::<f64>().is_ok_and(|v| v > 0.0))
+                .any(|h| marionnet_core::treeview::defect(&r.str(h)) > 0.0)
                     || r.children.iter().any(any)
             }
             any(r)

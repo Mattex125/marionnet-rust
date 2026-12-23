@@ -725,30 +725,21 @@ impl Machine {
             .map(|b| net::parameters(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
         let macs: Vec<String> = self.cards.iter().map(|c| c.mac.clone()).collect();
-        let batch = net::batch(&macs, &parameters);
-        // -force: what a line refuses (a gateway out of reach) does not stop the others
-        let mut ip = ns
-            .command("ip")
-            .args(["-force", "-batch", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("ip: {e}"))?;
-        if let Some(mut stdin) = ip.stdin.take() {
-            let _ = stdin.write_all(batch.as_bytes());
-        }
-        let out = ip.wait_with_output().map_err(|e| format!("ip: {e}"))?;
-        let refused = String::from_utf8_lossy(&out.stderr).into_owned();
-        for l in refused.lines() {
-            // ip says "Command failed -:7" after its reason: the line itself is clearer
-            let shown = l
-                .strip_prefix("Command failed -:")
-                .and_then(|n| n.parse::<usize>().ok())
-                .and_then(|n| batch.lines().nth(n.wrapping_sub(1)))
-                .map(|b| format!("  refused: ip {b}"))
-                .unwrap_or_else(|| l.to_string());
-            self.log(&shown);
+        // One by one, and what one refuses (a gateway out of reach) does not stop the others.
+        // `ip -force -batch` goes on after the refusals of the kernel only: at a text that it
+        // cannot read, half an IPv6 address, it ends, and the cards after that one had nothing.
+        for line in net::commands(&macs, &parameters) {
+            let out = ns
+                .command("ip")
+                .args(line.split(' '))
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| format!("ip: {e}"))?;
+            if !out.status.success() {
+                let why = String::from_utf8_lossy(&out.stderr);
+                let why: Vec<&str> = why.split_whitespace().collect();
+                self.log(&format!("refused: ip {line} ({})", why.join(" ")));
+            }
         }
         Ok(())
     }
