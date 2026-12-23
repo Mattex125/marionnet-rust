@@ -10,7 +10,8 @@
 //    host byte order + 512 bytes; reply err/more/len + data), recording every request
 //    (tool "mconsole") and exiting on `cad`, `halt`, `reboot`;
 //  - plays the guest side of the hostfs file protocol of `exec` and `report`
-//    (bin/scripts/marionnet-watch.sh), so that the host side can be observed without a guest.
+//    (bin/scripts/marionnet-watch.sh), so that the host side can be observed without a guest;
+//  - has a session of its own, as a UML kernel.
 
 use std::io::Write;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
@@ -136,6 +137,19 @@ fn main() {
         "ts": now_us(), "pid": std::process::id(), "tool": "uml", "argv0": argv0, "argv": args,
         "boot_parameters": boot, "hostfs_listing": listing
     }));
+
+    unsafe { libc::setsid() };
+    // MRN_FAKE_UML_LEAVES=1: what does not end with a kernel, one process in its session (as
+    // those of a guest) and one in another (as the port helper), deaf to all but SIGKILL.
+    if std::env::var_os("MRN_FAKE_UML_LEAVES").is_some() {
+        for session in ["", "setsid "] {
+            let line = format!("trap '' HUP INT TERM; exec {session}sleep 600");
+            let sh = std::process::Command::new("sh").args(["-c", &line]).spawn();
+            if let Err(e) = sh {
+                eprintln!("mrn-fake-uml: sh: {e}");
+            }
+        }
+    }
 
     // MRN_FAKE_UML_DIES=1: a kernel that this computer cannot run.
     if std::env::var_os("MRN_FAKE_UML_DIES").is_some() {

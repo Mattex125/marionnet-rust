@@ -561,6 +561,7 @@ impl Uml {
             &self.args,
             &self.env,
             stdout,
+            !self.container,
         )?;
         // Not in the oracle, whose GUI thread is slow enough to hide it: the device is
         // declared `on' only once the kernel serves its mconsole (early in the boot), so a

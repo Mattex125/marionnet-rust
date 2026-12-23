@@ -39,6 +39,10 @@ machine of the original's that had only an IPv6 address was cut off, in the orig
 works. The drawing shows the IPv6 addresses beside the others. And where your computer has no IPv6,
 so that a bridge or a container cannot have it, Marionnet says so.
 
+**Nothing goes on running behind your back.** When Marionnet was killed, or you left your desktop
+session with it open, pieces of its machines stayed, and could keep a processor busy until the next
+restart of the computer; in the original too. Now they end with it.
+
 **Repaired too.** *Restart Now*, after a change to a running machine's address, restarts it. A
 project is not copied elsewhere while it runs, nor a running machine's disk exported, as in the
 original: the copy would have been half written. Where an old Marionnet was installed, a new

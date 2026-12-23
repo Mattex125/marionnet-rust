@@ -6,5 +6,6 @@ original's own. Written by hand, one by one.
   wheezy image it stays down (quirk Q-19), but not in the port (divergence D-03).
 - `L3-16/exam-documents.json`: the end-of-session report is among the documents, as with the
   original's recent images (trixie). Its wheezy image does not write one.
-- `L3-17/verdicts.json`: nothing is left behind by a Marionnet that was killed. With UML guests
-  the kernels' own processes are left to `marionnet-cleanup` (quirk Q-18).
+- `L3-17/grandchildren.json`: nothing is left behind by a Marionnet that was killed. The original
+  leaves the UML kernels' own processes to `marionnet-cleanup` (quirk Q-18); the port does not,
+  whatever the guests are (divergence D-04).

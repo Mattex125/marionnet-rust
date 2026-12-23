@@ -2354,7 +2354,81 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(300),
         run: l2_31,
     },
+    Case {
+        id: "L2-32",
+        level: Level::L2,
+        title: "what a kernel leaves when it ends, or when Marionnet dies, is killed",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_32,
+    },
 ];
+
+// L2-32 — not all that comes from a kernel ends with it: the processes of its guest, let go when
+// it is killed, run on by themselves. The original kills them when it quits, if it has seen them
+// (it looks every four seconds). The port does so when the kernel ends, however it ends, and also
+// when it is Marionnet that is killed.
+fn l2_32(ctx: &mut Ctx) -> R {
+    let mut o = l2_opts();
+    o.extra_env.push(("MRN_FAKE_UML_LEAVES".into(), "1".into()));
+    let mut s = ctx.launch(&o)?;
+    new_project(&s, "left.mar")?;
+    play(&s, "add machine m1\nadd router r1")?;
+    let named = |s: &Session, what: &str| -> Vec<u32> {
+        let all = s.session_processes().into_iter();
+        all.filter(|(_, c)| c.contains(what)).map(|p| p.0).collect()
+    };
+    let both_on = |s: &Session| -> R {
+        start(s, "m1")?;
+        start(s, "r1")?;
+        ensure!(
+            named(s, "sleep 600").len() == 4 && named(s, "umid=").len() == 2,
+            "not the processes of two kernels: {:?}",
+            s.session_processes()
+        );
+        Ok(())
+    };
+    let none_left = |s: &Session, when: &str| -> R {
+        let gone = wait_until(Duration::from_secs(20), || named(s, "sleep 600").is_empty());
+        ensure!(gone, "{when}: {:?}", s.session_processes());
+        Ok(())
+    };
+    let port = !matches!(ctx.backend, Backend::Oracle);
+    if port {
+        for how in ["stop", "poweroff", "killed"] {
+            both_on(&s)?;
+            for kernel in named(&s, "umid=") {
+                if how == "killed" {
+                    unsafe { libc::kill(kernel as i32, libc::SIGKILL) };
+                }
+            }
+            for g in ["m1", "r1"] {
+                if how != "killed" {
+                    s.ok(&format!("{how} {g}"))?;
+                }
+                wait_state(&s, g, "off", 120)?;
+            }
+            none_left(&s, &format!("the kernels ended ({how})"))?;
+        }
+    }
+    both_on(&s)?;
+    std::thread::sleep(Duration::from_secs(6));
+    s.ok("quit --no-save")?;
+    none_left(&s, "Marionnet has quit")?;
+    ctx.golden("left-after-quit", &json!(0))?;
+    drop(s);
+    if port {
+        s = ctx.launch(&o)?;
+        new_project(&s, "killed.mar")?;
+        play(&s, "add machine m1\nadd router r1")?;
+        both_on(&s)?;
+        s.kill_session_process();
+        none_left(&s, "Marionnet was killed")?;
+        let all = wait_until(Duration::from_secs(20), || s.session_processes().is_empty());
+        ensure!(all, "Marionnet was killed: {:?}", s.session_processes());
+    }
+    Ok(())
+}
 
 #[allow(dead_code)]
 fn unused() -> R {

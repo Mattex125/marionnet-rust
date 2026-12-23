@@ -909,15 +909,16 @@ fn l3_16(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
-// L3-17 — robustness: Marionnet killed with SIGKILL takes its whole simulation with it.
+// L3-17 — robustness: Marionnet killed with SIGKILL takes its whole simulation with it. What the
+// original leaves all the same (quirk Q-18), the port does not (divergences.toml).
 fn l3_17(ctx: &mut Ctx) -> R {
     let mut s = l3_session(ctx)?;
     new_project(&s, "kill.mar")?;
     play(&s, &format!("add switch s1\nadd machine m1 {WHEEZY}\nadd machine m2 {WHEEZY}\nconnect c1 m1:eth0 s1:port1\nconnect c2 m2:eth0 s1:port2"))?;
     boot(&s, &["s1", "m1", "m2"], &["m1", "m2"])?;
     // What the oracle guarantees (CLAUDE.md of the oracle, trap 6): its DIRECT children die
-    // with it (setpid --pdeathsig KILL); grandchildren (the UML kernel's own processes, its
-    // xterm consoles and port-helpers) are left to `marionnet-cleanup'. Quirk Q-18.
+    // with it (setpriv --pdeathsig KILL); grandchildren (the UML kernel's own processes, its
+    // xterm consoles and port-helpers) are left to `marionnet-cleanup'.
     let direct: Vec<(u32, String)> = s
         .session_processes()
         .into_iter()
@@ -960,21 +961,22 @@ fn l3_17(ctx: &mut Ctx) -> R {
         clean,
         "direct children survived the death of Marionnet: {left:?}"
     );
-    if containers {
-        // each has a guardian, which removes it
-        wait_until(Duration::from_secs(30), || {
-            s.session_processes().len() + machines() == 0
-        });
+    let grandchildren = || s.session_processes().len() + if containers { machines() } else { 0 };
+    if !matches!(ctx.backend, Backend::Oracle) {
+        // each machine has a guardian, which removes it
+        ensure!(
+            wait_until(Duration::from_secs(30), || grandchildren() == 0),
+            "of the machines are left: {:?}",
+            s.session_processes()
+        );
     }
-    let grandchildren = s.session_processes().len() + if containers { machines() } else { 0 };
-    ctx.note(format!(
-        "{grandchildren} grandchildren left for marionnet-cleanup"
-    ));
+    let left = grandchildren();
+    ctx.note(format!("{left} grandchildren left"));
+    ctx.golden("verdicts", &json!({"direct_children_died": true}))?;
     ctx.golden(
-        "verdicts",
-        &json!({"direct_children_died": true, "grandchildren_left_to_cleanup": grandchildren > 0}),
-    )?;
-    Ok(())
+        "grandchildren",
+        &json!({"left_to_marionnet_cleanup": left > 0}),
+    )
 }
 
 // L3-18 — the x86_64 trixie image boots and talks (needs a host without AMX).

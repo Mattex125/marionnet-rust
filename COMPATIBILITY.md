@@ -115,10 +115,10 @@ any privilege) with one of Kathará's images; on a PC it can be. The contract do
 and the same suite holds it, on ARM and on x86-64 runners, with `--guests container`:
 
 - **L3**: the same cases, a container in the place of each guest, against what was recorded from
-  the original with its own guests. Three verdicts are better than the original's (an interface
-  with only an IPv6 address comes up, as it does in the port with every guest; the
-  end-of-session report is written; nothing is left behind by a Marionnet that was killed): each
-  has its own expected result, with the reason, in
+  the original with its own guests. Three verdicts are better than the original's (the
+  end-of-session report is written; and, as in the port with every guest, an interface with only
+  an IPv6 address comes up, and nothing is left behind by a Marionnet that was killed): each has
+  its own expected result, with the reason, in
   [`crates/oracle-harness/golden-containers/`](crates/oracle-harness/golden-containers/README.md).
 - **K3** and **K4**: every device runs the very image it runs in Kathará, so nothing is bridged
   and no difference is declared, not even the ones below; the lab of IP-in-IP tunnels, which
@@ -142,13 +142,14 @@ commit.
 
 ## Divergences declared so far
 
-Against the original, one. The port matches it in every other case of the suite; what it does
+Against the original, two. The port matches it in every other case of the suite; what it does
 otherwise on purpose, where the original loses a project or leaves its folder, is in the list
 [above](#outside-the-contract-free-when-declared).
 
 | Id | Case | What differs |
 |---|---|---|
 | D-03 | L3-12 (`ipv6-only`) | An interface that has an IPv6 address and no IPv4 one. The startup script inside the original's Debian wheezy image (2014) gives it the address and leaves it down, so the machine is cut off; the port turns it up. The original's newer images do so by themselves |
+| D-04 | L3-17 (`grandchildren`) | A Marionnet that is killed, or whose user's session ends while it is open. Its kernels die with it, but the original leaves what they had started: the terminals, and the processes of the guests, some of which then keep a processor busy until somebody ends them. In the port nothing is left |
 
 Against Kathará, in the live cases, where the routing daemons of guignol (Quagga 0.99) decide
 differently from those of `kathara/quagga` (Debian 12, Quagga 1.2.4). The state after boot,

@@ -167,13 +167,15 @@ pub fn parse(text: &str) -> Result<Vec<Divergence>, String> {
 ///    converged routes, the reachability), as opposed to what the import decides (the state
 ///    after boot);
 ///  - in L3-12, the interface with an IPv6 address only, which a guest image of the original
-///    leaves down (quirk Q-19).
+///    leaves down (quirk Q-19);
+///  - in L3-17, what is left of the machines when Marionnet is killed (quirk Q-18).
 pub const WAIVABLE: &[(&str, &str)] = &[
     ("K3-", "converged"),
     ("K3-", "reachability"),
     ("K4-", "converged"),
     ("K4-", "reachability"),
     ("L3-12", "ipv6-only"),
+    ("L3-17", "grandchildren"),
 ];
 
 pub fn waivable(case: &str, observation: &str) -> bool {
@@ -299,7 +301,7 @@ reason = "nope""#,
         assert!(e.contains("contract case"), "{e}");
     }
 
-    /// One observation of L3-12 can be declared, the rest of the case and of L3 cannot.
+    /// One observation of L3-12 and one of L3-17 can be declared, the rest of L3 cannot.
     #[test]
     fn what_can_be_waived_is_an_observation_not_a_case() {
         let entry = |case: &str, observation: &str| {
@@ -311,12 +313,14 @@ reason = "nope""#,
         for (case, observation) in [
             ("L3-12", "verdicts"),
             ("L3-12", "*"),
+            ("L3-17", "verdicts"),
             ("L3-01", "ipv6-only"),
             ("K3-12", "boot"),
         ] {
             assert!(entry(case, observation).is_err(), "{case} {observation}");
         }
         assert!(entry("K4-02", "reachability").is_ok());
+        assert!(entry("L3-17", "grandchildren").is_ok());
         let divs = entry("L3-12", "ipv6-only").unwrap();
         let (down, up) = (json!({"up": false}), json!({"up": true}));
         let excused = |backend, observation| {
