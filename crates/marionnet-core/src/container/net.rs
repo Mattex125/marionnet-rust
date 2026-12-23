@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! What `uml/guest/marionnet-relay` does with `ifconfig` and `route` inside a User-Mode Linux
-//! guest, as one batch for the `ip` of this computer, run in the network of the container: the
+//! guest, as commands of the `ip` of this computer, run in the network of the container: the
 //! image needs no tool of its own, and the network is ready before its scripts run. The
 //! same choices as the relay's: an interface without an address stays down, an address
 //! without a netmask takes its class's, a second default gateway is preferred to the first.
@@ -44,14 +44,11 @@ fn prefix_of_class(address: &str) -> u32 {
     }
 }
 
-/// The lines of the batch, for cards whose MAC addresses are `macs` (`eth0`, `eth1`…) and the
+/// The commands of `ip`, for cards whose MAC addresses are `macs` (`eth0`, `eth1`…) and the
 /// parameters of the guest.
-pub fn batch(macs: &[String], p: &BTreeMap<String, String>) -> String {
-    let mut out = String::new();
-    let mut line = |l: String| {
-        out.push_str(&l);
-        out.push('\n');
-    };
+pub fn commands(macs: &[String], p: &BTreeMap<String, String>) -> Vec<String> {
+    let mut out = vec![];
+    let mut line = |l: String| out.push(l);
     // a value that is one word: anything else is no address, and could be a second command
     let get = |key: &str, i: usize| {
         p.get(&format!("{key}_eth{i}"))
@@ -113,7 +110,7 @@ mod tests {
         );
         let macs: Vec<String> = (0..3).map(|i| format!("02:04:06:00:00:0{i}")).collect();
         assert_eq!(
-            batch(&macs, &p),
+            commands(&macs, &p).join("\n") + "\n",
             "link set dev eth0 address 02:04:06:00:00:00\n\
              link set dev eth0 mtu 1400\n\
              address add 10.0.0.1/16 broadcast + dev eth0\n\
@@ -134,8 +131,8 @@ mod tests {
     fn a_value_with_blanks_is_no_command() {
         let p = parameters("ipv4_address_eth0='10.0.0.1 up; link del lo'\nmtu_eth0='14 00'\n");
         assert_eq!(
-            batch(&["02:00:00:00:00:01".into()], &p),
-            "link set dev eth0 address 02:00:00:00:00:01\n"
+            commands(&["02:00:00:00:00:01".into()], &p),
+            ["link set dev eth0 address 02:00:00:00:00:01"]
         );
     }
 }

@@ -1292,6 +1292,67 @@ fn out_by_ipv6(ctx: &mut Ctx, image: &str) -> R {
     )
 }
 
+// L3-23 — an IPv6 address that a guest does not take is the affair of its card alone: the others
+// have their addresses, the gateway too. On each card a text that the tables take (L1-25): a
+// "::" forgotten, no length, a group, the machine itself, and an address on too small an MTU.
+fn l3_23(ctx: &mut Ctx) -> R {
+    let s = l3_session(ctx)?;
+    new_project(&s, "halves.mar")?;
+    play(&s, &format!(
+        "add machine m1 {WHEEZY} --ports=6\nadd machine m2 {WHEEZY}\nconnect c1 m1:eth5 m2:eth0 --crossover\n\
+         ifconfig-set m1 eth0 ipv6-address 2001:db8:1:10/64\nifconfig-set m1 eth0 ipv6-gateway 2001:db8:1:1\n\
+         ifconfig-set m1 eth1 ipv6-address 2001:db8:2::10\nifconfig-set m1 eth2 ipv6-address ff02::1/64\n\
+         ifconfig-set m1 eth3 ipv6-address ::1/64\n\
+         ifconfig-set m1 eth4 ipv6-address 2001:db8:4::10/64\nifconfig-set m1 eth4 mtu 1000\n\
+         ifconfig-set m1 eth5 ipv6-address 2001:db8:5::10/64\nifconfig-set m1 eth5 ipv6-gateway 2001:db8:5::20\n\
+         ifconfig-set m1 eth5 ipv4-gateway 10.0.5.20\n\
+         ifconfig-set m2 eth0 ipv4-address 10.0.5.20/24\nifconfig-set m2 eth0 ipv6-address 2001:db8:5::20/64"
+    ))?;
+    for i in 0..6 {
+        s.ok(&format!(
+            "ifconfig-set m1 eth{i} ipv4-address 10.0.{i}.10/24"
+        ))?;
+    }
+    boot(&s, &["m1", "m2"], &["m1", "m2"])?;
+    let addresses = |family: &str| -> Result<Value, Fault> {
+        let mut of = serde_json::Map::new();
+        for i in 0..6 {
+            let ask = format!("ip {family} -o addr show dev eth{i} scope global");
+            let (_, out) = exec(&s, "m1", &ask, 10)?;
+            let mut words = out.split_whitespace();
+            let mut all = vec![];
+            while words.any(|w| w.starts_with("inet")) {
+                all.extend(words.next());
+            }
+            of.insert(format!("eth{i}"), json!(all));
+        }
+        Ok(Value::Object(of))
+    };
+    let (_, link) = exec(&s, "m1", "ip link show dev eth4", 10)?;
+    let (_, route) = exec(&s, "m1", "ip route show", 10)?;
+    ctx.golden(
+        "ipv4",
+        &json!({
+            "addresses": addresses("-4")?,
+            "gateway": route.contains("default via 10.0.5.20"),
+            "small_mtu": link.contains("mtu 1000"),
+            "ping": reachable(&s, "m1", "10.0.5.20")?
+        }),
+    )?;
+    if ctx.env.containers.is_some() && !kernel_has_ipv6() {
+        return skip(NO_IPV6);
+    }
+    let (_, route) = exec(&s, "m1", "ip -6 route show", 10)?;
+    ctx.golden(
+        "ipv6",
+        &json!({
+            "addresses": addresses("-6")?,
+            "gateway": route.contains("default via 2001:db8:5::20"),
+            "ping": ping6(&s, "m1", "2001:db8:5::20", 5)?.is_some()
+        }),
+    )
+}
+
 const IMG: &[Need] = &[Need::Images, Need::I386, Need::NetAdmin];
 
 pub static CASES: &[Case] = &[
@@ -1470,6 +1531,14 @@ pub static CASES: &[Case] = &[
         needs: &[Need::Images, Need::NetAdmin, Need::Uml64],
         timeout: Duration::from_secs(1800),
         run: l3_22,
+    },
+    Case {
+        id: "L3-23",
+        level: Level::L3,
+        title: "an IPv6 address that a guest does not take: the other cards have theirs",
+        needs: IMG,
+        timeout: Duration::from_secs(900),
+        run: l3_23,
     },
 ];
 
