@@ -1212,8 +1212,9 @@ fn l3_21(ctx: &mut Ctx) -> R {
     out_by_ipv6(ctx, WHEEZY)
 }
 
-// L3-22 — the same with the image of a new machine, trixie, where systemd-networkd sees to it
-// (needs a host without AMX).
+// L3-22 — the same with the image of a new machine, trixie (needs a host without AMX). The user
+// asks for the lease there too: its systemd-networkd has orders to, but waits for ever for udev,
+// which the image does not have.
 fn l3_22(ctx: &mut Ctx) -> R {
     out_by_ipv6(ctx, "")
 }
@@ -1244,8 +1245,7 @@ fn out_by_ipv6(ctx: &mut Ctx, image: &str) -> R {
     let while_on = u.forwarding()?;
     boot(&s, &["m1"], &["m1"])?;
     // the lease puts the interface up; the rest is the kernel's own work
-    let lease = "pidof systemd-networkd || dhclient -1 eth0";
-    exec(&s, "m1", &format!("sh -c '{lease} >/dev/null 2>&1'"), 60)?;
+    exec(&s, "m1", "sh -c 'dhclient -1 eth0 >/dev/null 2>&1'", 60)?;
     let (mut addr, mut route) = (String::new(), String::new());
     let numbered = wait_until(Duration::from_secs(40), || {
         let ask = |cmd: &str| exec(&s, "m1", cmd, 10).map(|(_, out)| out);
