@@ -29,9 +29,9 @@ Marionnet. Until you upgrade, wait until every machine is off before closing.
 **What failed in silence is said.** A project that could not be written (a full disk) was called
 "saved", and its file was lost: now the file stays what it was, and the window says why. A
 machine that could not start (without Podman, or with a kernel that this computer refuses) stayed
-"on" for ever: now it goes off. A notice showed its title only: a *Details* button opens the whole
-text, and what a project loses when it is opened, because an image is not installed, is said in a
-dialog, before you save it.
+"on" for ever: now it goes off, and the notice says why. A notice showed its title only: a *Details*
+button opens the whole text, and what a project loses when it is opened, because an image is not
+installed, is said in a dialog, before you save it.
 
 **IPv6 everywhere.** Between machines, across routers (static routes, RIPng, OSPFv3), out to the
 Internet through a NAT bridge, and in Kathará's own IPv6 lab, with both kinds of machines. A Debian

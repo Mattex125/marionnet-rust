@@ -874,8 +874,14 @@ fn unexpected_end(st: &mut State, name: &str, process: &str, what: &str) {
         .node_index(name)
         .map(|i| st.net.nodes[i].kind)
         .unwrap_or(Kind::Switch);
-    // a container machine says why (a UML kernel has only its console)
+    // a container machine says why; a UML kernel does not, and this computer may be the reason
     let reason = crate::container::error_of(&st.net.working_dir, name)
+        .or_else(|| {
+            let uml = st.sim.as_ref()?.nodes.get(name)?.uml.as_ref()?;
+            let kernel = file_name_of(&uml.kernel.display().to_string());
+            let it_ended = !uml.container && process.starts_with(&kernel);
+            it_ended.then(|| crate::doctor::kernel_trouble(&uml.kernel))?
+        })
         .map(|r| format!(" The reason: {r}."))
         .unwrap_or_default();
     destroy_node(st, name);

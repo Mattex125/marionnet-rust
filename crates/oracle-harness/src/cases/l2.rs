@@ -2001,6 +2001,13 @@ fn l2_29(ctx: &mut Ctx) -> R {
             !told.is_empty()
         });
         ensure!(!told.is_empty(), "{g} ended at once, and nobody said it");
+        // (a 64-bit kernel, as this one is, on a processor with AMX: the port says the reason)
+        let (told, why) = told.split_once(" The reason: ").unwrap_or((&told, ""));
+        let port = !matches!(ctx.backend, Backend::Oracle);
+        ensure!(
+            why.contains("AMX") == (port && crate::suite::host_has_amx()),
+            "the reason why {g} ended: {why:?}"
+        );
         // (the number of a process)
         let words: Vec<&str> = told
             .split(' ')
