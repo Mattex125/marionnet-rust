@@ -41,6 +41,9 @@ pub struct Env {
     /// The replies that the sessions of the original sent twice (`ctl::Client`): each case has
     /// its own list, and says them in its result.
     pub copies: Arc<Mutex<Vec<String>>>,
+    /// The sessions that the case has started, a list of its own too: when its time is over they
+    /// are cut off.
+    pub sessions: Arc<Mutex<Vec<String>>>,
 }
 
 /// The home directory of an account.
@@ -109,6 +112,7 @@ impl Env {
                 .unwrap_or_else(|| PathBuf::from("/opt/oracle/src")),
             containers: None,
             copies: Arc::default(),
+            sessions: Arc::default(),
         }
     }
 

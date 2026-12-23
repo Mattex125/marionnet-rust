@@ -88,6 +88,7 @@ pub(super) fn boot(s: &Session, names: &[&str], guests: &[&str]) -> R {
                     break;
                 }
             }
+            ensure!(s.is_alive(), "Marionnet is gone, and guest {g} with it");
             let off = s.ctl(&format!("can {g}")).map(|r| r.json["state"] == "off");
             ensure!(off != Ok(true), "guest {g} went off: {}", told(s));
             ensure!(

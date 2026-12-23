@@ -340,6 +340,8 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     let mut env2 = env.clone();
     env2.copies = Arc::default();
     let copies = env2.copies.clone();
+    env2.sessions = Arc::default();
+    let sessions = env2.sessions.clone();
     let backend = cfg.backend.clone();
     let mode = cfg.mode;
     // a native case's goldens come from the port (contract.rs), and live apart
@@ -389,7 +391,17 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
         std::thread::sleep(Duration::from_millis(100));
     }
     res.seconds = (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0;
-    let got = out.lock().unwrap().take();
+    let mut got = out.lock().unwrap().take();
+    // Its time is over. Without its programs it ends, and takes away what it has started, before
+    // the next case begins, or the whole run ends
+    let t0 = Instant::now();
+    while !h.is_finished() && t0.elapsed() < Duration::from_secs(600) {
+        got = None;
+        for id in sessions.lock().unwrap().iter() {
+            crate::session::cut_off(id);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     match got {
         None => {
             res.outcome = "FAIL".into();
