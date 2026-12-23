@@ -1,0 +1,10 @@
+[
+  {
+    "component": "m1",
+    "told": "The process linux-6.12.95 with pid <pid> allowing the simulation of computer m1 died unexpectedly. It was necessary to stop \"m1\" to maintain a consistent state."
+  },
+  {
+    "component": "r1",
+    "told": "The process linux-6.12.95-i386 with pid <pid> allowing the simulation of router r1 died unexpectedly. It was necessary to stop \"r1\" to maintain a consistent state."
+  }
+]

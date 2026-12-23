@@ -4,8 +4,7 @@
 set -euo pipefail
 url=$1; shift
 say() { echo; echo "=== [$(date +%T)] $*"; }
-sudo apt-get -qq update
-sudo apt-get -qq install -y --no-install-recommends qemu-system-arm qemu-system-x86 qemu-efi-aarch64 qemu-utils cloud-image-utils ipxe-qemu >/dev/null
+sudo ci/apt-install.sh --no-install-recommends qemu-system-arm qemu-system-x86 qemu-efi-aarch64 qemu-utils cloud-image-utils ipxe-qemu >/dev/null
 mkdir -p vm && cd vm
 say "the image $url"
 curl -fsSL --retry 3 -o base.img "$url"

@@ -10,7 +10,7 @@
 //! are the oracle's.
 
 use crate::layout::{Labels, Layout, View};
-use crate::project::{SaveError, State};
+use crate::project::State;
 use std::path::{Path, PathBuf};
 
 // ---- positions ----------------------------------------------------------------------------
@@ -111,13 +111,6 @@ pub fn remove_document(st: &mut State, id: &str) -> bool {
 /// The file to open to display a document.
 pub fn document_path(st: &State, id: &str) -> Option<PathBuf> {
     crate::documents::document_path(st, id)
-}
-
-// ---- project ----------------------------------------------------------------------------------
-
-/// "Copy to": the project saved as another file; it keeps its own name.
-pub fn copy_to(st: &mut State, filename: &Path) -> Result<(), SaveError> {
-    st.copy_project_to(filename)
 }
 
 // ---- consoles -------------------------------------------------------------------------------

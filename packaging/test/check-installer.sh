@@ -14,6 +14,7 @@ fail() { echo "FAILED: $*" >&2; exit 1; }
 
 # a desktop has sudo and a user in its group; a container has neither
 if command -v apt-get >/dev/null; then
+  echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80retries # a download that fails is no news
   DEBIAN_FRONTEND=noninteractive apt-get update -q >/dev/null
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q sudo ca-certificates curl >/dev/null
 else

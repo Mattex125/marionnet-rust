@@ -109,95 +109,145 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("MARIONNET_KEEP_ALL_SNAPSHOTS_WHEN_SAVING", "false"),
 ];
 
-/// The value of `key` in a `marionnet.conf`. The file is meant to be sourced by a shell (the
-/// original's packages write `MARIONNET_KERNELS_PATH=${MARIONNET_PREFIX}/kernels`): `$VAR`,
-/// `${VAR}` and a leading `~` are expanded, against the assignments above them in the same
-/// file, then the environment.
+/// The value of `key` in a `marionnet.conf` (the original's packages write
+/// `MARIONNET_KERNELS_PATH=${MARIONNET_PREFIX}/kernels`).
 fn from_file(path: &Path, key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    assignment(&text, key)
+    let text = std::fs::read(path).ok()?;
+    assignment(&String::from_utf8_lossy(&text), key)
 }
 
-fn assignment(text: &str, key: &str) -> Option<String> {
-    let mut seen: Vec<(String, String)> = Vec::new();
-    let mut found = None;
-    for l in text.lines() {
-        let l = l.trim();
-        let l = l.strip_prefix("export ").unwrap_or(l).trim();
-        if l.starts_with('#') {
-            continue;
-        }
-        let Some((k, v)) = l.split_once('=') else {
-            continue;
-        };
-        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            continue;
-        }
-        let v = v.trim();
-        let single = v.len() >= 2 && v.starts_with('\'') && v.ends_with('\'');
-        let v = v.trim_matches(|c| c == '"' || c == '\'');
-        let v = if single {
-            v.to_string()
+/// The value that sourcing `text` in a shell would leave in `key`.
+pub(crate) fn assignment(text: &str, key: &str) -> Option<String> {
+    assignments(text)
+        .into_iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+}
+
+/// The assignments of a file meant to be sourced by a shell, in order (the last one of a
+/// variable is its value): quotes, `+=`, `export`, comments. `$VAR`, `${VAR}` and a leading `~`
+/// are expanded, against the assignments above, then the environment. No command is run: those
+/// of the file are skipped, with the assignments before them on their line.
+fn assignments(text: &str) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = vec![];
+    let mut rest = text;
+    let mut before = 0; // how many there were when this statement began
+    let mut command = false; // this statement is one
+    while let Some(c) = rest.chars().next() {
+        let after = &rest[c.len_utf8()..];
+        if c == '\n' || c == ';' {
+            (rest, before, command) = (after, found.len(), false);
+        } else if c.is_whitespace() {
+            rest = after;
+        } else if c == '#' {
+            rest = rest.find('\n').map_or("", |i| &rest[i..]);
+        } else if let Some((name, adds, value)) = assignment_word(rest).filter(|_| !command) {
+            let (mut v, end) = shell_word(value, &found);
+            if adds {
+                v.insert_str(0, &value_of(&found, name));
+            }
+            found.push((name.to_string(), v));
+            rest = end;
         } else {
-            expand(v, &seen)
-        };
-        if k == key {
-            found = Some(v.clone());
+            let (word, end) = shell_word(rest, &found);
+            if !["export", "declare", "readonly"].contains(&word.as_str()) {
+                command = true;
+                found.truncate(before);
+            }
+            // an operator (`&&`, `|`…) is no word
+            rest = if end.len() == rest.len() { after } else { end };
         }
-        seen.retain(|(n, _)| n != k);
-        seen.push((k.to_string(), v));
     }
     found
 }
 
-/// `$VAR`, `${VAR}` and a leading `~` of a shell word (no other expansion).
-fn expand(v: &str, seen: &[(String, String)]) -> String {
-    let lookup = |name: &str| {
-        seen.iter()
-            .rev()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.clone())
-            .or_else(|| std::env::var(name).ok())
-            .unwrap_or_default()
-    };
+/// `NAME=…` or `NAME+=…` at the beginning of `text`: the name, whether it adds, what follows.
+fn assignment_word(text: &str) -> Option<(&str, bool, &str)> {
+    let end = text.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')?;
+    let (name, rest) = text.split_at(end);
+    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    match rest.strip_prefix("+=") {
+        Some(value) => Some((name, true, value)),
+        None => Some((name, false, rest.strip_prefix('=')?)),
+    }
+}
+
+/// The value of a shell variable, empty when it has none.
+fn value_of(found: &[(String, String)], name: &str) -> String {
+    match found.iter().rev().find(|(n, _)| n == name) {
+        Some((_, v)) => v.clone(),
+        None => std::env::var(name).unwrap_or_default(),
+    }
+}
+
+/// The word at the beginning of `text`, expanded and without its quotes, and what follows it.
+fn shell_word<'a>(text: &'a str, found: &[(String, String)]) -> (String, &'a str) {
     let mut out = String::new();
-    let mut rest = v;
-    if let Some(r) = rest.strip_prefix('~') {
-        if r.is_empty() || r.starts_with('/') {
-            out.push_str(&std::env::var("HOME").unwrap_or_default());
-            rest = r;
+    let mut quoted = false; // inside "…"
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if !quoted && (c.is_whitespace() || ";&|()<>".contains(c)) {
+            break;
         }
-    }
-    let mut chars = rest.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if c != '$' {
-            out.push(c);
-            continue;
-        }
-        let tail = &rest[i + 1..];
-        if let Some(t) = tail.strip_prefix('{') {
-            if let Some(end) = t.find('}') {
-                out.push_str(&lookup(&t[..end]));
-                for _ in 0..end + 2 {
-                    chars.next();
+        let after = &rest[c.len_utf8()..];
+        rest = match c {
+            '\'' if !quoted => {
+                let (inside, after) = after.split_once('\'').unwrap_or((after, ""));
+                out.push_str(inside);
+                after
+            }
+            '"' => {
+                quoted = !quoted;
+                after
+            }
+            '\\' => match after.chars().next() {
+                Some('\n') => &after[1..],
+                Some(n) => {
+                    if quoted && !"$`\"\\".contains(n) {
+                        out.push('\\');
+                    }
+                    out.push(n);
+                    &after[n.len_utf8()..]
                 }
-                continue;
+                None => after,
+            },
+            '$' => {
+                let (name, after) = variable_name(after);
+                if name.is_empty() {
+                    out.push('$');
+                } else {
+                    out.push_str(&value_of(found, name));
+                }
+                after
             }
-        }
-        let name: String = tail
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        if name.is_empty() {
-            out.push('$');
-        } else {
-            out.push_str(&lookup(&name));
-            for _ in 0..name.len() {
-                chars.next();
+            '~' if rest.len() == text.len()
+                && after
+                    .chars()
+                    .next()
+                    .is_none_or(|n| n == '/' || n.is_whitespace()) =>
+            {
+                out.push_str(&std::env::var("HOME").unwrap_or_default());
+                after
             }
-        }
+            _ => {
+                out.push(c);
+                after
+            }
+        };
     }
-    out
+    (out, rest)
+}
+
+/// The name of the variable after a `$` (none: it is only a dollar), and what follows it.
+fn variable_name(text: &str) -> (&str, &str) {
+    if let Some(braced) = text.strip_prefix('{').and_then(|t| t.split_once('}')) {
+        return braced;
+    }
+    let end = text.find(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+    text.split_at(end.unwrap_or(text.len()))
 }
 
 /// The configuration file that gives `key` its value, when one does (the environment does
@@ -381,5 +431,28 @@ mod conf_tests {
         assert_eq!(assignment(text, "MARIONNET_NONE"), None);
         let home = std::env::var("HOME").unwrap_or_default();
         assert_eq!(assignment("P=~/m\n", "P"), Some(format!("{home}/m")));
+    }
+
+    /// As `bash` answers (each line was tried in it).
+    #[test]
+    fn a_sourced_file_is_read_as_a_shell_does() {
+        let is = |text: &str, value: Option<&str>| {
+            assert_eq!(assignment(text, "A").as_deref(), value, "{text}");
+        };
+        is("A='[6.1] con=null'  # a comment\n", Some("[6.1] con=null"));
+        is("A=b#c d=e\n", Some("b#c"));
+        is("A='/3.2/'\nA+=' /-i386$/'\n", Some("/3.2/ /-i386$/"));
+        is(r#"A="/6.12\(-ghost\)?\$/""#, Some(r"/6.12\(-ghost\)?$/"));
+        is(r#"A="a \"b\" 'c'"'d "'\ e"#, Some(r#"a "b" 'c'd " e"#));
+        is("L='one\nA=two\nthree'\nA=four", Some("four"));
+        is("L='one\nA=two'\n", None);
+        is("export A=1 B=2; C=3\n", Some("1"));
+        is("A=xterm -T -e\n", None);
+        is("A=1\necho 'x' A=2 \"y\"\nB=$A\n", Some("1"));
+        is("P=/usr\nA=${P}/x$P-$\n", Some("/usr/x/usr-$"));
+        is("A=\n", Some(""));
+        is("1A=2\n# A=3\nBA=4", None);
+        is("A='not closed", Some("not closed"));
+        assert_eq!(assignment("è=1\nA=caffè\n", "A").as_deref(), Some("caffè"));
     }
 }

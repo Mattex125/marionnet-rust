@@ -1,0 +1,57 @@
+[
+  {
+    "on": [
+      "m1"
+    ],
+    "before": [
+      "stop m1"
+    ],
+    "reply": {
+      "ok": true,
+      "closed": true,
+      "saved": true,
+      "notifications": []
+    },
+    "disks": [
+      "the last words of a guest"
+    ]
+  },
+  {
+    "on": [
+      "m2",
+      "r1"
+    ],
+    "before": [],
+    "reply": {
+      "ok": true,
+      "closed": true,
+      "saved": true,
+      "notifications": []
+    },
+    "disks": [
+      "the last words of a guest",
+      "the last words of a guest",
+      "the last words of a guest"
+    ]
+  },
+  {
+    "on": [
+      "m1",
+      "m2"
+    ],
+    "before": [
+      "shutdown-all"
+    ],
+    "reply": {
+      "ok": true,
+      "closed": true,
+      "saved": true,
+      "notifications": []
+    },
+    "disks": [
+      "the last words of a guest",
+      "the last words of a guest",
+      "the last words of a guest"
+    ]
+  }
+]

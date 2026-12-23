@@ -92,6 +92,27 @@ struct Loaded {
     defects: Value,
     can: Vec<String>,
     state: String,
+    /// A NAT bridge on a computer with no IPv6 connection of its own.
+    no_ipv6: bool,
+}
+
+const NO_IPV6: &str = "The IPv6 fields are disabled because this computer has no IPv6 address and \
+                       no IPv6 route of its own. A bridge cannot give the virtual machines an IPv6 \
+                       access it does not have itself.";
+
+impl Loaded {
+    /// Can this field be changed now? As in the original's dialog of the NAT bridge: what is
+    /// about IPv6 is shown, but fixed, where the computer has no IPv6 to share (the values stay
+    /// in the project), and the address and its announcement where IPv6 is not asked for.
+    fn can_change(&self, key: &str) -> bool {
+        match key {
+            "ipv6_enabled" => !self.no_ipv6,
+            "ipv6_address" | "radvd_enabled" => {
+                !self.no_ipv6 && self.fields.get("ipv6_enabled").is_some_and(|v| v == "true")
+            }
+            _ => true,
+        }
+    }
 }
 
 fn load_job(s: &Server, name: &str) -> Option<Loaded> {
@@ -112,7 +133,7 @@ fn load_job(s: &Server, name: &str) -> Option<Loaded> {
         specs,
         ..Loaded::default()
     };
-    let inv = s.lock().inv.clone();
+    let inv = s.installed();
     let inst = if kind == "router" {
         &inv.router
     } else {
@@ -179,6 +200,7 @@ fn load_job(s: &Server, name: &str) -> Option<Loaded> {
     if d["ok"] == true {
         l.defects = d;
     }
+    l.no_ipv6 = kind == "nat_bridge" && !marionnet_core::host::has_ipv6_uplink();
     Some(l)
 }
 
@@ -503,6 +525,13 @@ impl Ui {
             .map(|e| e.editor.value())
     }
 
+    /// Can a person change this field (tests)?
+    pub fn inspector_can_change(&self, key: &str) -> bool {
+        let editors = self.inspector.editors.borrow();
+        let editor = editors.iter().find(|e| e.key == key);
+        editor.is_some_and(|e| e.editor.row().get_sensitive())
+    }
+
     pub fn inspector_error(&self, key: &str) -> Option<String> {
         self.inspector.errors.borrow().get(key).cloned()
     }
@@ -607,6 +636,10 @@ impl Ui {
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let editor = self.editor_for(f, value, l);
+            editor.row().set_sensitive(l.can_change(&f.key));
+            if l.no_ipv6 {
+                group.set_description((f.group == "Network").then_some(NO_IPV6));
+            }
             group.add(&editor.row());
             i.editors.borrow_mut().push(FieldEditor {
                 key: f.key.clone(),
@@ -1081,7 +1114,8 @@ impl Ui {
             .await;
     }
 
-    /// A running component takes an interface's change at its next start: now, or later?
+    /// A running (or sleeping) component takes a change of its interfaces at its next start:
+    /// now, or later?
     pub(super) async fn restart_choice(&self, name: &str) -> &'static str {
         let d = adw::AlertDialog::new(
             Some(&format!("Restart {name}?")),
@@ -1102,7 +1136,7 @@ impl Ui {
             return;
         };
         let name = l.name.clone();
-        let on = l.state == "on";
+        let running = l.state == "on" || l.state == "sleeping";
         let spec = l.specs.iter().find(|f| f.key == key).cloned();
         if let Some(e) = spec
             .as_ref()
@@ -1111,7 +1145,7 @@ impl Ui {
             self.show_refusal(&key, e);
             return;
         }
-        let needs_choice = on
+        let needs_choice = running
             && (key.starts_with("ifconfig:") || (key.starts_with("defects:") && l.kind != "cable"));
         let restart = if needs_choice {
             self.restart_choice(&name).await

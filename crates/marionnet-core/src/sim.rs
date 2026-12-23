@@ -9,11 +9,13 @@
 //!   `setpriv --pdeathsig KILL -- <program> <args>`: the parent-death signal is tied to the
 //!   forking thread, so that thread must live as long as the simulation (FASE1 § 2.3).
 //! - **Death monitor.** A waiter thread per child reaps it; if the child was still monitored
-//!   (it was not terminated on purpose), its pid is sent to the death channel.
+//!   (it was not terminated on purpose), its pid is sent to the death channel. What a UML
+//!   kernel leaves is killed first (`remains`).
 //! - **Sockets.** A VDE program is ready when its socket appears in `/proc/net/unix`; the
 //!   names are `<working dir>/<prefix><digits>`, as the oracle draws them.
 
 use crate::ocaml::Rng;
+use crate::remains;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -32,6 +34,7 @@ struct SpawnReq {
     args: Vec<String>,
     env: Vec<(String, String)>,
     stdout: Option<std::fs::File>,
+    uml: bool,
     reply: Sender<std::io::Result<Process>>,
 }
 
@@ -131,8 +134,10 @@ impl Spawner {
                         ),
                         None => (Stdio::null(), Stdio::null()),
                     };
+                    let uml = r.uml.then(remains::new_id);
                     cmd.args(&r.args)
                         .envs(r.env.iter().map(|(k, v)| (k, v)))
+                        .envs(uml.iter().map(|id| (remains::VARIABLE, id)))
                         .stdin(stdin)
                         .stdout(out)
                         .stderr(err);
@@ -146,7 +151,13 @@ impl Spawner {
                         };
                         let (m, d, pid, death) =
                             (p.monitored.clone(), p.done.clone(), p.pid, death.clone());
+                        let uml = uml.map(|id| (remains::Guard::over(pid, &id), id));
                         std::thread::spawn(move || {
+                            if let Some((guard, id)) = uml {
+                                remains::wait_unreaped(pid);
+                                remains::clean_up_after(pid, &id);
+                                guard.dismiss();
+                            }
                             let _ = child.wait();
                             d.store(true, Ordering::SeqCst);
                             if m.load(Ordering::SeqCst) {
@@ -162,16 +173,18 @@ impl Spawner {
     }
 
     pub fn spawn(&self, program: &str, args: &[String]) -> std::io::Result<Process> {
-        self.spawn_full(program, args, &[], None)
+        self.spawn_full(program, args, &[], None, false)
     }
 
-    /// Spawn with extra environment variables and, optionally, stdout/stderr to a file.
+    /// Spawn with extra environment variables and, optionally, stdout/stderr to a file. `uml`:
+    /// it is a UML kernel.
     pub fn spawn_full(
         &self,
         program: &str,
         args: &[String],
         env: &[(String, String)],
         stdout: Option<std::fs::File>,
+        uml: bool,
     ) -> std::io::Result<Process> {
         let (rtx, rrx) = channel();
         let tx = self.tx.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -180,6 +193,7 @@ impl Spawner {
             args: args.to_vec(),
             env: env.to_vec(),
             stdout,
+            uml,
             reply: rtx,
         })
         .map_err(|_| std::io::Error::other("the spawner is gone"))?;
@@ -230,7 +244,7 @@ pub fn setpriv_is_usable() -> bool {
 
 /// `Initialization.Path.vde_prefix`.
 pub fn vde_prefix() -> String {
-    std::env::var("MARIONNET_VDE_PREFIX").unwrap_or_default()
+    crate::config::variable("MARIONNET_VDE_PREFIX").unwrap_or_default()
 }
 
 /// A fresh socket name `<dir>/<prefix><digits>` that does not exist.

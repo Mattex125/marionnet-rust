@@ -1,0 +1,5 @@
+{
+  "interface_up": true,
+  "default_route": true,
+  "ping6": true
+}

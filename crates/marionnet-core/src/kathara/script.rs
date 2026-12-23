@@ -13,13 +13,13 @@
 //
 // boot.sh, in Kathará's order: the image's own network services out of the way (trixie's
 // systemd-networkd puts eth0 under DHCP), the host name, Kathará's sysctls (every device
-// forwards, no rp_filter, IPv6 off unless asked), every interface up (the relay leaves those
-// without an address down), the files in place, /etc/hosts, the permissions Kathará gives,
-// the environment, shared.startup, <device>.startup, the exec commands, /tmp/EOS. eth42, the
-// interface Marionnet adds towards the host, loses its address before the lab's scripts run:
-// a Kathará device has nothing like it, and the lab's routing daemons would announce its
-// network (`redistribute connected`) to the whole lab. Marionnet's own channel to the guest
-// (hostfs, mconsole) does not use it.
+// forwards, no rp_filter, IPv6 off unless asked) and those it gives each interface, every
+// interface up (the relay leaves those without an address down), the files in place, /etc/hosts,
+// the permissions Kathará gives, the environment, shared.startup, <device>.startup, the exec
+// commands, /tmp/EOS. eth42, the interface Marionnet adds towards the host, loses its address
+// before the lab's scripts run: a Kathará device has nothing like it, and the lab's routing
+// daemons would announce its network (`redistribute connected`) to the whole lab. Marionnet's
+// own channel to the guest (hostfs, mconsole) does not use it.
 
 /// What the script of one device is made of.
 pub struct Device<'a> {
@@ -43,6 +43,35 @@ pub struct Device<'a> {
 /// Single-quote a string for bash.
 pub fn sq(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// Is this the sysctl of one interface (`net.ipv6.conf.eth0.accept_ra=2`)? Kathará gives those
+/// to the interface when it adds it, after the container's own.
+fn is_of_an_interface(sysctl: &str) -> bool {
+    ["ipv4.conf", "ipv4.neigh", "ipv6.conf", "ipv6.neigh"]
+        .iter()
+        .any(|k| sysctl.starts_with(&format!("net.{k}.eth")))
+}
+
+/// The sysctls of a new interface of a Kathará device, but for the device's own (they follow).
+/// In Marionnet the interfaces were there before the script, and the guest's system has been at
+/// them: trixie puts `rp_filter=2` on each and `accept_ra=0` on eth0. IPv6 gives the `default`
+/// values, the device's among them, only to interfaces made later; IPv4 to all.
+fn sysctls_of_interface(i: usize, ipv6: bool, own: &[&String]) -> Vec<String> {
+    let mut all = vec![format!("net.ipv4.conf.eth{i}.rp_filter=0")];
+    if ipv6 {
+        all.push(format!("net.ipv6.conf.eth{i}.accept_ra=1"));
+        all.extend(
+            own.iter()
+                .filter_map(|x| x.strip_prefix("net.ipv6.conf.default."))
+                .map(|x| format!("net.ipv6.conf.eth{i}.{x}")),
+        );
+        all.push(format!("net.ipv6.conf.eth{i}.disable_ipv6=0"));
+        all.push(format!("net.ipv6.conf.eth{i}.forwarding=1"));
+    } else {
+        all.push(format!("net.ipv6.conf.eth{i}.disable_ipv6=1"));
+    }
+    all
 }
 
 /// The boot sequence (boot.sh).
@@ -88,7 +117,6 @@ pub fn boot_sh(d: &Device) -> String {
         &format!("echo {} > /etc/hostname", sq(d.kathara_name)),
     );
     lab(&mut s, "");
-    lab(&mut s, "# Kathará's sysctls, then the device's");
     let mut sys = vec![
         "net.ipv4.conf.all.rp_filter=0".to_string(),
         "net.ipv4.conf.default.rp_filter=0".into(),
@@ -112,7 +140,24 @@ pub fn boot_sh(d: &Device) -> String {
             "net.ipv6.conf.all.forwarding=0".into(),
         ]);
     }
-    sys.extend(d.sysctls.iter().cloned());
+    let (of_interfaces, own): (Vec<&String>, Vec<&String>) =
+        d.sysctls.iter().partition(|x| is_of_an_interface(x));
+    sys.extend(own.iter().map(|x| x.to_string()));
+    for i in 0..d.interfaces {
+        sys.extend(sysctls_of_interface(i, d.ipv6, &own));
+    }
+    sys.extend(of_interfaces.into_iter().cloned());
+    if d.ipv6 {
+        lab(
+            &mut s,
+            "# down and up again: new to IPv6, as Kathará's are, they look for a router",
+        );
+        lab(&mut s, "for i in $IFACES; do ip link set \"$i\" down; done");
+    }
+    lab(
+        &mut s,
+        "# Kathará's sysctls and the device's, then those of each interface",
+    );
     for x in &sys {
         lab(&mut s, &format!("sysctl -q -w {} 2>/dev/null", sq(x)));
     }
@@ -428,6 +473,54 @@ mod tests {
         assert!(!b.contains("IFACES=\"eth0 eth1 eth42"));
         assert!(b.contains("export A='it'\\''s'"));
         assert!(b.rfind("touch /tmp/EOS").unwrap() > b.find("startup.log").unwrap());
+        // no IPv6 asked for: none, on any interface
+        assert!(b.contains("net.ipv6.conf.eth1.disable_ipv6=1"));
+        assert!(!b.contains("disable_ipv6=0") && !b.contains(" down;"));
+    }
+
+    #[test]
+    fn the_interfaces_are_as_kathara_makes_them_then_as_the_device_wants_them() {
+        let mut d = dev();
+        d.ipv6 = true;
+        d.sysctls = vec![
+            "net.ipv6.conf.eth1.accept_ra=2".into(),
+            "net.ipv6.conf.default.accept_ra=0".into(),
+            "net.ipv6.conf.all.forwarding=0".into(),
+        ];
+        let b = boot_sh(&d);
+        let set: Vec<&str> = b
+            .lines()
+            .filter_map(|l| l.strip_prefix("sysctl -q -w '")?.split('\'').next())
+            .collect();
+        let last = |k: &str| {
+            let of_k = |x: &&&str| x.strip_prefix(k).is_some_and(|v| v.starts_with('='));
+            set.iter().rfind(of_k).copied().unwrap_or_default()
+        };
+        // the container is as the device wants it, but each interface is told to forward
+        assert_eq!(
+            last("net.ipv6.conf.all.forwarding"),
+            "net.ipv6.conf.all.forwarding=0"
+        );
+        for i in ["eth0", "eth1"] {
+            assert!(set.contains(&format!("net.ipv4.conf.{i}.rp_filter=0").as_str()));
+            for v in ["forwarding=1", "disable_ipv6=0"] {
+                let whole = format!("net.ipv6.conf.{i}.{v}");
+                assert_eq!(last(whole.split('=').next().unwrap()), whole);
+            }
+        }
+        // the device's default is what a new interface has; what it says of one comes last
+        assert_eq!(
+            last("net.ipv6.conf.eth0.accept_ra"),
+            "net.ipv6.conf.eth0.accept_ra=0"
+        );
+        assert_eq!(
+            last("net.ipv6.conf.eth1.accept_ra"),
+            "net.ipv6.conf.eth1.accept_ra=2"
+        );
+        // while they are down, then up
+        let at = |x: &str| b.find(x).unwrap();
+        assert!(at("\"$i\" down") < at("sysctl -q"));
+        assert!(b.rfind("sysctl -q").unwrap() < at("\"$i\" up"));
     }
 
     #[test]

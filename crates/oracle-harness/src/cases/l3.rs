@@ -14,8 +14,8 @@
 
 use super::common::*;
 use crate::ensure;
-use crate::session::{chown_tree, LaunchOpts, Session};
-use crate::suite::{fail, Case, Ctx, Fault, Level, Need, R};
+use crate::session::{chown_tree, Backend, LaunchOpts, Session};
+use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -41,14 +41,35 @@ fn exec(s: &Session, vm: &str, cmd: &str, timeout: u32) -> Result<(i64, String),
     ))
 }
 
+/// Wait until `name` is on. The original answers "timeout" at once when its GTK thread is slow,
+/// as on a slow computer: it is asked again.
+fn wait_on(s: &Session, name: &str, limit: Duration) -> R {
+    let t0 = Instant::now();
+    loop {
+        let r = s.ctl(&format!(
+            "wait {name} --state=on --timeout={}",
+            limit.as_secs()
+        ))?;
+        if r.ok() {
+            return Ok(());
+        }
+        let busy = r.raw.contains("the GTK main thread did not answer");
+        ensure!(
+            busy && t0.elapsed() < limit,
+            "{name} did not start: {}\n{}",
+            r.raw,
+            s.ctl("notifications").map(|r| r.raw).unwrap_or_default()
+        );
+    }
+}
+
 /// Start the given components and wait until every guest among them answers `exec`.
 pub(super) fn boot(s: &Session, names: &[&str], guests: &[&str]) -> R {
     for n in names {
         s.ok(&format!("start {n}"))?;
     }
     for n in names {
-        let r = s.ctl(&format!("wait {n} --state=on --timeout=120"))?;
-        ensure!(r.ok(), "{n} did not start: {}", r.raw);
+        wait_on(s, n, Duration::from_secs(120))?;
     }
     let t0 = Instant::now();
     for g in guests {
@@ -631,9 +652,28 @@ fn l3_11(ctx: &mut Ctx) -> R {
     res
 }
 
+/// `ping6`, until something comes back or `tries` are over: how many routers the answer crossed.
+fn ping6(s: &Session, vm: &str, target: &str, tries: u32) -> Result<Option<u32>, Fault> {
+    for _ in 0..tries {
+        let (_, out) = exec(s, vm, &format!("ping6 -c 3 -i 0.3 -W 2 {target}"), 30)?;
+        let ttl = out
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix("ttl=")?.parse::<u32>().ok());
+        if let Some(ttl) = ttl {
+            return Ok(Some(64u32.saturating_sub(ttl)));
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    Ok(None)
+}
+
 // L3-12 — IPv6 address and gateway, MTU and MAC from ifconfig-set. A second pair is given
-// IPv6 only: on the wheezy image its interface stays DOWN (quirk Q-19), recorded as a verdict.
+// IPv6 only: on the original's wheezy image the interface stays DOWN (quirk Q-19), which the
+// port does not keep (divergences.toml).
 fn l3_12(ctx: &mut Ctx) -> R {
+    if ctx.env.containers.is_some() && !kernel_has_ipv6() {
+        return skip(NO_IPV6);
+    }
     let s = l3_session(ctx)?;
     new_project(&s, "v6.mar")?;
     play(&s, &format!(
@@ -643,7 +683,8 @@ fn l3_12(ctx: &mut Ctx) -> R {
          ifconfig-set m1 eth0 ipv6-gateway fc00:1::2\nifconfig-set m1 eth0 mtu 1400\n\
          ifconfig-set m1 eth0 mac-address 02:04:06:aa:bb:cc\n\
          add machine m3 {WHEEZY}\nadd machine m4 {WHEEZY}\nconnect c2 m3:eth0 m4:eth0 --crossover\n\
-         ifconfig-set m3 eth0 ipv6-address fc00:2::3/64\nifconfig-set m4 eth0 ipv6-address fc00:2::4/64"
+         ifconfig-set m3 eth0 ipv6-address fc00:2::3/64\nifconfig-set m4 eth0 ipv6-address fc00:2::4/64\n\
+         ifconfig-set m3 eth0 ipv6-gateway fc00:2::4"
     ))?;
     boot(&s, &["m1", "m2", "m3", "m4"], &["m1", "m2", "m3", "m4"])?;
     std::thread::sleep(Duration::from_secs(3)); // DAD
@@ -666,13 +707,21 @@ fn l3_12(ctx: &mut Ctx) -> R {
     );
     ensure!(got > 0, "ping6 failed:\n{p6}");
     let (_, link3) = exec(&s, "m3", "ip link show dev eth0", 10)?;
-    let (_, p6b) = exec(&s, "m3", "ping6 -c 3 -i 0.2 fc00:2::4", 20)?;
-    let v6only_up = link3.contains(",UP");
-    let v6only_reach = parse_ping(&p6b).map(|p| p.received > 0).unwrap_or(false);
+    let (_, route3) = exec(&s, "m3", "ip -6 route show", 10)?;
+    let v6only = json!({
+        "interface_up": link3.contains(",UP"),
+        "default_route": route3.contains("default via fc00:2::4"),
+        "ping6": ping6(&s, "m3", "fc00:2::4", 2)?.is_some()
+    });
+    ensure!(
+        matches!(ctx.backend, Backend::Oracle)
+            || v6only == json!({"interface_up": true, "default_route": true, "ping6": true}),
+        "an interface with an IPv6 address only does not work: {v6only}\n{link3}\n{route3}"
+    );
     ctx.golden("verdicts", &json!({
-        "dual_stack": {"address": true, "mtu": true, "mac": true, "default_route": true, "ping6": true},
-        "ipv6_only": {"interface_up": v6only_up, "ping6": v6only_reach}
+        "dual_stack": {"address": true, "mtu": true, "mac": true, "default_route": true, "ping6": true}
     }))?;
+    ctx.golden("ipv6-only", &v6only)?;
     Ok(())
 }
 
@@ -860,15 +909,16 @@ fn l3_16(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
-// L3-17 — robustness: Marionnet killed with SIGKILL takes its whole simulation with it.
+// L3-17 — robustness: Marionnet killed with SIGKILL takes its whole simulation with it. What the
+// original leaves all the same (quirk Q-18), the port does not (divergences.toml).
 fn l3_17(ctx: &mut Ctx) -> R {
     let mut s = l3_session(ctx)?;
     new_project(&s, "kill.mar")?;
     play(&s, &format!("add switch s1\nadd machine m1 {WHEEZY}\nadd machine m2 {WHEEZY}\nconnect c1 m1:eth0 s1:port1\nconnect c2 m2:eth0 s1:port2"))?;
     boot(&s, &["s1", "m1", "m2"], &["m1", "m2"])?;
     // What the oracle guarantees (CLAUDE.md of the oracle, trap 6): its DIRECT children die
-    // with it (setpid --pdeathsig KILL); grandchildren (the UML kernel's own processes, its
-    // xterm consoles and port-helpers) are left to `marionnet-cleanup'. Quirk Q-18.
+    // with it (setpriv --pdeathsig KILL); grandchildren (the UML kernel's own processes, its
+    // xterm consoles and port-helpers) are left to `marionnet-cleanup'.
     let direct: Vec<(u32, String)> = s
         .session_processes()
         .into_iter()
@@ -911,21 +961,22 @@ fn l3_17(ctx: &mut Ctx) -> R {
         clean,
         "direct children survived the death of Marionnet: {left:?}"
     );
-    if containers {
-        // each has a guardian, which removes it
-        wait_until(Duration::from_secs(30), || {
-            s.session_processes().len() + machines() == 0
-        });
+    let grandchildren = || s.session_processes().len() + if containers { machines() } else { 0 };
+    if !matches!(ctx.backend, Backend::Oracle) {
+        // each machine has a guardian, which removes it
+        ensure!(
+            wait_until(Duration::from_secs(30), || grandchildren() == 0),
+            "of the machines are left: {:?}",
+            s.session_processes()
+        );
     }
-    let grandchildren = s.session_processes().len() + if containers { machines() } else { 0 };
-    ctx.note(format!(
-        "{grandchildren} grandchildren left for marionnet-cleanup"
-    ));
+    let left = grandchildren();
+    ctx.note(format!("{left} grandchildren left"));
+    ctx.golden("verdicts", &json!({"direct_children_died": true}))?;
     ctx.golden(
-        "verdicts",
-        &json!({"direct_children_died": true, "grandchildren_left_to_cleanup": grandchildren > 0}),
-    )?;
-    Ok(())
+        "grandchildren",
+        &json!({"left_to_marionnet_cleanup": left > 0}),
+    )
 }
 
 // L3-18 — the x86_64 trixie image boots and talks (needs a host without AMX).
@@ -940,6 +991,274 @@ fn l3_18(ctx: &mut Ctx) -> R {
     );
     ctx.golden("verdicts", &json!({"trixie_pair_reachable": true}))?;
     Ok(())
+}
+
+// L3-19 — what a machine writes until the end is in the saved project: closing it waits for a
+// machine that is shutting down, and shuts down one that is on.
+fn l3_19(ctx: &mut Ctx) -> R {
+    let s = l3_session(ctx)?;
+    let p = new_project(&s, "late.mar")?;
+    play(&s, &format!("add machine m1 {WHEEZY}"))?;
+    boot(&s, &["m1"], &["m1"])?;
+    for (work, stopped) in [("one", true), ("two", false)] {
+        // a program that writes all the time (and says on this side how far it is), then, told
+        // to quit, writes the rest, as a database does
+        let writes = format!(
+            "trap 'echo the rest >> /root/{work}; exit' TERM; n=0; while :; do n=$((n+1)); \
+             echo $n >> /root/{work}; echo $n > /mnt/hostfs/{work}; sleep 0.1; done"
+        );
+        exec(&s, "m1", &format!("({writes}) > /dev/null 2>&1 &"), 20)?;
+        let said = format!(
+            "find '{}' -path '*/hostfs/m1/{work}' -exec cat {{}} +",
+            s.dir.join("tmp").display()
+        );
+        let mut reached = 0;
+        let mut look = || {
+            let now = sh(&said).ok().and_then(|n| n.trim().parse().ok());
+            reached = now.unwrap_or(0).max(reached);
+            reached
+        };
+        ensure!(
+            wait_until(Duration::from_secs(60), || look() >= 30),
+            "m1 does not write"
+        );
+        if stopped {
+            s.ok("stop m1")?;
+            // under way, and not over: a container takes some tenths of a second, a guest of
+            // User-Mode Linux some seconds
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        look();
+        s.ok("close --save")?;
+        s.ok(&format!("open {}", p.display()))?;
+        boot(&s, &["m1"], &["m1"])?;
+        let (_, all) = exec(&s, "m1", &format!("cat /root/{work}"), 30)?;
+        let lines: Vec<&str> = all.lines().collect();
+        ensure!(
+            lines.last() == Some(&"the rest") && lines.len() > reached,
+            "m1 had written {reached} lines when it was closed, and the project holds {}, to \
+             `{}`",
+            lines.len(),
+            lines.last().unwrap_or(&"")
+        );
+    }
+    ctx.golden(
+        "verdicts",
+        &json!({"stopped_just_before": "kept", "still_on": "kept"}),
+    )?;
+    Ok(())
+}
+
+/// Two machines with IPv6 only at the ends of a row of routers, whose routes come from
+/// `protocol` (with one router none is needed).
+fn ipv6_across(ctx: &Ctx, routers: usize, protocol: &str) -> Result<Value, Fault> {
+    let s = l3_session(ctx)?;
+    new_project(&s, "rt6.mar")?;
+    let mut lab = format!("add machine m1 {GUIGNOL}\nadd machine m2 {GUIGNOL}\n");
+    let last = routers + 1;
+    for i in 1..=routers {
+        let (left, right) = (if i == 1 { 1 } else { 2 }, 1);
+        lab.push_str(&format!(
+            "add router r{i}\n\
+             ifconfig-set r{i} port1 ipv6-address 2001:db8:{i}::{left}/64\n\
+             ifconfig-set r{i} port2 ipv6-address 2001:db8:{}::{right}/64\n",
+            i + 1
+        ));
+        if i > 1 {
+            lab.push_str(&format!(
+                "connect c{i} r{}:port2 r{i}:port1 --crossover\n",
+                i - 1
+            ));
+        }
+    }
+    lab.push_str(&format!(
+        "connect left m1:eth0 r1:port1 --crossover\nconnect right r{routers}:port2 m2:eth0 --crossover\n\
+         ifconfig-set m1 eth0 ipv6-address 2001:db8:1::11/64\nifconfig-set m1 eth0 ipv6-gateway 2001:db8:1::1\n\
+         ifconfig-set m2 eth0 ipv6-address 2001:db8:{last}::22/64\nifconfig-set m2 eth0 ipv6-gateway 2001:db8:{last}::1"
+    ));
+    play(&s, &lab)?;
+    let names: Vec<String> = (1..=routers).map(|i| format!("r{i}")).collect();
+    for (i, r) in names.iter().enumerate() {
+        let conf = match protocol {
+            "ripng" => {
+                "hostname ripngd\npassword zebra\nrouter ripng\n network eth1\n network eth2\n \
+                        redistribute connected\n"
+                    .to_string()
+            }
+            "ospf6" => format!(
+                "hostname ospf6d\npassword zebra\n\
+                 interface eth1\n ipv6 ospf6 hello-interval 2\n ipv6 ospf6 dead-interval 8\n\
+                 interface eth2\n ipv6 ospf6 hello-interval 2\n ipv6 ospf6 dead-interval 8\n\
+                 router ospf6\n router-id 0.0.0.{}\n redistribute connected\n \
+                 interface eth1 area 0.0.0.0\n interface eth2 area 0.0.0.0\n",
+                i + 1
+            ),
+            _ => continue,
+        };
+        let file = write_work(&s, &format!("{protocol}-{r}.conf"), &conf)?;
+        s.ok(&format!(
+            "rc-set {r} --from={file} --field=quagga_{protocol} --enable --select"
+        ))?;
+    }
+    let mut all = vec!["m1", "m2"];
+    all.extend(names.iter().map(String::as_str));
+    boot(&s, &all, &all)?;
+    let there = format!("2001:db8:{last}::22");
+    let crossed = ping6(&s, "m1", &there, 30)?;
+    let (_, routes) = exec(&s, "r1", "ip -6 route show", 10)?;
+    ensure!(
+        crossed.is_some(),
+        "m1 cannot reach {there} ({protocol}, {routers} routers); the routes of r1:\n{routes}"
+    );
+    Ok(json!({
+        "end_to_end": true,
+        "routers_crossed": crossed,
+        "r1_has_the_last_network": routes.contains(&format!("2001:db8:{last}::/64"))
+    }))
+}
+
+// L3-20 — IPv6 beyond one network, on machines that have nothing else: across a router, then
+// across three that learn their routes with RIPng, and with OSPFv3.
+fn l3_20(ctx: &mut Ctx) -> R {
+    if ctx.env.containers.is_some() && !kernel_has_ipv6() {
+        return skip(NO_IPV6);
+    }
+    let verdicts = json!({
+        "one_router": ipv6_across(ctx, 1, "static")?,
+        "ripng": ipv6_across(ctx, 3, "ripng")?,
+        "ospf6": ipv6_across(ctx, 3, "ospf6")?,
+    });
+    ctx.golden("verdicts", &verdicts)
+}
+
+/// The network of a computer (`home`) and an Internet for it (`internet`), in two namespaces
+/// connected by a cable: both with IPv4 and IPv6.
+struct Uplink {
+    home: String,
+    internet: String,
+}
+
+impl Uplink {
+    const SERVER4: &'static str = "203.0.113.1";
+    const SERVER6: &'static str = "2001:db8:200::1";
+
+    fn new() -> Result<Uplink, Fault> {
+        let n = rand_u32() % 10000;
+        let u = Uplink {
+            home: format!("mrnhome{n}"),
+            internet: format!("mrninet{n}"),
+        };
+        let (h, i) = (&u.home, &u.internet);
+        sh(&format!(
+            "set -e; ip netns add {h}; ip netns add {i}\n\
+             ip -n {h} link set lo up; ip -n {i} link set lo up\n\
+             ip -n {h} link add up0 type veth peer name up0 netns {i}\n\
+             ip -n {h} link set up0 up; ip -n {i} link set up0 up\n\
+             ip -n {h} addr add 198.51.100.2/24 dev up0; ip -n {i} addr add 198.51.100.1/24 dev up0\n\
+             ip -n {h} addr add 2001:db8:100::2/64 dev up0 nodad\n\
+             ip -n {i} addr add 2001:db8:100::1/64 dev up0 nodad\n\
+             ip -n {h} route add default via 198.51.100.1\n\
+             ip -n {h} -6 route add default via 2001:db8:100::1\n\
+             ip -n {i} addr add {}/32 dev lo; ip -n {i} addr add {}/128 dev lo nodad",
+            Uplink::SERVER4,
+            Uplink::SERVER6
+        ))?;
+        Ok(u)
+    }
+
+    /// Run a command on the computer.
+    fn at_home(&self, cmd: &str) -> Result<String, Fault> {
+        sh(&format!("ip netns exec {} bash -c '{cmd}'", self.home))
+    }
+
+    /// What the bridge with IPv6 changes on the computer, and must put back.
+    fn forwarding(&self) -> Result<String, Fault> {
+        let all = "/proc/sys/net/ipv6/conf/all";
+        self.at_home(&format!("cat {all}/forwarding {all}/accept_ra"))
+    }
+}
+
+impl Drop for Uplink {
+    fn drop(&mut self) {
+        for ns in [&self.home, &self.internet] {
+            let _ = sh(&format!("ip netns del {ns}"));
+        }
+    }
+}
+
+// L3-21 — NAT bridge with IPv6: the guest gives itself an address of the announced network and
+// goes out, by IPv4 and by IPv6, through the translations. The Internet is ours: a runner of the
+// CI has no IPv6 of its own, and nothing is asked of the network of this computer.
+fn l3_21(ctx: &mut Ctx) -> R {
+    if !kernel_has_ipv6() {
+        return skip(NO_IPV6);
+    }
+    let u = Uplink::new()?;
+    let before = u.forwarding()?;
+    let s = l3_session_with(
+        ctx,
+        LaunchOpts {
+            netns: Some(u.home.clone()),
+            ..LaunchOpts::default()
+        },
+    )?;
+    new_project(&s, "nat6.mar")?;
+    play(&s, &format!(
+        "add nat_bridge nb1\nset nb1 network_address 192.168.214.0\nset nb1 ipv6_address fd00:192:168:214::1/64\n\
+         set nb1 ipv6_enabled true\nset nb1 radvd_enabled true\n\
+         add machine m1 {WHEEZY}\nconnect c1 m1:eth0 nb1:port1"
+    ))?;
+    // each step of the gate is a `sudo` of its own: long, on a slow computer
+    s.ok("start nb1")?;
+    wait_on(&s, "nb1", Duration::from_secs(600))?;
+    let while_on = u.forwarding()?;
+    boot(&s, &["m1"], &["m1"])?;
+    // the lease puts the interface up; the rest is the kernel's own work
+    exec(&s, "m1", "sh -c 'dhclient -1 eth0 >/dev/null 2>&1'", 60)?;
+    let (mut addr, mut route) = (String::new(), String::new());
+    let numbered = wait_until(Duration::from_secs(40), || {
+        let ask = |cmd: &str| exec(&s, "m1", cmd, 10).map(|(_, out)| out);
+        addr = ask("ip -6 -o addr show dev eth0 scope global").unwrap_or_default();
+        route = ask("ip -6 route show").unwrap_or_default();
+        addr.contains("fd00:192:168:214:") && route.contains("default via fe80::")
+    });
+    ensure!(
+        numbered,
+        "the guest did not number itself:\n{addr}\n{route}\n{}\n{}",
+        s.ctl("notifications").map(|r| r.raw).unwrap_or_default(),
+        u.at_home("ip -br addr; ip -6 route; pgrep -a dnsmasq")?
+    );
+    let bridge = ping6(&s, "m1", "fd00:192:168:214::1", 5)?.is_some();
+    let internet6 = ping6(&s, "m1", Uplink::SERVER6, 5)?.is_some();
+    let internet4 = reachable(&s, "m1", Uplink::SERVER4)?;
+    ensure!(
+        bridge && internet6 && internet4,
+        "bridge={bridge} internet by IPv6={internet6} by IPv4={internet4}\n{}",
+        u.at_home("ip6tables-save; iptables-save; ip -br addr; ip -6 route")?
+    );
+    play(&s, "stop m1\nstop nb1")?;
+    s.ctl("wait-all --state=off --timeout=600")?;
+    std::thread::sleep(Duration::from_secs(2));
+    let left = u.at_home(
+        "iptables-save | grep marionnet; ip6tables-save | grep marionnet; ip -o link | grep mnbr; \
+         pgrep -fa \"[d]nsmasq.*192.168.214\"; ls /run/marionnet-natbridge/ipv6.state 2>/dev/null; true",
+    )?;
+    let after = u.forwarding()?;
+    ensure!(
+        left.trim().is_empty() && after == before,
+        "left behind:\n{left}\nforwarding and accept_ra: before {before:?}, while on {while_on:?}, after {after:?}"
+    );
+    ctx.golden(
+        "verdicts",
+        &json!({
+            "address_from_the_announced_network": numbered,
+            "bridge_reachable": bridge,
+            "internet_by_ipv6": internet6,
+            "internet_by_ipv4": internet4,
+            "forwarding_and_accept_ra_while_on": while_on.split_whitespace().collect::<Vec<_>>(),
+            "no_leftovers": true
+        }),
+    )
 }
 
 const IMG: &[Need] = &[Need::Images, Need::I386, Need::NetAdmin];
@@ -1088,6 +1407,30 @@ pub static CASES: &[Case] = &[
         needs: &[Need::Images, Need::NetAdmin, Need::Uml64],
         timeout: Duration::from_secs(600),
         run: l3_18,
+    },
+    Case {
+        id: "L3-19",
+        level: Level::L3,
+        title: "what a machine writes until the end is in the saved project",
+        needs: IMG,
+        timeout: Duration::from_secs(900),
+        run: l3_19,
+    },
+    Case {
+        id: "L3-20",
+        level: Level::L3,
+        title: "IPv6 only, across routers: static, RIPng, OSPFv3",
+        needs: IMG,
+        timeout: Duration::from_secs(1500),
+        run: l3_20,
+    },
+    Case {
+        id: "L3-21",
+        level: Level::L3,
+        title: "NAT bridge with IPv6: autoconfiguration, way out, no leftovers",
+        needs: IMG,
+        timeout: Duration::from_secs(1800),
+        run: l3_21,
     },
 ];
 

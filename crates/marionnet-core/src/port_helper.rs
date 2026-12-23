@@ -87,8 +87,12 @@ fn send_fd(fd: i32, target: i32, msg: &[u8]) -> i32 {
     }
 }
 
-/// The helper's whole job, then wait to be killed: never returns.
+/// The helper's whole job, then wait to be killed: never returns. The same program guards a
+/// kernel (`remains`).
 pub fn run(args: &[String]) -> ! {
+    if args.get(1).is_some_and(|a| a == crate::remains::GUARD) {
+        crate::remains::guard(args)
+    }
     let fd = if args.len() > 2 && args[1] == "-uml-socket" {
         // inherited a file name, not an open descriptor
         open_socket(&args[2])
@@ -120,7 +124,7 @@ pub fn is_port_helper_call(args: &[String]) -> bool {
         .and_then(|a| std::path::Path::new(a).file_name())
         .map(|n| n == "marionnet_uml_port_helper")
         .unwrap_or(false);
-    named || (args.len() > 2 && args[1] == "-uml-socket")
+    named || (args.len() > 2 && ["-uml-socket", crate::remains::GUARD].contains(&&*args[1]))
 }
 
 /// To be called first in `main`, before any thread, logging or use of stdout (fd 0 is the
@@ -155,6 +159,7 @@ mod tests {
             "--control-socket",
             "/tmp/s"
         ])));
+        assert!(is_port_helper_call(&v(&["marionnet", "-guard", "7", "a"])));
         assert!(!is_port_helper_call(&v(&["marionnet-rs", "-uml-socket"])));
         assert!(!is_port_helper_call(&v(&["marionnet"])));
     }

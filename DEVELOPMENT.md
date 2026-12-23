@@ -46,7 +46,9 @@ history) is one code. Its three contracts:
 - **the mconsole socket**, on which it answers `version`, `cad`, `halt`, `stop`, `go`, `sysrq`;
 - **the files of the hostfs folder**: `boot_parameters`, the startup scripts, the relay of
   `exec` and `report`, which the script inside the machine
-  (`src/scripts/marionnet-container-init.sh`) reads as a guest's relay does.
+  (`src/scripts/marionnet-container-init.sh`) reads as a guest's relay does. That script is the
+  first process of the machine: at a stop it runs what the others left for the shutdown, then
+  tells every program to end and gives it ten seconds, as the init of any machine does.
 
 It creates the container with no network and no privilege, plugs each card with `vde_plug2tap`,
 run in the container's own network namespace, and packs the files the machine changed (the
@@ -146,9 +148,10 @@ it prints the two commands that restore them.
 
 Continuous integration (`.github/workflows/`):
 
-- `ci.yml`, every push and pull request: formatting, clippy, unit and property tests, L1 on the
-  Rust backend against the goldens (with an image skeleton instead of the images), on x86-64 and
-  on ARM, and the GUI (its tests and L1 on the `gui` backend, under Xvfb);
+- `ci.yml`, every push to `main` and every pull request (by hand on any other branch, Actions →
+  ci → Run workflow): formatting, clippy, unit and property tests, L1 on the Rust backend against
+  the goldens (with an image skeleton instead of the images), on x86-64 and on ARM, and the GUI
+  (its tests and L1 on the `gui` backend, under Xvfb);
 - `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
   own runners:
   - K1 and K2 on every push and pull request (Kathará's lab reader and the import, against
@@ -156,7 +159,9 @@ Continuous integration (`.github/workflows/`):
   - the heavy jobs nightly, on demand (Actions → compat → Run workflow, any branch), and for
     every release: the original built from Launchpad at the pinned commit, then L1, L2 and L3
     (twice) on the oracle, `marionnet-rs` and the GUI, one job each; K2-03 (the imported
-    projects opened by the original); K3/K4 (Kathará's labs live, in Docker); then, with the
+    projects opened by the original); K3/K4 (Kathará's labs live, in Docker; K4 needs a CPU that
+    GitHub gives at random, and a warning on the whole run says when none of its three tries got
+    one: start it again, for `K4` alone); then, with the
     `.deb` installed on ARM (Ubuntu 24.04 and 26.04) and on a PC, L3, C and K3/K4 with
     containers for guests. They test
     against what this project does not control (the original under load, Docker Hub, the

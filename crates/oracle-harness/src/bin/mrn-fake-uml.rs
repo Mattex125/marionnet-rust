@@ -10,7 +10,8 @@
 //    host byte order + 512 bytes; reply err/more/len + data), recording every request
 //    (tool "mconsole") and exiting on `cad`, `halt`, `reboot`;
 //  - plays the guest side of the hostfs file protocol of `exec` and `report`
-//    (bin/scripts/marionnet-watch.sh), so that the host side can be observed without a guest.
+//    (bin/scripts/marionnet-watch.sh), so that the host side can be observed without a guest;
+//  - has a session of its own, as a UML kernel.
 
 use std::io::Write;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
@@ -137,13 +138,32 @@ fn main() {
         "boot_parameters": boot, "hostfs_listing": listing
     }));
 
+    unsafe { libc::setsid() };
+    // MRN_FAKE_UML_LEAVES=1: what does not end with a kernel, one process in its session (as
+    // those of a guest) and one in another (as the port helper), deaf to all but SIGKILL.
+    if std::env::var_os("MRN_FAKE_UML_LEAVES").is_some() {
+        for session in ["", "setsid "] {
+            let line = format!("trap '' HUP INT TERM; exec {session}sleep 600");
+            let sh = std::process::Command::new("sh").args(["-c", &line]).spawn();
+            if let Err(e) = sh {
+                eprintln!("mrn-fake-uml: sh: {e}");
+            }
+        }
+    }
+
+    // MRN_FAKE_UML_DIES=1: a kernel that this computer cannot run.
+    if std::env::var_os("MRN_FAKE_UML_DIES").is_some() {
+        std::process::exit(1);
+    }
+
     // Like a real kernel, create the COW file of ubda= (`ubda=<cow>,<backing>`) if absent, so
     // that the history treeview has a state to copy (L2-08).
-    if let Some(ubda) = param(&args, "ubda") {
-        let cow = ubda.split(',').next().unwrap_or("").replace('\\', "");
-        if !cow.is_empty() && !std::path::Path::new(&cow).exists() {
-            let _ = std::fs::write(&cow, b"fake-uml COW\n");
-        }
+    let cow = param(&args, "ubda")
+        .and_then(|u| u.split(',').next())
+        .map(|c| PathBuf::from(c.replace('\\', "")))
+        .filter(|c| !c.as_os_str().is_empty());
+    if let Some(c) = cow.as_ref().filter(|c| !c.exists()) {
+        let _ = std::fs::write(c, b"fake-uml COW\n");
     }
     let uml_dir = std::env::var_os("UML_DIR")
         .map(PathBuf::from)
@@ -203,6 +223,13 @@ fn main() {
                     .unwrap_or(false);
                 if !ignored && !refused && matches!(cmd.as_str(), "cad" | "halt" | "reboot") {
                     std::thread::sleep(Duration::from_millis(100));
+                    // MRN_FAKE_UML_LAST_WORDS=3: a guest that takes so many seconds to shut
+                    // down, and writes its disk last of all.
+                    let last_words = std::env::var("MRN_FAKE_UML_LAST_WORDS");
+                    if let (Some(s), Some(c)) = (last_words.ok(), &cow) {
+                        std::thread::sleep(Duration::from_secs(s.parse().unwrap_or(1)));
+                        let _ = std::fs::write(c, b"the last words of a guest\n");
+                    }
                     let _ = std::fs::remove_file(&sockp);
                     std::process::exit(0);
                 }

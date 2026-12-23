@@ -47,7 +47,8 @@ without a window.
 The **Project** menu (top left) creates, opens, saves, saves under another name, copies
 (**Copy To** writes a copy and keeps working on the current file) and closes projects. The
 title shows a dot while there are unsaved changes; closing or quitting then asks whether to
-save them.
+save them. A network that is running has to be stopped before it is saved or copied, because the
+disks of its machines are part of the project; closing and quitting stop it by themselves.
 
 Projects saved by older Marionnet versions (1.x) open too, with a warning: saving writes the
 current format, which those versions cannot read, so save under another name to keep the
@@ -69,7 +70,7 @@ original. Projects from Marionnet 0.90 must first be saved once by the original 
 - **View**: the mouse wheel moves, `Ctrl`+wheel or a pinch zooms, `Ctrl+0` shows everything,
   `Ctrl+1` is 100 %. The toolbar at the top right also **arranges** everything automatically
   (with the direction and spacing of Marionnet's classic drawing), shows **port names** and
-  **IPv4 addresses** on the cables, and **exports** the drawing as PNG, SVG or the Graphviz
+  **IP addresses** on the cables, and **exports** the drawing as PNG, SVG or the Graphviz
   source.
 
 Positions are saved in the project (`netmodel/layout.json`). A project made by the original
@@ -95,7 +96,8 @@ Selecting one component or one cable opens the panel on the right:
   and bridges' networks and services, the routers' Quagga services — and the **startup
   scripts**, edited with highlighting and a menu of ready-made snippets (enable forwarding,
   routes, addresses, NAT, services, RIP and OSPF lines…).
-- **Interfaces**: the MAC address, MTU, IPv4 and IPv6 addresses and gateways of each port.
+- **Interfaces**: the MAC address, MTU, IPv4 and IPv6 addresses and gateways of each port
+  (an address with the length of its network: `192.168.1.10/24`, `2001:db8:1::10/64`).
 - **Link Quality**: loss, duplication, flipped bits and delays, per port and direction (per
   direction for a cable).
 - **Journals** of a machine or router (boot, startup script, console, commands…), and
@@ -111,6 +113,21 @@ The views at the top (`Alt+1` to `Alt+5`) show the whole project at once: **Inte
 component in a state, exports a state as a variant, or deletes states (each component always
 keeps its first one). **Documents** are files kept in the project: import, open, remove.
 
+## IPv6
+
+A port can have an IPv4 address, an IPv6 one, or both; a machine can also give them to itself,
+in its console or in its startup script (`ip -6 …`, `radvd`). Routers forward both, and the
+Quagga services of a router include RIPng and OSPFv3. Two things depend on your computer:
+
+- **Out of the virtual network** IPv6 goes through a *NAT bridge*, with **IPv6** turned on in its
+  properties: it announces a private network, and the machines number themselves from it. It works
+  only where your computer has IPv6 itself, with a way to the Internet: elsewhere the fields are
+  greyed, and a bridge that asks for it starts with IPv4 only, and says so. The *world gateway* is
+  IPv4 only, as in the original Marionnet.
+- **In the machines that are containers** IPv6 is that of your computer's kernel. Nearly all have
+  it; where it was turned off (`ipv6.disable=1` at boot), Marionnet says so when such a machine
+  starts.
+
 ## Machines that are containers
 
 On an ARM computer every machine and router is a container, run by Podman as you, without any
@@ -120,13 +137,14 @@ scripts, interfaces, the routers' Quagga terminals, suspension, snapshots, `exec
 from a script. What is different:
 
 - **One kernel for all of them**, your computer's. What needs a module of the kernel works when
-  your computer has it, and nearly all do: VLANs, tunnels, netfilter, traffic control, multipath
-  routes, `ip rule`, VXLAN. `iptables-legacy` gives its rules to the newer nftables where the
-  kernel no longer has the old tables.
+  your computer has it, and nearly all do: IPv6, VLANs, tunnels, netfilter, traffic control,
+  multipath routes, `ip rule`, VXLAN. `iptables-legacy` gives its rules to the newer nftables
+  where the kernel no longer has the old tables.
 - **Memory** is not a limit: a machine takes what it needs, about 10 MB when it does nothing.
 - **No graphical programs** in the machines, and no `eth42`, the original's hidden card that
   gives your computer access to a guest: to reach one from outside, use a *NAT bridge*.
 - **No systemd**: a service starts with `service NAME start` (or `/etc/init.d/NAME start`).
+  Nor `reboot`: use *Restart*, or `poweroff` and then *Start*.
 - **Disks**: a snapshot holds the files that changed since the image. One made by a container
   cannot start a User-Mode Linux machine, nor the reverse: a project that comes from the other
   kind of computer opens, says so, and its machines start from a clean disk.

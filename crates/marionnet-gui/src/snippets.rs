@@ -7,7 +7,7 @@
 //! `router`, `switch`: their startup script) or a Quagga configuration field
 //! (`quagga_rip`…). Adding a snippet = adding a file and a line below.
 
-const FILES: [(&str, &str); 15] = [
+const FILES: [(&str, &str); 20] = [
     (
         "ipv4-forwarding",
         include_str!("../resources/snippets/ipv4-forwarding.sh"),
@@ -25,8 +25,16 @@ const FILES: [(&str, &str); 15] = [
         include_str!("../resources/snippets/static-route.sh"),
     ),
     (
+        "ipv6-route",
+        include_str!("../resources/snippets/ipv6-route.sh"),
+    ),
+    (
         "interface-address",
         include_str!("../resources/snippets/interface-address.sh"),
+    ),
+    (
+        "ipv6-address",
+        include_str!("../resources/snippets/ipv6-address.sh"),
     ),
     (
         "masquerade",
@@ -57,12 +65,24 @@ const FILES: [(&str, &str); 15] = [
         include_str!("../resources/snippets/zebra-static-route.sh"),
     ),
     (
+        "zebra-ipv6-route",
+        include_str!("../resources/snippets/zebra-ipv6-route.sh"),
+    ),
+    (
         "rip-network",
         include_str!("../resources/snippets/rip-network.sh"),
     ),
     (
+        "ripng-interface",
+        include_str!("../resources/snippets/ripng-interface.sh"),
+    ),
+    (
         "ospf-area0",
         include_str!("../resources/snippets/ospf-area0.sh"),
+    ),
+    (
+        "ospf6-area0",
+        include_str!("../resources/snippets/ospf6-area0.sh"),
     ),
     (
         "ready-marker",
@@ -165,6 +185,8 @@ mod tests {
         assert!(!ids("router", "rc_config_unix").contains(&"start-ssh"));
         assert_eq!(ids("switch", "rc_config"), vec!["switch-vlan"]);
         assert_eq!(ids("router", "quagga_rip"), vec!["rip-network"]);
+        assert_eq!(ids("router", "quagga_ripng"), vec!["ripng-interface"]);
+        assert_eq!(ids("router", "quagga_ospf6"), vec!["ospf6-area0"]);
     }
 
     #[test]

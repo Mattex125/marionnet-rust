@@ -213,15 +213,20 @@ pub fn run(args: Vec<String>) -> i32 {
     if let (true, Some(path)) = (cli.headless, &cli.socket) {
         serve::run_headless("marionnet", &cli.args, path);
     }
+    let refused = |d: String| {
+        eprintln!("marionnet: --control-socket: {d}");
+        1
+    };
+    let socket = cli.socket.as_deref();
+    if let Some(Err(d)) = socket.map(serve::check_path) {
+        return refused(d);
+    }
     // the order of the oracle: options, start-up probes, the socket, the session
     config::set_options(config::Options::from_args(&cli.args));
     serve::startup_probes();
-    let listener = match cli.socket.as_deref().map(serve::bind).transpose() {
+    let listener = match socket.map(serve::bind).transpose() {
         Ok(l) => l,
-        Err(d) => {
-            eprintln!("marionnet: --control-socket: {d}");
-            return 1;
-        }
+        Err(d) => return refused(d),
     };
     let server = match serve::new_server(&cli.args) {
         Ok(s) => s,
@@ -239,7 +244,9 @@ pub fn run(args: Vec<String>) -> i32 {
     }
     let app = application(CoreLink::new(server), cli.project, |_| {});
     // GTK must not see our options
-    i32::from(app.run_with_args(&["marionnet"]))
+    let code = app.run_with_args(&["marionnet"]);
+    serve::at_exit();
+    i32::from(code)
 }
 
 /// The application of `link`; `ready` is called with the window once it is shown (tests).

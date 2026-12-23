@@ -13,13 +13,16 @@ difference is declared, so none happens by accident.
 | Area | What is guaranteed | Cases of the suite |
 |---|---|---|
 | Project files | A project saved by marionnet-rs opens identically in the original, and the reverse. The formats of Marionnet 1.x (v1, v2) are read | L1-16, L1-19, L1-20 (15 projects × 2 directions × 3 hops), L1-23 |
-| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22 |
-| Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects, IPv6 give the same results | L3-01 … L3-18 |
+| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22, L1-24 |
+| Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects give the same results, with IPv6 as with IPv4 (alone too: across routers, with RIPng and OSPFv3, and out through a NAT bridge) | L3-01 … L3-21 |
 | Privileged helpers | The original helper scripts (carried unmodified in `host/`) are called with the arguments they accept | L2-14, L2-15, L2-21 |
-| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original, and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-03, K3-01 … K3-18, K4-01 … K4-13 |
+| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original, and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-03, K3-01 … K3-18, K4-01 … K4-14 |
 
 A difference in one of these cases fails the CI, and it cannot be declared away: the suite
-refuses a declared divergence on a contract case.
+refuses a declared divergence on a contract case, but for single observations named one by one in
+its code (`WAIVABLE`, in `crates/oracle-harness/src/contract.rs`): what the routing daemons of a
+Kathará lab decide, an interface that has only an IPv6 address, and what stays of the machines
+of a Marionnet that was killed ([below](#divergences-declared-so-far)).
 
 ## Outside the contract: free, when declared
 
@@ -30,14 +33,17 @@ corner case of the original is reproduced. There the port may improve on the ori
 - exact process command lines (for example the original gives `vde_switch` world-writable
   sockets with `-mod 777`);
 - waits and timings imitated from the original (a stop artificially lasting 2.5 s);
-- bugs of the original, for example `save-as` into a missing directory answering "saved"
-  without writing anything, or a cable's minimum/maximum delay applied as min ± max;
+- bugs of the original, for example a cable's minimum/maximum delay applied as min ± max;
+- a project that cannot be saved (a full disk, a folder that is not there): the original answers
+  "saved" all the same. The port says that it is not saved, and why, and the file stays what it
+  was. A project called `tmp.mar`, which the original saves empty, is saved like any other;
 - projects that name files outside their own folder (a startup script or a disk state called
   `../x` or `/home/…`) are refused at opening, where the original would read, write or delete
   those files;
 - what the original leaves unsaid: a project opened where no guest image is installed loses its
   machines and routers in both, and the port says so, in the window with a dialog, since saving
-  the project then would lose them for good;
+  the project then would lose them for good. A NAT bridge asked for IPv6 on a computer that has
+  none starts with IPv4 only in both, and the port says that too;
 - features the original does not have. The Kathará import is one, but it is not free: its
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.
@@ -53,11 +59,10 @@ record the original's timings on the host where they were taken (a half-second w
 Q-22; a stop answered 1.5 s late, Q-27): when the original differs from its own goldens
 there, the run shows a warning naming the cases, rather than failing. What blocks is what the
 port and the GUI do against those goldens, and the interoperability cases, which run the
-original live. Two tolerances for the original's own behaviour under load, never for the
-port's: when its GTK thread is slow to answer, a case is played once more; when it closes a
-control connection without answering while its process runs on (seen three times in all the
-runs so far), a request that only reads, or that closes the project without saving it, is sent
-once more. Anything that changes a project is never sent twice.
+original live. One tolerance for the original's own behaviour under load, never for the
+port's: when its GTK thread is slow to answer, or it leaves a request without a reply while its
+process runs on (a lock its garbage collector takes twice; seen four times in all the runs so
+far), the case is played once more, from the start.
 
 A feature the original lacks, with no other reference either, would be tested by a **native**
 case, whose expected results are recorded from the port (`mrn-suite record --backend rust
@@ -88,11 +93,11 @@ move the reference.
   marionnet-rs; on every device the same probe compares the state after boot (addresses,
   interfaces up or down, MTU, the routes no daemon made, the sysctls, `/etc/hosts`, the
   commands the startup scripts ran, the files of the device's folder and of `shared/`, the
-  daemons running), then, once routing has converged in both, all the routes and the
-  reachability matrix (a ping from every device to every address). Marionnet's management
-  interface (`eth42`) and route metrics are not compared. Kathará starts each lab twice: its
-  state after boot must be the same both times, and of what routing settles on only what both
-  starts agree on is the reference. K3 holds the labs whose devices
+  daemons running), then, once routing has converged in both, all the routes, the IPv6 addresses
+  that routers announced meanwhile, and the reachability matrix (a ping from every device to
+  every address). Marionnet's management interface (`eth42`) and route metrics are not compared.
+  Kathará starts each lab twice: its state after boot must be the same both times, and of what
+  routing settles on only what both starts agree on is the reference. K3 holds the labs whose devices
   run `kathara/quagga`, which become guignol guests and run on any host; K4 those with Debian
   devices, which become trixie guests and need a CPU without AMX.
 
@@ -110,17 +115,19 @@ any privilege) with one of Kathará's images; on a PC it can be. The contract do
 and the same suite holds it, on ARM and on x86-64 runners, with `--guests container`:
 
 - **L3**: the same cases, a container in the place of each guest, against what was recorded from
-  the original with its own guests. Three verdicts are better than the original's (an interface
-  with only an IPv6 address comes up; the end-of-session report is written; nothing is left
-  behind by a Marionnet that was killed): each has its own expected result, with the reason, in
+  the original with its own guests. Three verdicts are better than the original's (the
+  end-of-session report is written; and, as in the port with every guest, an interface with only
+  an IPv6 address comes up, and nothing is left behind by a Marionnet that was killed): each has
+  its own expected result, with the reason, in
   [`crates/oracle-harness/golden-containers/`](crates/oracle-harness/golden-containers/README.md).
 - **K3** and **K4**: every device runs the very image it runs in Kathará, so nothing is bridged
   and no difference is declared, not even the ones below; the lab of IP-in-IP tunnels, which
   the User-Mode Linux guests cannot run, is played too.
-- **C** (C-01 … C-08), what has no reference elsewhere: a machine takes no privilege on the
+- **C** (C-01 … C-09), what has no reference elsewhere: a machine takes no privilege on the
   computer; the tools of a networking course work in it; the computer's own protections
   (AppArmor) do not reach its programs; its disk, its terminals and its end are a machine's;
-  on a PC, it shares a network and a project with the original's guests.
+  nothing that it leaves in its shared folder or in its saved disk leads to other files of the
+  computer; on a PC, it shares a network and a project with the original's guests.
 
 What differs from a User-Mode Linux guest is in the
 [user guide](USER-GUIDE.md#machines-that-are-containers).
@@ -135,7 +142,14 @@ commit.
 
 ## Divergences declared so far
 
-Against the original: none. The port still matches it in every case of the suite.
+Against the original, two. The port matches it in every other case of the suite; what it does
+otherwise on purpose, where the original loses a project or leaves its folder, is in the list
+[above](#outside-the-contract-free-when-declared).
+
+| Id | Case | What differs |
+|---|---|---|
+| D-03 | L3-12 (`ipv6-only`) | An interface that has an IPv6 address and no IPv4 one. The startup script inside the original's Debian wheezy image (2014) gives it the address and leaves it down, so the machine is cut off; the port turns it up. The original's newer images do so by themselves |
+| D-04 | L3-17 (`grandchildren`) | A Marionnet that is killed, or whose user's session ends while it is open. Its kernels die with it, but the original leaves what they had started: the terminals, and the processes of the guests, some of which then keep a processor busy until somebody ends them. In the port nothing is left |
 
 Against Kathará, in the live cases, where the routing daemons of guignol (Quagga 0.99) decide
 differently from those of `kathara/quagga` (Debian 12, Quagga 1.2.4). The state after boot,

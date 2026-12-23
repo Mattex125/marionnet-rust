@@ -398,7 +398,7 @@ impl Ui {
             };
             let slug = slug.to_string();
             glib::spawn_future_local(async move {
-                let restart = ui.restart_choice_if_on(&node).await;
+                let restart = ui.restart_choice_if_running(&node).await;
                 let r = ui
                     .link
                     .request(format!("ifconfig-set {node} {port} {slug} {text}{restart}"))
@@ -418,7 +418,7 @@ impl Ui {
             glib::spawn_future_local(async move {
                 let line = match key.as_slice() {
                     [node, port, dir] => {
-                        let restart = ui.restart_choice_if_on(node).await;
+                        let restart = ui.restart_choice_if_running(node).await;
                         format!("defects-set {node} {port} {dir} {slug} {text}{restart}")
                     }
                     [cable, dir] => format!("defects-set {cable} {dir} {slug} {text}"),
@@ -588,13 +588,13 @@ impl Ui {
         });
     }
 
-    async fn restart_choice_if_on(&self, node: &str) -> &'static str {
-        let on = self
+    async fn restart_choice_if_running(&self, node: &str) -> &'static str {
+        let running = self
             .canvas
             .model()
             .node(node)
-            .is_some_and(|n| n.state == marionnet_core::model::DevState::On);
-        if on {
+            .is_some_and(|n| n.state.can_gracefully_shutdown());
+        if running {
             self.restart_choice(node).await
         } else {
             ""

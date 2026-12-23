@@ -53,7 +53,7 @@ pub struct Model {
     pub zoom: f64,
     pub pan: (f64, f64),
     pub labels: Labels,
-    pub addresses: BTreeMap<(String, String), String>,
+    pub addresses: BTreeMap<(String, String), Vec<String>>,
     pub defective: BTreeSet<(String, String)>,
     /// Cables that carried traffic a moment ago (their LEDs flash).
     pub flashing: BTreeSet<String>,
@@ -119,6 +119,53 @@ impl Default for Model {
             active: false,
         }
     }
+}
+
+/// Left, top, right, bottom.
+pub type Rect = (f64, f64, f64, f64);
+
+/// The area that two rectangles share.
+pub fn shared_area(a: Rect, b: Rect) -> f64 {
+    let (w, h) = (a.2.min(b.2) - a.0.max(b.0), a.3.min(b.3) - a.1.max(b.1));
+    w.max(0.0) * h.max(0.0)
+}
+
+/// Where a label of size `(w, h)` goes, near the label of its port: touching it, in the nearest
+/// place where it covers nothing of what is `taken`; else a little farther, or where it covers
+/// least.
+pub fn place_near(port: Rect, (w, h): (f64, f64), taken: &[Rect]) -> Rect {
+    let c = ((port.0 + port.2) / 2.0, (port.1 + port.3) / 2.0);
+    // at this distance the two labels touch: one beside the other, or one under the other
+    let (dx, dy) = ((port.2 - port.0 + w) / 2.0, (port.3 - port.1 + h) / 2.0);
+    let at = |x: f64, y: f64| {
+        let (x, y) = (c.0 + x, c.1 + y);
+        (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)
+    };
+    let reach = {
+        let (a, b) = (at(-2.0 * dx, -3.0 * dy), at(2.0 * dx, 3.0 * dy));
+        (a.0, a.1, b.2, b.3)
+    };
+    let near: Vec<Rect> = taken
+        .iter()
+        .copied()
+        .filter(|t| shared_area(*t, reach) > 0.0)
+        .collect();
+    let mut best = (f64::INFINITY, port);
+    // the order counts where two places are worth the same: under the port, then over it
+    for y in [1.0, -1.0, 0.0, 0.5, -0.5, 1.5, -1.5, 2.0, -2.0, 3.0, -3.0] {
+        for x in [
+            0.0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0,
+        ] {
+            let (x, y): (f64, f64) = (x * dx, y * dy);
+            let covered: f64 = near.iter().map(|n| shared_area(at(x, y), *n)).sum();
+            let gap = (x.abs() - dx).max(0.0).hypot((y.abs() - dy).max(0.0));
+            let cost = 10.0 * covered + 3.0 * gap + x.hypot(y);
+            if cost < best.0 {
+                best = (cost, at(x, y));
+            }
+        }
+    }
+    best.1
 }
 
 fn dist2(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -647,6 +694,28 @@ mod tests {
         assert_eq!(m.cable_at((100.0, 30.0), 5.0), Some("c1"));
         let r = m.in_rect((-10.0, -10.0), (50.0, 50.0));
         assert_eq!(r.into_iter().collect::<Vec<_>>(), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn a_label_goes_where_it_covers_nothing() {
+        let port = (90.0, 95.0, 110.0, 105.0);
+        let size = (60.0, 20.0);
+        // nothing else: under the port, centred
+        assert_eq!(place_near(port, size, &[port]), (70.0, 105.0, 130.0, 125.0));
+        // something under it, then over it, then on a side: always free of all
+        let mut taken = vec![port];
+        for _ in 0..4 {
+            let r = place_near(port, size, &taken);
+            let covered: f64 = taken.iter().map(|t| shared_area(r, *t)).sum();
+            assert_eq!(covered, 0.0, "{r:?} covers something of {taken:?}");
+            taken.push(r);
+        }
+        // no room at all: somewhere near, all the same
+        let r = place_near(port, size, &[(-1e4, -1e4, 1e4, 1e4)]);
+        assert!(
+            (r.0 - 70.0).abs() < 200.0 && (r.1 - 95.0).abs() < 100.0,
+            "{r:?}"
+        );
     }
 
     #[test]

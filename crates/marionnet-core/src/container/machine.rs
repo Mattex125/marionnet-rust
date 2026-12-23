@@ -21,6 +21,7 @@
 //!   adds to its own message.
 
 use super::net;
+use crate::uml::{guest_file, new_guest_file, reopen};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -209,6 +210,9 @@ impl Namespaces {
 
 // ---- podman --------------------------------------------------------------------------------
 
+const NO_PODMAN: &str = "podman is not installed: it is what runs the machines on this computer \
+                         (`marionnet doctor` says how to install it)";
+
 /// `podman ARGS`: its output, or the reason it gives.
 pub(crate) fn podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, String> {
     let out = Command::new("podman")
@@ -216,11 +220,7 @@ pub(crate) fn podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, St
         .stdin(Stdio::null())
         .output()
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => {
-                "podman is not installed: it is what runs the machines on this computer \
-                 (`marionnet doctor` says how to install it)"
-                    .to_string()
-            }
+            std::io::ErrorKind::NotFound => NO_PODMAN.to_string(),
             _ => format!("podman: {e}"),
         })?;
     if out.status.success() {
@@ -268,7 +268,11 @@ fn tar(args: &[&std::ffi::OsStr]) -> Result<(), String> {
         Ok(())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        Err(format!("tar: {}", err.lines().last().unwrap_or("failed")))
+        // the last line of tar's only says that it gives up
+        let mut lines = err.lines().rev();
+        let last = lines.next().unwrap_or("tar failed");
+        let why = lines.next().filter(|l| l.starts_with("tar: "));
+        Err(why.unwrap_or(last).to_string())
     }
 }
 
@@ -524,6 +528,10 @@ impl Machine {
             "--network=none",
             "--no-hosts",
             "--systemd=false",
+            // its processes are its own, and the init is the first, whatever Podman's
+            // configuration says: at the end it signals all those it sees
+            "--pid=private",
+            "--init=false",
             "--user=0:0",
             "--log-driver=none",
             "--pidfile",
@@ -537,6 +545,8 @@ impl Machine {
             CAPABILITIES,
             // /proc/sys can be written: it is the machine's own network
             "--security-opt=unmask=/proc/sys",
+            // this computer's proxy, and its password, are not the machine's
+            "--http-proxy=false",
             "--security-opt=label=disable",
             // a plain Linux's limits (Quagga's daemons do not start with more than 1024)
             "--ulimit=nofile=1024:1024",
@@ -547,11 +557,19 @@ impl Machine {
             args.extend(["--tz".into(), zone.into()]);
         }
         // a kernel's own defaults, not those of this computer's network
-        for s in [
+        let mut settings = vec![
             format!("net.ipv4.ip_forward={forward}"),
             "net.ipv4.conf.all.rp_filter=0".into(),
             "net.ipv4.conf.default.rp_filter=0".into(),
-        ] {
+        ];
+        if super::has_ipv6() {
+            settings.extend([
+                format!("net.ipv6.conf.all.forwarding={forward}"),
+                "net.ipv6.conf.all.disable_ipv6=0".into(),
+                "net.ipv6.conf.default.disable_ipv6=0".into(),
+            ]);
+        }
+        for s in settings {
             args.extend(["--sysctl".into(), s]);
         }
         if std::fs::metadata("/dev/net/tun").is_ok_and(|m| m.file_type().is_char_device()) {
@@ -566,7 +584,9 @@ impl Machine {
             .map(String::from),
         );
         podman(&args).map_err(|e| {
-            if super::images::is_here(&self.image) {
+            if e == NO_PODMAN {
+                e
+            } else if super::images::is_here(&self.image) {
                 format!("Podman cannot create the machine: {e}")
             } else {
                 format!(
@@ -646,6 +666,20 @@ impl Machine {
         Ok(())
     }
 
+    /// What the machine's other users own in its shared folder is not, on this side, this
+    /// user's: it could be neither archived with the project nor removed. A User-Mode Linux
+    /// guest has no such files (its `chown` is refused).
+    fn take_back(&mut self) {
+        if reopen(&self.hostfs) || unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let folder = self.hostfs.display().to_string();
+        match podman(&["unshare", "chown", "-R", "-h", "0:0", &folder]) {
+            Ok(_) => drop(reopen(&self.hostfs)),
+            Err(e) => self.log(&format!("the shared folder: {e}")),
+        }
+    }
+
     /// Plug the network cards into their hublets and give them their addresses.
     fn plug(&mut self) -> Result<(), String> {
         if self.cards.is_empty() {
@@ -721,10 +755,8 @@ impl Machine {
 
     fn boot(&mut self, events: &Sender<Event>) -> Result<(), String> {
         let h = self.hostfs.clone();
-        // new files each time: the machine may have left a link in the place of one
         let put = |name: &str, text: &str| {
-            let _ = std::fs::remove_file(h.join(name));
-            std::fs::write(h.join(name), text).map_err(|e| format!("{}: {e}", h.display()))
+            new_guest_file(&h.join(name), text, 0o666).map_err(|e| format!("{}: {e}", h.display()))
         };
         put("marionnet-container-init", INIT)?;
         put(
@@ -845,7 +877,7 @@ impl Machine {
         if !kept {
             return;
         }
-        let Ok(mut f) = File::open(self.hostfs.join("container-boot.log")) else {
+        let Some(mut f) = guest_file(&self.hostfs.join("container-boot.log")) else {
             return;
         };
         let mut new = vec![];
@@ -963,6 +995,7 @@ impl Machine {
                 if let Err(e) = self.save() {
                     self.complain(&format!("the disk of {} was not saved: {e}", self.umid));
                 }
+                self.take_back();
                 0
             }
             Err(e) => {

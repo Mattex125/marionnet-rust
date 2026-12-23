@@ -15,7 +15,7 @@ jobs:
         include:
           - { name: "Ubuntu 26.04 x86-64", runner: ubuntu-24.04, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img", cases: "all" }
           - { name: "Debian 13 x86-64", runner: ubuntu-24.04, image: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2", cases: "all" }
-          - { name: "Ubuntu 26.04 ARM, 64 KB pages, emulated", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 L3-01", pages: 64k }
+          - { name: "Ubuntu 26.04 ARM, emulated", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 L3-01 L3-12" }
     name: vm (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
@@ -25,7 +25,7 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get -qq update && sudo apt-get -qq install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev >/dev/null
+      - run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev >/dev/null
       - run: cargo build --release
       - name: The package
         run: |

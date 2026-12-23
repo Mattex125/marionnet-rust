@@ -227,6 +227,64 @@ fn raw_tar(out: &Path, members: &[Member]) {
 
 // ---- 1. archives ------------------------------------------------------------------------
 
+/// A valid project, but for a link in the place of a file or a folder of its own: the machine
+/// that shares that folder, or the next save, would reach the files of this computer.
+#[test]
+fn a_project_is_made_of_its_own_files_and_folders() {
+    let dir = fresh_dir("links");
+    let valid = valid_mar(&dir);
+    let with_a_link = |at: &str| {
+        let out = dir.join(format!("{}.mar", at.replace('/', "-")));
+        edited(&valid, &out, |root| {
+            let p = root.join(at);
+            let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink("/etc", p).unwrap();
+        })
+    };
+    all_clean(
+        ["hostfs", "hostfs/m1", "states/texts.json", "scripts/x"]
+            .map(|at| {
+                let p = with_a_link(at);
+                case(at, move || refused(&p))
+            })
+            .into(),
+    );
+    // what a machine's root left in the folder it shares is no concern of the project's
+    let (st, errors) = open(&with_a_link("hostfs/m1/etc"));
+    assert!(st.active() && !st.net.nodes.is_empty(), "{errors:?}");
+}
+
+/// A valid project, but for the name of a file of its own, that leads out of its folder: taking
+/// that document out of the project would delete a file of this computer.
+#[test]
+fn a_project_names_only_files_of_its_own() {
+    let dir = fresh_dir("names-of-files");
+    let valid = valid_mar(&dir);
+    let mut cases = vec![];
+    for (table, column) in [("states-forest", "File name"), ("texts", "FileName")] {
+        for (i, name) in ["../../../a", "/etc/hosts"].into_iter().enumerate() {
+            let out = dir.join(format!("{table}-{i}.mar"));
+            edited(&valid, &out, |root| {
+                let named = (column.into(), treeview::Item::String(name.into()));
+                let rows = vec![treeview::Row {
+                    fields: vec![named],
+                    children: vec![],
+                }];
+                let d = treeview::Document {
+                    next_identifier: 1,
+                    rows,
+                };
+                let p = root.join(format!("states/{table}.json"));
+                assert!(p.is_file());
+                std::fs::write(p, treeview::to_text(&d)).unwrap();
+            });
+            cases.push(case(format!("{table}: {name}"), move || refused(&out)));
+        }
+    }
+    all_clean(cases);
+}
+
 #[test]
 fn malformed_archives_are_refused() {
     let dir = fresh_dir("archives");

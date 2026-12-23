@@ -41,6 +41,7 @@ pub mod persist;
 pub mod port_helper;
 pub mod project;
 pub mod registry;
+pub mod remains;
 pub mod serve;
 pub mod sim;
 pub mod treeview;

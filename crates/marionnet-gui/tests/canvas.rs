@@ -13,8 +13,12 @@ use gtk::glib;
 use marionnet_core::control::Server;
 use marionnet_core::inventory::Inventory;
 use marionnet_core::layout::Layout;
+use marionnet_core::model::{DevState, Kind};
 use marionnet_core::project::State;
+use marionnet_gui::canvas::draw::{cable_labels, export_frame, Palette, Says};
+use marionnet_gui::canvas::model::{shared_area, Model, VNode, HALF};
 use marionnet_gui::link::CoreLink;
+use marionnet_gui::scene::SceneCable;
 use marionnet_gui::ui::Ui;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -217,6 +221,105 @@ async fn oracle_project(ui: Rc<Ui>, dir: PathBuf) -> R {
     until("closed", 10, || !ui.project().active).await
 }
 
+/// Two addresses at the ends of the cables, as Graphviz places a small network, turned in
+/// every direction: each is read whole, and an exported picture has them all.
+fn addresses_can_be_read() -> R {
+    let node = |name: &str, x: f64, y: f64| VNode {
+        name: name.into(),
+        kind: Kind::Machine,
+        state: DevState::NoDevice,
+        ever_started: false,
+        label: String::new(),
+        ports: vec![],
+        pos: (x, y),
+        placed: true,
+    };
+    let cable = |name: &str, a: &str, b: &str| SceneCable {
+        name: name.into(),
+        crossover: false,
+        left: (a.into(), format!("{name}-l")),
+        right: (b.into(), format!("{name}-r")),
+        state: DevState::NoDevice,
+        connected: true,
+        alive: 0,
+        correct: true,
+        label: String::new(),
+    };
+    let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 10, 10)
+        .map_err(|e| e.to_string())?;
+    let cr = gtk::cairo::Context::new(&surface).map_err(|e| e.to_string())?;
+    let p = Palette::light();
+    for turn in 0..16 {
+        let (sin, cos) = (f64::from(turn) * std::f64::consts::PI / 8.0).sin_cos();
+        let at = |name: &str, x: f64, y: f64| node(name, x * cos - y * sin, x * sin + y * cos);
+        let mut m = Model {
+            nodes: vec![
+                at("pc1", -80.0, 0.0),
+                at("pc2", 80.0, 0.0),
+                at("S1", 0.0, 150.0),
+                at("R1", 0.0, 300.0),
+                at("S2", 0.0, 450.0),
+            ],
+            cables: vec![
+                cable("c1", "pc1", "S1"),
+                cable("c2", "pc2", "S1"),
+                cable("c3", "S1", "R1"),
+                cable("c4", "R1", "S2"),
+            ],
+            ..Model::default()
+        };
+        m.labels.ip = true;
+        for (node, port) in [
+            ("pc1", "c1-l"),
+            ("pc2", "c2-l"),
+            ("R1", "c3-r"),
+            ("R1", "c4-l"),
+        ] {
+            m.addresses.insert(
+                (node.into(), port.into()),
+                vec!["192.168.100.254/24".into(), "2001:db8:100::254/64".into()],
+            );
+        }
+        let labels = cable_labels(&cr, &m, &p);
+        let addresses: Vec<_> = labels
+            .iter()
+            .filter(|t| t.says == Says::Addresses)
+            .collect();
+        if addresses.len() != 4 || addresses.iter().any(|t| !t.text.contains("::254/64")) {
+            return Err(format!(
+                "turn {turn}: {} labels of addresses",
+                addresses.len()
+            ));
+        }
+        let (e, w, h) = export_frame(&m, &p, 1.0).map_err(|e| e.to_string())?;
+        for a in addresses {
+            for t in labels.iter().filter(|t| t.rect != a.rect) {
+                if shared_area(a.rect, t.letters()) + shared_area(a.letters(), t.rect) > 0.0 {
+                    return Err(format!("turn {turn}: {:?} is over {:?}", a.text, t.text));
+                }
+            }
+            for n in &m.nodes {
+                let ((x, y), below) = (n.pos, n.pos.1 + HALF);
+                let (icon, name) = (
+                    (x - HALF, y - HALF, x + HALF, below),
+                    (x - 8.0, below + 4.0, x + 8.0, below + 15.0),
+                );
+                if shared_area(a.rect, icon) + shared_area(a.rect, name) > 1.0 {
+                    return Err(format!("turn {turn}: {:?} meets {}", a.text, n.name));
+                }
+            }
+            let (tl, br) = (
+                e.to_screen((a.rect.0, a.rect.1)),
+                e.to_screen((a.rect.2, a.rect.3)),
+            );
+            if tl.0 < 0.0 || tl.1 < 0.0 || br.0 > w || br.1 > h {
+                return Err(format!("turn {turn}: the picture cuts {:?}", a.text));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 200 components and 199 cables: opened, placed, zoomed and panned while a ticker watches
 /// the main loop.
 async fn big_project(ui: Rc<Ui>, dir: PathBuf) -> R {
@@ -293,8 +396,15 @@ async fn big_project(ui: Rc<Ui>, dir: PathBuf) -> R {
     glib::timeout_future(Duration::from_millis(100)).await;
     ticker.remove();
 
-    // one full drawing, off screen
-    let m = ui.canvas.model();
+    // one full drawing, off screen, with two addresses at every end
+    let mut m = ui.canvas.model();
+    m.labels.ip = true;
+    for c in &m.cables {
+        for end in [&c.left, &c.right] {
+            let l = vec!["192.168.100.254/24".into(), "2001:db8:100::254/64".into()];
+            m.addresses.insert(end.clone(), l);
+        }
+    }
     let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 1600, 1000)
         .map_err(|e| e.to_string())?;
     let cr = gtk::cairo::Context::new(&surface).map_err(|e| e.to_string())?;
@@ -361,7 +471,10 @@ fn main() {
     let app = marionnet_gui::app::application(CoreLink::new(server), None, move |ui| {
         let (out, d) = (out.clone(), d.clone());
         glib::spawn_future_local(async move {
-            let mut r = oracle_project(ui.clone(), d.clone()).await;
+            let mut r = addresses_can_be_read();
+            if r.is_ok() {
+                r = oracle_project(ui.clone(), d.clone()).await;
+            }
             if r.is_ok() {
                 r = big_project(ui.clone(), d).await;
             }

@@ -162,13 +162,26 @@ pub fn parse(text: &str) -> Result<Vec<Divergence>, String> {
     Ok(f.divergence)
 }
 
-/// The observations of a contract case that may still be declared different: in the live
-/// Kathará cases (K3, K4), what the routing daemons of the guest image decide (the converged
-/// routes, the reachability), as opposed to what the import decides (the state after boot).
-pub const WAIVABLE: &[&str] = &["converged", "reachability"];
+/// The observations of a contract case that may still be declared different:
+///  - in the live Kathará cases (K3, K4), what the routing daemons of the guest image decide (the
+///    converged routes, the reachability), as opposed to what the import decides (the state
+///    after boot);
+///  - in L3-12, the interface with an IPv6 address only, which a guest image of the original
+///    leaves down (quirk Q-19);
+///  - in L3-17, what is left of the machines when Marionnet is killed (quirk Q-18).
+pub const WAIVABLE: &[(&str, &str)] = &[
+    ("K3-", "converged"),
+    ("K3-", "reachability"),
+    ("K4-", "converged"),
+    ("K4-", "reachability"),
+    ("L3-12", "ipv6-only"),
+    ("L3-17", "grandchildren"),
+];
 
 pub fn waivable(case: &str, observation: &str) -> bool {
-    (case.starts_with("K3-") || case.starts_with("K4-")) && WAIVABLE.contains(&observation)
+    WAIVABLE
+        .iter()
+        .any(|(cases, o)| case.starts_with(cases) && observation == *o)
 }
 
 /// The declared divergence of `case` for `observation` on `backend`, if any.
@@ -238,7 +251,7 @@ pub fn excuse<'a>(
     want: &Value,
     got: &Value,
 ) -> Option<&'a str> {
-    if class_of(case) == Class::Contract {
+    if class_of(case) == Class::Contract && !waivable(case, observation) {
         return None;
     }
     divs.iter()
@@ -286,6 +299,35 @@ reason = "nope""#,
         )
         .unwrap_err();
         assert!(e.contains("contract case"), "{e}");
+    }
+
+    /// One observation of L3-12 and one of L3-17 can be declared, the rest of L3 cannot.
+    #[test]
+    fn what_can_be_waived_is_an_observation_not_a_case() {
+        let entry = |case: &str, observation: &str| {
+            parse(&format!(
+                "[[divergence]]\nid = \"D-01\"\ncase = \"{case}\"\n\
+                 observation = \"{observation}\"\nreason = \"r\""
+            ))
+        };
+        for (case, observation) in [
+            ("L3-12", "verdicts"),
+            ("L3-12", "*"),
+            ("L3-17", "verdicts"),
+            ("L3-01", "ipv6-only"),
+            ("K3-12", "boot"),
+        ] {
+            assert!(entry(case, observation).is_err(), "{case} {observation}");
+        }
+        assert!(entry("K4-02", "reachability").is_ok());
+        assert!(entry("L3-17", "grandchildren").is_ok());
+        let divs = entry("L3-12", "ipv6-only").unwrap();
+        let (down, up) = (json!({"up": false}), json!({"up": true}));
+        let excused = |backend, observation| {
+            excuse(&divs, backend, "L3-12", observation, &down, &up).is_some()
+        };
+        assert!(excused("rust", "ipv6-only") && excused("gui", "ipv6-only"));
+        assert!(!excused("oracle", "ipv6-only") && !excused("rust", "verdicts"));
     }
 
     #[test]

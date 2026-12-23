@@ -419,31 +419,34 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     res
 }
 
-/// The failures that are the original's own latency under load, not a verdict (Q-23): its
-/// GTK thread misses the time it gives itself to answer ("the GTK main thread did not answer
-/// within", a text only the original writes: the port and its GUI never do), or one of its
-/// sessions drops a request unanswered, which the transport names (`[oracle session]`). On
-/// any backend: the interoperability cases run an oracle session beside the backend under
-/// test (L1-20 met the first on the GUI's job, 17 December, the original's GTK thread silent
-/// for 30 s). Only these get one more try (`run_case`); any other failure stands, and the
-/// port's never do.
-fn oracle_latency(_backend: &Backend, r: &Result_) -> bool {
+/// The failures that are the original's own, now and then under load, not a verdict (Q-23,
+/// Q-43). At the end of each garbage collection it takes some locks of its own, in whatever
+/// thread it finds; a thread that holds one already gets an error where it stands. If it was
+/// serving a request, the reply is that error, or there is none and the connection closes; if
+/// it had to wake another up, the GTK thread for one, that never answers. The first two texts
+/// only the original writes (the port and its GUI never do); the transport names the session of
+/// the others. On any backend: the interoperability cases run an oracle session beside the
+/// backend under test. Only these get one more try (`run_case`); any other failure stands, and
+/// the port's never do.
+fn oracle_stumbled(r: &Result_) -> bool {
+    let has = |words: &str| r.detail.contains(words);
     r.outcome == "FAIL"
-        && (r
-            .detail
-            .contains("the GTK main thread did not answer within")
-            || r.detail.contains("[oracle session] no reply to"))
+        && (has("the GTK main thread did not answer within")
+            || has("Mutex.lock: Resource deadlock avoided")
+            || has("[oracle session] no reply to")
+            || (has("[oracle session] connection closed without a reply to")
+                && has("(its process is still running")))
 }
 
-/// One case, with the oracle's second try (see `oracle_latency`).
+/// One case, with the oracle's second try (see `oracle_stumbled`).
 fn run_case(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     let r = run_one(env, cfg, case);
-    if !oracle_latency(&cfg.backend, &r) {
+    if !oracle_stumbled(&r) {
         return r;
     }
     let first = r.detail.lines().next().unwrap_or("").to_string();
     let mut again = run_one(env, cfg, case);
-    let note = format!("second try: the first one met the original's own latency ({first})");
+    let note = format!("second try: in the first one the original stumbled ({first})");
     again.detail = if again.detail.is_empty() {
         note
     } else {
@@ -488,7 +491,6 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn failed(detail: &str) -> Result_ {
         Result_ {
@@ -504,26 +506,32 @@ mod tests {
     }
 
     #[test]
-    fn only_the_originals_latency_gets_a_second_try() {
+    fn only_the_originals_stumbles_get_a_second_try() {
         let gtk = failed("r2 did not start: the GTK main thread did not answer within 5.0s");
         let drop = failed("[oracle session] no reply to `close --no-save` within 45s");
-        let real = failed("golden mismatch /x/L3-05/verdicts.json");
-        let rust = Backend::Rust(PathBuf::from("/x"));
-        assert!(oracle_latency(&Backend::Oracle, &gtk));
-        assert!(oracle_latency(&Backend::Oracle, &drop));
-        assert!(
-            oracle_latency(&rust, &drop),
-            "an oracle session beside the port"
+        let closed = |whose: &str, state: &str| {
+            failed(&format!(
+                "[{whose} session] connection closed without a reply to `save --timeout=30` \
+                 (its process is {state}; the end of its stderr:\n    (empty))"
+            ))
+        };
+        let lock = failed(
+            "`save` refused: {\"ok\":false,\"error\":\"internal\",\"detail\":\
+             \"Sys_error(\\\"Mutex.lock: Resource deadlock avoided\\\")\"}",
         );
-        assert!(
-            oracle_latency(&rust, &gtk),
-            "the original's own words, from its session beside the port"
-        );
-        let ports = failed("[rust session] no reply to `get m1` within 30s");
-        assert!(!oracle_latency(&rust, &ports), "the port is never excused");
-        assert!(!oracle_latency(&Backend::Oracle, &real));
+        for its_own in [&gtk, &drop, &lock, &closed("oracle", "still running")] {
+            assert!(oracle_stumbled(its_own), "{}", its_own.detail);
+        }
+        for verdict in [
+            failed("golden mismatch /x/L3-05/verdicts.json"),
+            failed("[rust session] no reply to `get m1` within 30s"),
+            closed("rust", "still running"),
+            closed("oracle", "gone"),
+        ] {
+            assert!(!oracle_stumbled(&verdict), "{}", verdict.detail);
+        }
         let mut ok = gtk.clone();
         ok.outcome = "PASS".into();
-        assert!(!oracle_latency(&Backend::Oracle, &ok));
+        assert!(!oracle_stumbled(&ok));
     }
 }

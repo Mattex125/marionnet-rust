@@ -9,6 +9,8 @@
 # cases, but two of their observations depend on the routing daemons of the guest image
 # rather than on the import, and may be declared here: "converged" (the routes once routing
 # settled) and "reachability" (the ping matrix). Their state after boot never can.
+# One observation of L3-12 can be declared too, "ipv6-only", and one of L3-17, "grandchildren"
+# (contract.rs, WAIVABLE).
 #
 # One entry per difference:
 #
@@ -22,7 +24,7 @@
 #                                    # without it the whole observation may differ
 #   backends = ["rust", "gui"]       # the default; the oracle is never excused
 #
-# Against the original: none declared; the port still matches it everywhere.
+# Against the original: two, D-03 and D-04.
 #
 # Against Kathará (K3): guignol's Quagga (0.99) is not Debian 12's (1.2.4, kathara/quagga).
 # (Another next hop towards a destination both have, the pings alike, is accepted without a
@@ -40,3 +42,17 @@ id = "D-02"
 case = "K3-12"
 observation = "reachability"
 reason = "the consequence of D-01: through as20r1's eBGP route, as20r1 and as200r1 reach 100.1.0.1 in Marionnet, not in Kathará"
+
+[[divergence]]
+id = "D-03"
+case = "L3-12"
+observation = "ipv6-only"
+quirk = "Q-19"
+reason = "the start-up script inside the 2014 Debian image gives an interface its IPv6 address without bringing it up: with no IPv4 address beside it, it stays down in the original, without its default route. The port brings it up"
+
+[[divergence]]
+id = "D-04"
+case = "L3-17"
+observation = "grandchildren"
+quirk = "Q-18"
+reason = "a Marionnet that is killed takes its kernels with it, but the original leaves what the kernels had started (the processes of the guests, some of which turn for ever, the terminals) to marionnet-cleanup. In the port a guard kills them"

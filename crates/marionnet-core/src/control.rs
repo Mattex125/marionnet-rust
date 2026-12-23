@@ -7,11 +7,15 @@
 //! decision 1). The JSON is written the way the oracle writes it: no blanks, strings escaped
 //! for `"`, `\`, the C0 controls only, every other byte as is, floats as `%.3f`.
 
+use crate::events::StateGuard;
+use crate::inventory::Inventory;
 use crate::life::{self, SimState, Task};
 use crate::model::{DevState, Kind, Network, KNOWN_KINDS, RECONNECTION_DELAY};
 use crate::ocaml::{self, now, q, Exn};
 use crate::project::{Notification, State};
 use crate::treeview::{defects_edit_side_effects, slug_of_header, Item, Row, Treeview, Verdict};
+use crate::uml::{guest_file, new_guest_file};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -391,6 +395,7 @@ pub fn parse_request(line: &str) -> Option<Result<Request, String>> {
 
 pub struct Server {
     state: Arc<Mutex<State>>,
+    runner: life::Runner,
     exec_counter: std::sync::atomic::AtomicU64,
     guest_locks: Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>>,
 }
@@ -414,23 +419,19 @@ impl Server {
     /// the oracle's) and the death monitor.
     pub fn new(mut state: State) -> std::io::Result<Server> {
         let (death_tx, death_rx) = std::sync::mpsc::channel::<u32>();
-        let (task_tx, task_rx) = std::sync::mpsc::channel::<Task>();
+        let (runner, tasks) = life::Runner::new();
         state.sim = Some(SimState {
             spawner: Arc::new(crate::sim::Spawner::new(death_tx)?),
             blinker: crate::sim::Blinker::start(&mut state.net.rng, state.events.clone()),
             nodes: Default::default(),
             cables: Default::default(),
-            runner: task_tx,
+            runner: runner.clone(),
         });
         let state = Arc::new(Mutex::new(state));
         let st = state.clone();
         std::thread::Builder::new()
             .name("task-runner".into())
-            .spawn(move || {
-                while let Ok(t) = task_rx.recv() {
-                    t(&st);
-                }
-            })?;
+            .spawn(move || tasks.run(&st))?;
         let st = state.clone();
         std::thread::Builder::new()
             .name("death-monitor".into())
@@ -442,18 +443,34 @@ impl Server {
             })?;
         Ok(Server {
             state,
+            runner,
             exec_counter: std::sync::atomic::AtomicU64::new(0),
             guest_locks: Mutex::new(Default::default()),
         })
     }
 
-    fn st(&self) -> crate::events::StateGuard<'_> {
+    fn st(&self) -> StateGuard<'_> {
         life::lock(&self.state)
+    }
+
+    /// The session, once the task runner has done all it was given (the oracle's
+    /// `wait_for_all_currently_scheduled_tasks`), or as soon as `enough` says so: until then a
+    /// guest that shuts down is still writing its disk, and one that starts is being given its
+    /// own.
+    fn settled(&self, enough: impl Fn(&State) -> bool) -> StateGuard<'_> {
+        loop {
+            let st = self.st();
+            if self.runner.is_idle() || enough(&st) {
+                return st;
+            }
+            drop(st);
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// The session state, for a worker thread (never the GTK main thread): the guard
     /// publishes what its holder changed when it is released.
-    pub fn lock(&self) -> crate::events::StateGuard<'_> {
+    pub fn lock(&self) -> StateGuard<'_> {
         self.st()
     }
 
@@ -757,7 +774,7 @@ impl Server {
     }
 
     fn cmd_set(&self, name: &str, field: &str, value: &str) -> Reply {
-        let mut st = self.st();
+        let mut st = up_to_date(self.st());
         if !st.active() {
             return no_project();
         }
@@ -840,7 +857,7 @@ impl Server {
         };
         if let Some(i) = st.net.node_index(name) {
             let n = &st.net.nodes[i];
-            let has_left_traces = n.ever_started || st.net.history_states_named(name) > 1;
+            let has_left_traces = st.net.has_run(n);
             if !crate::config::options().delete_allowed() && has_left_traces && n.state.can_modify()
             {
                 return err(
@@ -895,7 +912,7 @@ impl Server {
                 }
             },
         };
-        let mut st = self.st();
+        let mut st = up_to_date(self.st());
         if !st.active() {
             return no_project();
         }
@@ -1367,7 +1384,7 @@ impl Server {
         port: &str,
         field: &str,
         value: &str,
-        _restart: Option<bool>,
+        restart: Option<bool>,
     ) -> Reply {
         let mut st = self.st();
         if !st.active() {
@@ -1426,19 +1443,28 @@ impl Server {
         };
         let old = port_row.str(header);
         if value == old {
-            return if_written(node, port, header, &old, &old);
+            return if_written(node, port, header, &old, &old, false);
         }
         let mut new_row = port_row.clone();
         new_row.set(header, Item::Str(value.into()));
         if let Some(v) = tv.constraints_verdict(&new_row) {
             return verdict_reply(v, value);
         }
+        // a row without its component (an orphan) has nothing to restart
+        let running = running_state(&st.net, node);
+        if let (Some(s), None) = (running, restart) {
+            return restart_choice_required(node, s);
+        }
         st.net
             .ifconfig
             .set_field(&port_row.id, header, Item::Str(value.into()));
         st.changed();
+        let restarted = running.is_some() && restart == Some(true);
+        if restarted {
+            life::gracefully_restart(&st, node);
+        }
         let written = st.net.ifconfig.field(&port_row.id, header);
-        if_written(node, port, header, &old, &written)
+        if_written(node, port, header, &old, &written, restarted)
     }
 
     fn cmd_defects_set(&self, args: &[String], restart: Option<bool>) -> Reply {
@@ -1552,16 +1578,9 @@ impl Server {
         if let Some(v) = tv.constraints_verdict(&new_row) {
             return verdict_reply(v, &value);
         }
-        let running = if is_cable {
-            None
-        } else {
-            st.net
-                .node_index(&target)
-                .map(|i| st.net.nodes[i].state)
-                .filter(|s| s.can_gracefully_shutdown())
-        };
+        let running = running_state(&st.net, &target).filter(|_| !is_cable);
         if let (Some(s), None) = (running, restart) {
-            return err("restart_choice_required", format!("{} is {}: the GUI asks here whether to reboot it, so the script must say --restart or --no-restart", q(&target), s.script_name()));
+            return restart_choice_required(&target, s);
         }
         st.net
             .defects
@@ -1714,7 +1733,7 @@ impl Server {
     }
 
     fn cmd_history_export(&self, cow: &str, variant: &str, force: bool) -> Reply {
-        let st = self.st();
+        let mut st = self.st();
         let (id, name) = match self.history_row(&st, cow) {
             Ok(x) => x,
             Err(r) => return r,
@@ -1722,7 +1741,7 @@ impl Server {
         if !ocaml::identifierp(variant, true) {
             return err("constraint_violated", format!("{} is not a variant name: it must begin with a letter and hold only letters, digits, dashes and underscores (the GUI dialog refuses it too)", q(variant)));
         }
-        let Some(i) = st.net.node_index(&name) else {
+        if st.net.node_index(&name).is_none() {
             return err(
                 "unknown_node",
                 format!(
@@ -1730,19 +1749,18 @@ impl Server {
                     q(&name)
                 ),
             );
-        };
-        let n = &st.net.nodes[i];
-        let inst = st.net.installations(n.kind);
-        let fs_path = inst
-            .path_of(&n.epithet)
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        let variant_dir = PathBuf::from(format!("{}_variants", fs_path.display()));
+        }
+        if let Some(s) = running_state(&st.net, &name) {
+            return err(
+                "forbidden_transition",
+                format!("{} is {}: the GUI refuses to export the state of a running device (\"You have to shut it down first\") \u{2014} its cow file is a filesystem nobody unmounted", q(&name), s.script_name()),
+            );
+        }
+        let field = |f: &str| st.net.history.field(&id, f);
+        let variant_dir = crate::inventory::export_folder(&field("Prefixed filesystem"));
         let target = variant_dir.join(variant);
-        let cow_full = st
-            .net
-            .states_dir()
-            .join(st.net.history.field(&id, "File name"));
+        let cow_file = field("File name");
+        let cow_full = st.net.states_dir().join(&cow_file);
         if target.exists() && !force {
             return err(
                 "constraint_violated",
@@ -1753,8 +1771,7 @@ impl Server {
             return err(
                 "constraint_violated",
                 format!(
-                    "the state file {} does not exist (was this machine ever started?)",
-                    cow_full.display()
+                    "the state file {cow_file} does not exist (was this machine ever started?)"
                 ),
             );
         }
@@ -1772,6 +1789,8 @@ impl Server {
                 let bytes = std::fs::metadata(&target)
                     .map(|m| m.len() as i64)
                     .unwrap_or(0);
+                // a new machine is offered it at once
+                st.look_again();
                 ok(fields![
                     "node" => js(&name),
                     "state" => js(cow),
@@ -1780,7 +1799,11 @@ impl Server {
                     "bytes" => J::I(bytes),
                 ])
             }
-            _ => err("constraint_violated", "the copy failed (Failure(\"cp\"))"),
+            _ => {
+                // a part of a disk is no variant
+                let _ = std::fs::remove_file(&target);
+                err("constraint_violated", "the copy failed (Failure(\"cp\"))")
+            }
         }
     }
 
@@ -1835,7 +1858,7 @@ impl Server {
         if !Path::new(filename).exists() {
             return bad(format!("no such file: {}", q(filename)));
         }
-        let mut st = self.st();
+        let mut st = up_to_date(self.settled(|_| false));
         let since = st.notes.last_seq;
         st.open_project(Path::new(filename));
         let extra = fields!["notifications" => jnotifications(&st.notes.since(since))];
@@ -1856,54 +1879,68 @@ impl Server {
         }
     }
 
-    /// Leave the current project as `close` and `new` do. `Ok(None)`: none was open.
+    /// Leave the current project as `close` and `new` do: `shutdown_everything`, the wait for
+    /// it, the save. The session, and whether the project was saved (`None`: none was open).
     fn leave(
         &self,
-        st: &mut State,
         policy: Option<bool>,
         since: i64,
-    ) -> Result<Option<bool>, Reply> {
+    ) -> Result<(StateGuard<'_>, Option<bool>), Reply> {
         let extra = |st: &State| fields!["notifications" => jnotifications(&st.notes.since(since))];
+        let mut st = self.st();
         if !st.active() {
-            return Ok(None);
+            return Ok((st, None));
         }
         if crate::config::options().exam && policy == Some(false) {
-            return Err(err_with("forbidden_in_exam_mode", "--no-save is refused in exam mode: the session archives (report, command history, recorded consoles) reach the .mar through the save only. Use --save.", extra(st)));
+            return Err(err_with("forbidden_in_exam_mode", "--no-save is refused in exam mode: the session archives (report, command history, recorded consoles) reach the .mar through the save only. Use --save.", extra(&st)));
         }
         if policy.is_none() && !st.saved() {
-            return Err(err_with("unsaved_changes", "the project has unsaved changes: pass --save or --no-save to say what to do with them", extra(st)));
+            return Err(err_with("unsaved_changes", "the project has unsaved changes: pass --save or --no-save to say what to do with them", extra(&st)));
+        }
+        let project = st.working_dir.clone();
+        // what someone starts meanwhile takes one round more (not for ever)
+        for round in 0.. {
+            drop(st);
+            st = self.settled(|_| false);
+            if st.working_dir != project {
+                // someone else has left it: this is about the project there is now
+                drop(st);
+                return self.leave(policy, since);
+            }
+            let running = running(&st);
+            if running.is_empty() || round == 3 {
+                break;
+            }
+            life::enqueue(&st, life::stop_all_task(running, true, Duration::ZERO));
         }
         let want_save = policy == Some(true);
-        // `shutdown_everything`, then the save
-        let names: Vec<String> = st.net.nodes.iter().map(|n| n.name.clone()).collect();
-        for n in names {
-            life::shutdown_node(st, &n);
-        }
-        if want_save && (st.save_project(None).is_err() || !st.saved()) {
-            return Err(err_with(
-                "internal",
-                "saving the project failed: nothing was closed (see the log and the notifications)",
-                extra(st),
-            ));
+        if want_save {
+            if let Err(e) = st.save_project(None) {
+                let detail = format!("saving the project failed: nothing was closed ({e})");
+                return Err(err_with("internal", detail, extra(&st)));
+            }
         }
         st.close();
-        Ok(Some(want_save))
+        Ok((st, Some(want_save)))
     }
 
     fn cmd_close(&self, policy: Option<bool>) -> Reply {
-        let mut st = self.st();
-        let since = st.notes.last_seq;
-        match self.leave(&mut st, policy, since) {
-            Err(r) => r,
-            Ok(None) => err_with(
+        let since = self.st().notes.last_seq;
+        let (st, left) = match self.leave(policy, since) {
+            Ok(x) => x,
+            Err(r) => return r,
+        };
+        let notifications = jnotifications(&st.notes.since(since));
+        match left {
+            None => err_with(
                 "no_active_project",
                 "no project is open",
-                fields!["notifications" => jnotifications(&st.notes.since(since))],
+                fields!["notifications" => notifications],
             ),
-            Ok(Some(saved)) => ok(fields![
+            Some(saved) => ok(fields![
                 "closed" => J::B(true),
                 "saved" => J::B(saved),
-                "notifications" => jnotifications(&st.notes.since(since)),
+                "notifications" => notifications,
             ]),
         }
     }
@@ -1915,12 +1952,12 @@ impl Server {
                 q(filename)
             ));
         }
+        let since = self.st().notes.last_seq;
+        let mut st = match self.leave(policy, since) {
+            Ok((st, _)) => st,
+            Err(r) => return r,
+        };
         let t0 = now();
-        let mut st = self.st();
-        let since = st.notes.last_seq;
-        if let Err(r) = self.leave(&mut st, policy, since) {
-            return r;
-        }
         st.new_project(Path::new(filename));
         ok(fields![
             "file" => js(filename),
@@ -1928,6 +1965,11 @@ impl Server {
             "waited" => J::F(now() - t0),
             "notifications" => jnotifications(&st.notes.since(since)),
         ])
+    }
+
+    /// What is installed on this computer.
+    pub fn installed(&self) -> Arc<Inventory> {
+        up_to_date(self.st()).inv.clone()
     }
 
     /// Import a Kathará lab (its folder, or a .zip of one) as the new project `out`, saved and
@@ -1941,7 +1983,7 @@ impl Server {
         force_lab: bool,
         policy: &str,
     ) -> Result<crate::kathara::import::Report, String> {
-        let inv = self.st().inv.clone();
+        let inv = self.installed();
         let opts = crate::kathara::import::Options {
             force_lab,
             images: crate::kathara::import::user_images(),
@@ -1992,48 +2034,48 @@ impl Server {
     }
 
     fn cmd_save(&self, filename: Option<String>) -> Reply {
+        self.save(filename, false)
+    }
+
+    /// "Copy to" of the window: the project saved as another file; it keeps its own name.
+    pub fn copy_to(&self, filename: &Path) -> Reply {
+        self.save(Some(filename.display().to_string()), true)
+    }
+
+    fn save(&self, filename: Option<String>, copy: bool) -> Reply {
         if let Some(f) = &filename {
             if !f.starts_with('/') {
                 return bad(format!("an absolute path is required (got {})", q(f)));
             }
         }
-        let mut st = self.st();
+        // something is on (refused), or nothing is and nothing is about to be
+        let mut st = self.settled(|st| !running(st).is_empty());
         let since = st.notes.last_seq;
         let extra = |st: &State| fields!["notifications" => jnotifications(&st.notes.since(since))];
         if !st.active() {
             let e = extra(&st);
             return err_with("no_active_project", "no project is open", e);
         }
-        let running: Vec<String> = st
-            .net
-            .nodes
-            .iter()
-            .filter(|n| n.state.can_gracefully_shutdown() || n.state.can_resume())
-            .map(|n| n.name.clone())
-            .collect();
+        let running = running(&st);
         if !running.is_empty() {
             let x = extra(&st);
-            return err_with("components_running", format!("the project cannot be written while components are on or sleeping ({}): their disks would be archived in mid-flight. Stop them first, or use \"close --save\", which shuts everything down and then saves.", running.join(", ")), x);
+            return err_with("components_running", components_running(&running), x);
         }
-        if let Err(e) = st.save_project(filename.as_deref().map(Path::new)) {
+        let file = filename.as_deref().map(Path::new);
+        let r = match file {
+            Some(f) if copy => st.copy_project_to(f),
+            f => st.save_project(f),
+        };
+        if let Err(e) = r {
             let x = extra(&st);
             return err_with("internal", e.to_string(), x);
         }
-        if st.saved() {
-            let mut f = fields![
-                "saved" => J::B(true),
-                "file" => jopt(st.filename.as_ref().map(|f| f.display().to_string())),
-            ];
-            f.extend(extra(&st));
-            ok(f)
-        } else {
-            let x = extra(&st);
-            err_with(
-                "internal",
-                "saving the project failed (see the log and the notifications)",
-                x,
-            )
-        }
+        let mut f = fields![
+            "saved" => J::B(true),
+            "file" => jopt(st.filename.as_ref().map(|f| f.display().to_string())),
+        ];
+        f.extend(extra(&st));
+        ok(f)
     }
 
     fn cmd_notifications(&self, since: Option<&str>, clear: bool) -> Reply {
@@ -2183,36 +2225,37 @@ impl Server {
         if let Some(r) = exam_refusal_of_action(action) {
             return r;
         }
-        let st = self.st();
-        let selected: Vec<(String, Kind)> = st
-            .net
-            .nodes
-            .iter()
-            .filter(|n| {
-                if action == "start-all" {
-                    n.state.can_startup()
-                } else {
-                    n.state.can_gracefully_shutdown()
+        let mut st = self.st();
+        let selected = if action == "start-all" {
+            let off = st.net.nodes.iter().filter(|n| n.state.can_startup());
+            let off: Vec<(String, Kind)> = off.map(|n| (n.name.clone(), n.kind)).collect();
+            if off.iter().any(|(_, k)| !life::supported(*k)) {
+                return not_simulated("start-all");
+            }
+            // `virgin_project_needs_saving`: the work drawn so far is put away before anything
+            // runs, when it costs next to nothing; the network starts even if it cannot be
+            let virgin = self.runner.is_idle() && !st.net.nodes.iter().any(|n| st.net.has_run(n));
+            if st.active() && !st.saved() && virgin {
+                if let Err(e) = st.save_project(None) {
+                    let title = "The project could not be saved";
+                    st.notes.push("error", title, &e.to_string(), vec![]);
                 }
-            })
-            .map(|n| (n.name.clone(), n.kind))
-            .collect();
-        if action == "start-all" && selected.iter().any(|(_, k)| !life::supported(*k)) {
-            return not_simulated("start-all");
-        }
-        for (name, _) in &selected {
-            let who = name.clone();
-            let task: Task = if action == "start-all" {
-                life::start_task(&who)
-            } else {
-                life::stop_task(&who, action == "shutdown-all")
-            };
-            life::enqueue(&st, task);
-        }
+            }
+            for (name, _) in &off {
+                life::enqueue(&st, life::start_task(name));
+            }
+            off.len()
+        } else {
+            let on = running(&st);
+            let n = on.len();
+            let graceful = action == "shutdown-all";
+            life::enqueue(&st, life::stop_all_task(on, graceful, crate::vm::STOP_MIN));
+            n
+        };
         ok(fields![
             "action" => js(action),
             "accepted" => J::B(true),
-            "count" => J::I(selected.len() as i64),
+            "count" => J::I(selected as i64),
         ])
     }
 
@@ -2324,19 +2367,6 @@ impl Server {
                 .ok()?;
             Some(t.as_secs_f64())
         }
-        /// The first line, trimmed, if it is UTF-8 and not empty (at most 4096 bytes read).
-        fn first_line(p: &std::path::Path) -> Option<String> {
-            use std::io::Read;
-            let mut buf = vec![];
-            std::fs::File::open(p)
-                .ok()?
-                .take(4096)
-                .read_to_end(&mut buf)
-                .ok()?;
-            let line = buf.split(|b| *b == b'\n').next().unwrap_or(&[]);
-            let line = std::str::from_utf8(line).ok()?.trim();
-            (!line.is_empty()).then(|| line.to_string())
-        }
         if name.is_empty() {
             return bad("wait expects the name of a component");
         }
@@ -2363,7 +2393,7 @@ impl Server {
                     let marker = dir.join(MARKER);
                     match (mtime(&marker), mtime(&dir.join(BOOT))) {
                         (Some(m), Some(b)) if m >= b => {
-                            let line = first_line(&marker);
+                            let line = first_line_of(&marker);
                             Probe::Ready(marker, m, line)
                         }
                         (m, b) => Probe::Waiting(m, b),
@@ -2574,11 +2604,8 @@ impl Server {
         let request = dir.join("report.request");
         let answer = dir.join("report.done");
         let report = dir.join("report.md");
-        // both: the guest's root may have left a link to a file of this computer
-        for f in [&answer, &request] {
-            let _ = std::fs::remove_file(f);
-        }
-        if let Err(e) = std::fs::write(&request, format!("{:.0}\n", now())) {
+        let _ = std::fs::remove_file(&answer);
+        if let Err(e) = new_guest_file(&request, format!("{:.0}\n", now()), 0o666) {
             return err(
                 "internal",
                 format!(
@@ -2657,13 +2684,11 @@ impl Server {
         let request = dir.join("exec.request");
         let answer = dir.join("exec.done");
         let output = dir.join("exec.out");
-        // as for a report
-        for f in [&answer, &request] {
-            let _ = std::fs::remove_file(f);
-        }
-        if let Err(e) = std::fs::write(
+        let _ = std::fs::remove_file(&answer);
+        if let Err(e) = new_guest_file(
             &request,
             format!("id={id} timeout={command_timeout:.0}\n{command}\n"),
+            0o666,
         ) {
             return err(
                 "internal",
@@ -2734,9 +2759,9 @@ impl Server {
 /// `first_line_of`: the first line of a file (at most 4096 bytes), trimmed; `None` when
 /// absent, empty or not UTF-8.
 fn first_line_of(path: &Path) -> Option<String> {
-    let b = std::fs::read(path).ok()?;
-    let b = &b[..b.len().min(4096)];
-    let line = b.split(|&c| c == b'\n').next().unwrap_or(b);
+    let mut b = vec![];
+    guest_file(path)?.take(4096).read_to_end(&mut b).ok()?;
+    let line = b.split(|&c| c == b'\n').next().unwrap_or(&b);
     let line = std::str::from_utf8(line).ok()?.trim().to_string();
     (!line.is_empty()).then_some(line)
 }
@@ -3092,9 +3117,7 @@ fn elig_node(net: &Network, n: &crate::model::Node) -> Elig {
             ("set", s.can_modify()),
             (
                 "del",
-                s.can_modify()
-                    && (crate::config::options().delete_allowed()
-                        || !(n.ever_started || net.history_states_named(&n.name) > 1)),
+                s.can_modify() && (crate::config::options().delete_allowed() || !net.has_run(n)),
             ),
             ("start", s.can_startup()),
             ("stop", s.can_gracefully_shutdown()),
@@ -3441,7 +3464,22 @@ fn verdict_reply(v: Verdict, value: &str) -> Reply {
     }
 }
 
-fn if_written(node: &str, port: &str, header: &str, old: &str, new: &str) -> Reply {
+/// The session, for a command that chooses among what is installed ([`Inventory::is_old`]).
+fn up_to_date(mut st: StateGuard<'_>) -> StateGuard<'_> {
+    if st.inv.is_old() {
+        st.look_again();
+    }
+    st
+}
+
+fn if_written(
+    node: &str,
+    port: &str,
+    header: &str,
+    old: &str,
+    new: &str,
+    restarted: bool,
+) -> Reply {
     ok(fields![
         "node" => js(node),
         "port" => js(port),
@@ -3449,8 +3487,32 @@ fn if_written(node: &str, port: &str, header: &str, old: &str, new: &str) -> Rep
         "old" => js(old),
         "new" => js(new),
         "changed" => J::B(old != new),
-        "restarted" => J::B(false),
+        "restarted" => J::B(restarted),
     ])
+}
+
+/// The state of a component that is on or sleeping.
+fn running_state(net: &Network, name: &str) -> Option<DevState> {
+    let i = net.node_index(name)?;
+    Some(net.nodes[i].state).filter(|s| s.can_gracefully_shutdown())
+}
+
+/// The components that are on or sleeping.
+fn running(st: &State) -> Vec<String> {
+    st.net
+        .nodes
+        .iter()
+        .filter(|n| n.state.can_gracefully_shutdown())
+        .map(|n| n.name.clone())
+        .collect()
+}
+
+fn restart_choice_required(name: &str, s: DevState) -> Reply {
+    err("restart_choice_required", format!("{} is {}: the GUI asks here whether to reboot it, so the script must say --restart or --no-restart", q(name), s.script_name()))
+}
+
+fn components_running(names: &[String]) -> String {
+    format!("the project cannot be written while components are on or sleeping ({}): their disks would be archived in mid-flight. Stop them first, or use \"close --save\", which shuts everything down and then saves.", names.join(", "))
 }
 
 fn all_cows(h: &Treeview) -> Vec<String> {
@@ -3574,22 +3636,21 @@ struct JournalRead {
 
 /// `Err(None)`: not found.
 fn read_journal_tail(path: &Path, tail: usize) -> Result<JournalRead, Option<String>> {
-    let md = std::fs::metadata(path).map_err(|_| None)?;
+    let refused = |why: &str| Some(format!("{} {why}", q(&path.display().to_string())));
+    let md = std::fs::symlink_metadata(path).map_err(|_| None)?;
     if !md.is_file() {
-        return Err(Some(format!(
-            "{} is not a regular file",
-            q(&path.display().to_string())
-        )));
+        return Err(refused("is not a regular file"));
     }
-    let len = md.len();
-    let raw = std::fs::read(path).map_err(|_| {
-        Some(format!(
-            "{} could not be read",
-            q(&path.display().to_string())
-        ))
-    })?;
-    let skipped = len.saturating_sub(MAX_JOURNAL_BYTES);
-    let raw = &raw[skipped as usize..];
+    let mut raw = vec![];
+    let (len, skipped) = guest_file(path)
+        .and_then(|mut f| {
+            let len = f.metadata().ok()?.len();
+            let skipped = len.saturating_sub(MAX_JOURNAL_BYTES);
+            f.seek(SeekFrom::Start(skipped)).ok()?;
+            f.take(len - skipped).read_to_end(&mut raw).ok()?;
+            Some((len, skipped))
+        })
+        .ok_or_else(|| refused("could not be read"))?;
     let mut lines: Vec<&[u8]> = raw.split(|&b| b == b'\n').collect();
     if lines.last() == Some(&&b""[..]) {
         lines.pop();

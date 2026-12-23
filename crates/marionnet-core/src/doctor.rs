@@ -373,11 +373,7 @@ fn check_arch(containers: bool) -> Check {
 
 /// The User-Mode Linux images.
 fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
-    let place = inv
-        .kernels_dir
-        .parent()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
+    let place = inv.place.display();
     let fetch = Some(format!("{} images fetch", command_name()));
     let mut out = vec![];
     // a configuration file that sends the search elsewhere (an original Marionnet's)
@@ -475,6 +471,19 @@ fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
     out
 }
 
+/// The first of 65536 subordinate ids that nobody has: after the last of those given (`given`:
+/// /etc/subuid and /etc/subgid, lines `user:first:count`). Two users with the same ones would
+/// be one another's guests.
+fn free_ids(given: &str) -> u64 {
+    given
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.split(':').skip(1).map(|n| n.trim().parse::<u64>());
+            Some(w.next()?.ok()? + w.next()?.ok()?)
+        })
+        .fold(100_000, u64::max)
+}
+
 /// Can the machines be containers? Podman as this user, what the kernel allows, our AppArmor
 /// profile. `needed`: nothing else runs machines here, so a failure is one.
 pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
@@ -511,13 +520,18 @@ pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
         )),
         Ok(map) if crate::container::ids_of(&map) < 65536 => {
             let user = std::env::var("USER").unwrap_or_else(|_| "$USER".into());
+            let given = ["/etc/subuid", "/etc/subgid"]
+                .map(|f| std::fs::read_to_string(f).unwrap_or_default())
+                .join("\n");
+            let first = free_ids(&given);
+            let ids = format!("{first}-{}", first + 65_535);
             out.push(Check::bad(
                 level,
                 title,
                 "you have no subordinate ids (/etc/subuid, /etc/subgid): the users inside a \
                  machine cannot exist",
                 Some(format!(
-                    "sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 {user} \
+                    "sudo usermod --add-subuids {ids} --add-subgids {ids} {user} \
                      && podman system migrate"
                 )),
             ))
@@ -533,6 +547,21 @@ pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
         ));
         return out;
     };
+    if !crate::container::has_ipv6() {
+        let at_boot = std::fs::read_to_string("/proc/cmdline")
+            .is_ok_and(|l| l.split_whitespace().any(|w| w == "ipv6.disable=1"));
+        out.push(Check::bad(
+            Level::Warn,
+            "IPv6",
+            "turned off in the kernel of this computer, which is also that of the machines that \
+             are containers: they have none",
+            at_boot.then(|| {
+                "take ipv6.disable=1 off the kernel's command line, in the configuration of the \
+                 boot loader (GRUB: /etc/default/grub, then update-grub), and restart"
+                    .into()
+            }),
+        ));
+    }
     let confined = std::fs::read_to_string("/sys/module/apparmor/parameters/enabled")
         .is_ok_and(|t| t.trim() == "Y");
     if confined {
@@ -877,6 +906,13 @@ pub fn report(checks: &[Check]) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_subordinate_ids_to_ask_for_are_nobody_s() {
+        assert_eq!(free_ids(""), 100_000);
+        assert_eq!(free_ids("anna:100000:65536\n"), 165_536);
+        assert_eq!(free_ids("anna:165536:65536\nroot:1:10\nbroken\n"), 231_072);
+    }
 
     #[test]
     fn families_from_os_release() {

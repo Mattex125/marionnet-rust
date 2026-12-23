@@ -14,6 +14,7 @@ use crate::env::Env;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -86,6 +87,11 @@ pub struct LaunchOpts {
     pub stubs: BTreeMap<String, PathBuf>,
     pub extra_args: Vec<String>,
     pub extra_env: Vec<(String, String)>,
+    /// The user's own configuration file, `~/.marionnet/marionnet.conf`.
+    pub user_conf: Option<String>,
+    /// Run the program in this network namespace (`ip netns add`): what it does to the network
+    /// of its computer stays in there.
+    pub netns: Option<String>,
     pub ready_timeout: Duration,
 }
 
@@ -98,12 +104,29 @@ impl Default for LaunchOpts {
             stubs: BTreeMap::new(),
             extra_args: vec![],
             extra_env: vec![],
+            user_conf: None,
+            netns: None,
             ready_timeout: Duration::from_secs(90),
         }
     }
 }
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
+
+/// Start a program in the network namespace NAME: from a thread that moves there, as only the
+/// thread that asks does.
+fn spawn_in(name: &str, cmd: &mut Command) -> std::io::Result<Child> {
+    let ns = fs::File::open(Path::new("/run/netns").join(name))?;
+    std::thread::scope(|threads| {
+        let there = threads.spawn(|| {
+            if unsafe { libc::setns(ns.as_raw_fd(), libc::CLONE_NEWNET) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            cmd.spawn()
+        });
+        there.join().expect("the thread that starts the program")
+    })
+}
 
 pub struct Session {
     pub id: String,
@@ -134,17 +157,6 @@ pub fn mkdir_owned(p: &Path, env: &Env) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The control verbs that only read the session (sending one twice changes nothing).
-fn only_reads(line: &str) -> bool {
-    let verb = line.split_whitespace().next().unwrap_or("");
-    match verb {
-        "status" | "ls" | "can" | "get" | "rc-get" | "ifconfig" | "defects" | "history"
-        | "documents" | "log" | "switch-info" | "help" => true,
-        "notifications" => !line.contains("--clear"),
-        _ => false,
-    }
-}
-
 /// A line of a case, for guests that are containers. A router is one also where it is not said
 /// which: with both kinds of images on the computer, the default is the UML guest.
 fn in_containers(line: &str) -> String {
@@ -155,12 +167,6 @@ fn in_containers(line: &str) -> String {
         line.push_str(" --distrib=kathara-quagga");
     }
     line
-}
-
-/// Closing without saving: the project's files stay as they are.
-fn only_closes(line: &str) -> bool {
-    let mut w = line.split_whitespace();
-    w.next() == Some("close") && w.any(|o| o == "--no-save")
 }
 
 pub fn chown_tree(p: &Path, env: &Env) {
@@ -391,9 +397,16 @@ impl Session {
                 Ok(())
             });
         }
-        let child = cmd
-            .spawn()
-            .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
+        if let Some(conf) = &opts.user_conf {
+            let own = dir.join("home/.marionnet");
+            mkdir_owned(&own, env).map_err(|e| e.to_string())?;
+            fs::write(own.join("marionnet.conf"), conf).map_err(|e| e.to_string())?;
+        }
+        let child = match &opts.netns {
+            None => cmd.spawn(),
+            Some(name) => spawn_in(name, &mut cmd),
+        }
+        .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
         let pid = child.id();
         let client = Client::new(&socket);
         let mut s = Session {
@@ -419,13 +432,11 @@ impl Session {
 
     pub fn ctl(&self, line: &str) -> Result<Reply, String> {
         let line = &self.for_its_guests(line);
-        self.again_if_dropped(line, || self.client.request(line))
-            .map_err(|e| self.whose(e))
+        self.client.request(line).map_err(|e| self.whose(e))
     }
     pub fn ok(&self, line: &str) -> Result<Reply, String> {
         let line = &self.for_its_guests(line);
-        self.again_if_dropped(line, || self.client.ok(line))
-            .map_err(|e| self.whose(e))
+        self.client.ok(line).map_err(|e| self.whose(e))
     }
     /// The cases name the UML guests of their goldens; the containers that stand for them.
     fn for_its_guests(&self, line: &str) -> String {
@@ -433,33 +444,6 @@ impl Session {
             return line.to_string();
         }
         in_containers(line)
-    }
-    /// The original, loaded, now and then closes a control connection without answering
-    /// while its process runs on (quirk Q-43: seen three times in as many weeks of runs, on
-    /// requests in the middle of a snapshot of tens of them, and on a `close`). A request that
-    /// only reads is sent once more, on the original's sessions only: the port dropping a
-    /// connection stays a failure, and so does anything that changes the project. Closing it
-    /// without saving changes no file: it is sent once more too, unless it was done.
-    fn again_if_dropped(
-        &self,
-        line: &str,
-        send: impl Fn() -> Result<Reply, String>,
-    ) -> Result<Reply, String> {
-        let first = send();
-        let dropped = matches!(self.backend, Backend::Oracle)
-            && matches!(&first, Err(e) if e.starts_with("connection closed without a reply"))
-            && pid_alive(self.pid);
-        if !dropped || !(only_reads(line) || only_closes(line)) {
-            return first;
-        }
-        std::thread::sleep(Duration::from_millis(500));
-        if only_closes(line) {
-            let status = self.client.request("status")?;
-            if status.json["active"] == false {
-                return Ok(status);
-            }
-        }
-        send()
     }
     /// A transport failure names the backend of the session (a case may drive both), says
     /// whether its process still runs, and gives the end of its stderr: why it stopped.
@@ -501,6 +485,26 @@ impl Session {
     }
     pub fn is_alive(&self) -> bool {
         pid_alive(self.pid)
+    }
+
+    /// The program of this session run once more beside it, in the same environment, with
+    /// other arguments: for those it refuses.
+    pub fn once_more(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
+        use std::os::unix::ffi::OsStrExt;
+        let proc = PathBuf::from(format!("/proc/{}", self.pid));
+        let environ = fs::read(proc.join("environ"))?;
+        let mut cmd = Command::new(fs::read_link(proc.join("exe"))?);
+        cmd.args(args).env_clear().stdin(Stdio::null());
+        for var in environ.split(|b| *b == 0) {
+            if let Some(i) = var.iter().position(|b| *b == b'=') {
+                let of = std::ffi::OsStr::from_bytes;
+                cmd.env(of(&var[..i]), of(&var[i + 1..]));
+            }
+        }
+        cmd.current_dir(self.work())
+            .uid(self.env.run_uid)
+            .gid(self.env.run_gid)
+            .output()
     }
 
     /// SIGKILL the session process alone (robustness scenarios).
@@ -673,7 +677,7 @@ pub fn processes_with_marker(id: &str) -> Vec<(u32, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{in_containers, only_closes, only_reads};
+    use super::in_containers;
 
     #[test]
     fn a_router_that_is_a_container_is_asked_by_name() {
@@ -691,32 +695,6 @@ mod tests {
             ("start r1", "start r1"),
         ] {
             assert_eq!(in_containers(line), theirs);
-        }
-    }
-
-    #[test]
-    fn only_requests_that_read_are_sent_again() {
-        for l in [
-            "get m1",
-            "ifconfig",
-            "defects m1",
-            "rc-get m1 --timeout=30",
-            "notifications",
-        ] {
-            assert!(only_reads(l), "{l}");
-        }
-        for l in [
-            "set m1 memory 64",
-            "save",
-            "start-all",
-            "notifications --clear",
-            "exec m1 ls",
-        ] {
-            assert!(!only_reads(l), "{l}");
-        }
-        assert!(only_closes("close --no-save --timeout=30"));
-        for l in ["close", "close --save --timeout=30", "quit --no-save"] {
-            assert!(!only_closes(l), "{l}");
         }
     }
 }

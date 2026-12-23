@@ -215,7 +215,13 @@ fn guest_for(image: &str, inv: &Inventory, opts: &Options) -> Option<Guest> {
     let full = images::full_reference(image.split('@').next().unwrap_or(image));
     let repository = images::repository(&full);
     let name = images::short_name(repository);
-    if let Some((_, e)) = opts.images.iter().find(|(i, _)| *i == name) {
+    // short or whole ("docker.io/..."), and with a version for that one alone
+    let named = |entry: &str| {
+        let theirs = images::full_reference(entry);
+        let any_version = images::repository(entry) == entry;
+        theirs == full || any_version && images::repository(&theirs) == repository
+    };
+    if let Some((_, e)) = opts.images.iter().find(|(i, _)| named(i)) {
         return m.exists(e).then(|| Guest::For(e.clone()));
     }
     let (containers, filesystems): (Vec<_>, Vec<_>) = m
@@ -652,7 +658,6 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
                 ),
             );
         }
-        let (payload, has_hosts) = payload(lab_dir, key, &d.name, &mut p.report)?;
         let ipv6 = d
             .meta
             .other
@@ -660,6 +665,15 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
             .and_then(|v| v.as_str())
             .and_then(|v| super::py::strtobool(v).ok())
             .unwrap_or(false);
+        if ipv6 && container && !crate::container::has_ipv6() {
+            p.report.add(
+                Level::Unsupported,
+                Some(&d.name),
+                "ipv6",
+                "turned off in the kernel of this computer, which is also the machine's: it has none",
+            );
+        }
+        let (payload, has_hosts) = payload(lab_dir, key, &d.name, &mut p.report)?;
         let dev = script::Device {
             kathara_name: &d.name,
             lab_name: &lab_name,
@@ -1102,14 +1116,50 @@ mod tests {
         assert_eq!(found("kathara/core", &inv), stands("kathara-base"));
         assert_eq!(found("kathara/bind:9.11.5", &inv), stands("kathara-base"));
         assert_eq!(found("debian:13", &inv), None);
-        let mine = Options {
-            images: vec![("kathara/core".into(), "kathara-frr".into())],
-            ..Default::default()
+        let mine = |entry: &str, image: &str| {
+            let opts = Options {
+                images: vec![(entry.into(), "kathara-frr".into())],
+                ..Default::default()
+            };
+            guest_for(image, &inv, &opts) == stands("kathara-frr")
         };
-        assert_eq!(
-            guest_for("kathara/core", &inv, &mine),
-            stands("kathara-frr")
-        );
+        for entry in ["kathara/core", "docker.io/kathara/core"] {
+            for image in ["kathara/core", "kathara/core:2", "docker.io/kathara/core"] {
+                assert!(mine(entry, image), "{entry} for {image}");
+            }
+        }
+        assert!(mine("kathara/core:2", "docker.io/kathara/core:2"));
+        assert!(!mine("kathara/core:2", "kathara/core"));
+        assert!(!mine("ghcr.io/kathara/core", "kathara/core"));
+    }
+
+    #[test]
+    fn a_container_asked_for_ipv6_is_reported_where_this_computer_has_none() {
+        let d = tempfile::tempdir().unwrap();
+        let conf = "pc1[0]=\"A\"\npc1[image]=\"kathara/base\"\npc1[ipv6]=\"True\"\n\
+                    pc2[0]=\"A\"\npc2[image]=\"kathara/base\"\n";
+        std::fs::write(d.path().join("lab.conf"), conf).unwrap();
+        let image = d.path().join("machine-kathara-base");
+        std::fs::write(&image, "docker.io/kathara/base:latest").unwrap();
+        let mut inv = Inventory::default();
+        inv.machine.filesystems = vec![crate::inventory::Filesystem {
+            epithet: "kathara-base".into(),
+            path: image,
+            supported_kernels: vec![crate::container::KERNEL.into()],
+            ..Default::default()
+        }];
+        let lab = super::super::load(d.path(), false).lab.unwrap();
+        let p = plan(&lab, d.path(), &inv, &Options::default()).unwrap();
+        let told: Vec<_> = p.report.items.iter().filter(|i| i.what == "ipv6").collect();
+        if crate::container::has_ipv6() {
+            assert!(told.is_empty());
+        } else {
+            assert_eq!(told.len(), 1);
+            assert_eq!(told[0].device.as_deref(), Some("pc1"));
+        }
+        let script = |m: &str| &p.scripts.iter().find(|(n, _)| n == m).unwrap().1;
+        assert!(script("pc1").contains("net.ipv6.conf.eth0.forwarding=1"));
+        assert!(script("pc2").contains("net.ipv6.conf.eth0.disable_ipv6=1"));
     }
 
     #[test]

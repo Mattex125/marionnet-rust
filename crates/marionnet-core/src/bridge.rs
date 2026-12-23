@@ -69,10 +69,20 @@ fn resolve_nat(st: &mut State, name: &str, b: &mut BridgeState) -> String {
     };
     // the rights are only logged when refused: `ensure_block` told the user already
     let _ = host::ensure_block(st, Block::Nat);
+    let n6 = request.ipv6.is_some();
     let (instance, outcome) = host::nat_ensure(b.instance, &request);
     match outcome {
         Ok(info) => {
             b.instance = instance;
+            if n6 && !info.ipv6 && !b.warned {
+                b.warned = true;
+                let title = format!("NAT bridge \"{name}\": no IPv6");
+                let body = format!(
+                    "This computer has no IPv6 address and no IPv6 route of its own, and a bridge cannot give what the computer does not have: the virtual machines connected to \"{}\" have IPv4 only.",
+                    host::markup_escape(name)
+                );
+                st.notes.push("warning", &title, &body, vec![]);
+            }
             info.bridge
         }
         Err(e) => {

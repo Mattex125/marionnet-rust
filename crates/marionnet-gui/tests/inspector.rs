@@ -17,7 +17,7 @@ use marionnet_gui::link::CoreLink;
 use marionnet_gui::ui::Ui;
 use serde_json::Value;
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -273,6 +273,37 @@ async fn interfaces_and_defects(ui: &Rc<Ui>) -> R {
     Ok(())
 }
 
+/// The IPv6 of a NAT bridge can be changed where the computer has some (`uplink`: a file, for
+/// the stand-in of the host script), its address and announcement once it is asked for.
+async fn ipv6_of_a_nat_bridge(ui: &Rc<Ui>, uplink: &Path) -> R {
+    ok(ui, "add nat_bridge N").await?;
+    until("N on the canvas", || ui.canvas.model().node("N").is_some()).await?;
+    for (has, asked) in [(false, false), (false, true), (true, false), (true, true)] {
+        if has {
+            std::fs::write(uplink, "").map_err(|e| e.to_string())?;
+        }
+        ok(ui, &format!("set N ipv6_enabled {asked}")).await?;
+        ui.canvas.select(&[]);
+        until("no inspector", || !ui.inspector_ready("N")).await?;
+        inspect(ui, "N", false).await?;
+        for (key, want) in [
+            ("dhcp_enabled", true),
+            ("ipv6_enabled", has),
+            ("ipv6_address", has && asked),
+            ("radvd_enabled", has && asked),
+        ] {
+            if ui.inspector_can_change(key) != want {
+                return Err(format!(
+                    "a computer with IPv6: {has}, asked for: {asked}: {key} can be changed: {}",
+                    !want
+                ));
+            }
+        }
+    }
+    ok(ui, "del N").await?;
+    Ok(())
+}
+
 async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
     let r = ui
         .link
@@ -291,6 +322,8 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
             d.key
         );
     }
+    ipv6_of_a_nat_bridge(&ui, &dir.join("uplink")).await?;
+    eprintln!("inspector: the IPv6 of a NAT bridge, on a computer with IPv6 and without");
     interfaces_and_defects(&ui).await?;
     eprintln!("inspector: interfaces, port and cable defects, cable kind");
     if let Ok(path) = std::env::var("MRN_GUI_SHOT") {
@@ -323,6 +356,13 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("mrn-gui-inspector-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::env::set_var("MARIONNET_TMPDIR", &dir);
+    // the host script, as far as the inspector asks: does the computer have an IPv6 connection?
+    let host = dir.join("natbridge.sh");
+    let answer = "#!/bin/sh\n[ -e \"${0%/*}/uplink\" ] && u=true || u=false\n\
+                  echo \"{\\\"ok\\\":true,\\\"uplink\\\":$u}\"\n";
+    std::fs::write(&host, answer).unwrap();
+    std::fs::set_permissions(&host, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::env::set_var("MARIONNET_NATBRIDGE_SCRIPT", &host);
     let server = Arc::new(Server::new(State::new(Arc::new(Inventory::discover()))).unwrap());
     let outcome: Rc<RefCell<Option<R>>> = Rc::default();
     let out = outcome.clone();

@@ -258,6 +258,29 @@ fn c_01(ctx: &mut Ctx) -> R {
         "no network card of a machine is on this computer's network",
         text(sh("ip -o link")).and_then(|l| that(!l.contains(" 02:04:06:"), l)),
     );
+    // Marionnet reads and writes in the shared folder too: never through what root leaves there
+    let mine = write_work(&s, "mine", "untouched\n")?;
+    f.holds(
+        "a link to a file of this computer, in the shared folder, is not read",
+        inside(&s, "m1", &format!("ln -sfn {mine} /mnt/hostfs/report.md")).and_then(|_| {
+            let r = s.ctl("log m1 report")?.raw;
+            that(!r.contains("untouched"), r)
+        }),
+    );
+    // the last fact: from here on m1 obeys no more
+    let again = format!("while(1){{symlink(\"{mine}\",\"/mnt/hostfs/exec.request\")}}");
+    let again = format!("(setsid perl -e '{again}' &>/dev/null &); sleep 1");
+    f.holds(
+        "nor written over, however fast root puts it back",
+        inside(&s, "m1", &again).and_then(|_| {
+            for _ in 0..50 {
+                let _ = s.ctl("exec m1 --timeout=1 -- true");
+                let now = std::fs::read_to_string(&mine).unwrap_or_default();
+                that(now == "untouched\n", format!("it holds {now:?}"))?;
+            }
+            Ok(String::new())
+        }),
+    );
     f.tell(ctx)
 }
 
@@ -586,18 +609,43 @@ fn c_05(ctx: &mut Ctx) -> R {
     s.ok("wait m1 --state=off --timeout=60")?;
     boot(&s, &["m1"], &["m1"])?;
     look(&mut f, "after a power cut");
+    // programs that write what they have when they are told to end, as a database does: one of
+    // root, one of another user, one that is suspended
+    let does = |by: &str, who: &str| {
+        format!(
+            "setsid {by} bash -c \"trap 'echo told > /srv/{who}; exit' TERM; echo begun > /srv/{who}; \
+             while :; do sleep 0.1; done\" > /dev/null 2>&1 &"
+        )
+    };
+    m1(&format!(
+        "chmod 777 /srv; {} {} {} p=$!; sleep 1; kill -STOP $p; [ $(cat /srv/* | grep -c begun) = 3 ]",
+        does("", "root"),
+        does("runuser -u www-data --", "another"),
+        does("", "suspended"),
+    ))?;
     // the exit status of the request says nothing here: the machine goes away under it
     let _ = m1("echo again > /root/again; (sleep 1; poweroff) >/dev/null 2>&1 &");
+    let t0 = Instant::now();
     f.holds(
         "`poweroff` typed in a machine ends it",
         s.ctl("wait m1 --state=off --timeout=60")
             .and_then(|r| that(r.ok(), r.raw)),
+    );
+    // its window has a shell in it, which does not end when it is told to
+    let took = t0.elapsed();
+    f.holds(
+        "without the ten seconds given to a program that does not end",
+        that(took < Duration::from_secs(10), format!("{took:?}")),
     );
     boot(&s, &["m1"], &["m1"])?;
     look(&mut f, "after a poweroff");
     f.holds(
         "what was written before it is on the disk",
         m1("grep -x again /root/again"),
+    );
+    f.holds(
+        "every program was told to end, and had the time to write",
+        m1("head /srv/*; [ $(cat /srv/* | grep -c told) = 3 ]"),
     );
     f.tell(ctx)
 }
@@ -817,6 +865,118 @@ fn c_08(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+// C-09 — what a machine leaves behind, in its shared folder and in its disk, and what it must
+// not know: the files of its other users are in the saved project, and nothing of them is left
+// outside it; the links that its root makes lead nowhere on this computer; the proxy of this
+// computer, whose address often holds a password, stays out of it.
+fn c_09(ctx: &mut Ctx) -> R {
+    let mut o = LaunchOpts::default();
+    for name in ["http_proxy", "https_proxy", "HTTP_PROXY", "NO_PROXY"] {
+        let proxy = "http://someone:a-password@proxy.example:3128";
+        o.extra_env.push((name.into(), proxy.into()));
+    }
+    let s = ctx.launch(&o)?;
+    let mut f = Facts::default();
+    let project = new_project(&s, "left.mar")?;
+    play(&s, &format!("add machine m1 {BASE}"))?;
+    boot(&s, &["m1"], &["m1"])?;
+    let m1 = |line: &str| inside(&s, "m1", line);
+    let off = |how: &str| {
+        s.ok(&format!("{how} m1"))?;
+        s.ok("wait m1 --state=off --timeout=60")
+    };
+    f.holds(
+        "the proxy of this computer is not in a machine",
+        m1("env; tr '\\0' '\\n' < /proc/1/environ; true")
+            .and_then(|l| that(!l.to_lowercase().contains("proxy"), l)),
+    );
+
+    m1("cd /mnt/hostfs && mkdir -p site/private && echo page > site/private/index.html && chown -R www-data site && chmod -R go-rwx site")?;
+    off("stop")?;
+    let r = s.ctl("close --save")?;
+    f.holds(
+        "the project is saved, with a file of another user in the shared folder",
+        that(r.ok(), r.raw).and_then(|_| {
+            text(sh(&format!(
+                "tar -xzOf '{}' --wildcards '*/site/private/index.html' | grep -x page",
+                project.display()
+            )))
+        }),
+    );
+    let folders = s.dir.join("tmp").display().to_string();
+    let left = text(sh(&format!("ls '{folders}'")));
+    f.holds(
+        "nothing is left of the project outside its file",
+        left.and_then(|l| that(!l.contains("marionnet-"), l)),
+    );
+
+    // the files that Marionnet writes in the shared folder at every start: root puts a link in
+    // the place of each one, and forbids to remove them
+    s.ok(&format!("open {}", project.display()))?;
+    boot(&s, &["m1"], &["m1"])?;
+    let mut mine = vec![];
+    for name in [
+        "boot_parameters",
+        "container-parameters",
+        "marionnet-container-init",
+        "marionnet-relay.rcfile",
+    ] {
+        let target = write_work(&s, name, "untouched\n")?;
+        m1(&format!("ln -sfn {target} /mnt/hostfs/{name}"))?;
+        mine.push(target);
+    }
+    m1("(sleep 1; chmod 555 /mnt/hostfs) >/dev/null 2>&1 &")?;
+    let closed = format!("find '{folders}' -path '*/hostfs/m1' -perm 555 | grep .");
+    text(soon(10, || text(sh(&closed))).map_err(Fault::Fail))?;
+    off("poweroff")?;
+    s.ok("start m1")?;
+    f.holds(
+        "a machine whose root has closed its shared folder starts again",
+        soon(20, || {
+            let r = s.ctl("exec m1 --timeout=2 -- true")?;
+            that(r.ok(), r.raw)
+        }),
+    );
+    for target in &mine {
+        let now = std::fs::read_to_string(target)?;
+        f.holds(
+            "a link in the shared folder is not written through at the next start",
+            that(now == "untouched\n", format!("{target} holds {now:?}")),
+        );
+    }
+
+    // a project of others: its disk has a link to a folder of this computer, then a file in it
+    off("poweroff")?;
+    s.ok("close --save")?;
+    let work = s.work().display().to_string();
+    let user = &s.env().run_user;
+    let project = project.display();
+    sh(&format!(
+        "set -e; cd '{work}'; install -d -o {user} target craft craft/a craft/b craft/b/out craft/p
+         echo untouched > target/file; chown {user} target/file
+         ln -s '{work}/target' craft/a/out; echo written > craft/b/out/file
+         tar -C craft/a -cf craft/disk out; tar -C craft/b -rf craft/disk out/file
+         tar -C craft/p -xzf '{project}'
+         for d in craft/p/*/states/*.cow; do cat craft/disk > \"$d\"; done
+         tar -C craft/p -czf '{project}' $(ls craft/p); chown {user} '{project}'"
+    ))?;
+    s.ok(&format!("open {project}"))?;
+    s.ok("start m1")?;
+    f.holds(
+        "a disk that would write outside the machine is refused, and it is said",
+        soon(20, || {
+            let told = s.ctl("notifications")?.raw;
+            that(told.contains("the saved disk cannot be unpacked"), told)
+        }),
+    );
+    let now = sh(&format!("cd '{work}/target'; ls; cat file"))?;
+    f.holds(
+        "nothing of it is written on this computer",
+        that(now == "file\nuntouched\n", now),
+    );
+    f.tell(ctx)
+}
+
 const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
 
 const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
@@ -870,5 +1030,10 @@ pub static CASES: &[Case] = &[
         "C-08",
         "a User-Mode Linux guest and a container in one network, and in one project",
         c_08,
+    ),
+    case(
+        "C-09",
+        "what a machine leaves in its shared folder and in its disk, and what it must not know",
+        c_09,
     ),
 ];

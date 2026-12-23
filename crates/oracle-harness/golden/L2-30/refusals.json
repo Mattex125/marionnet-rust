@@ -1,0 +1,32 @@
+[
+  {
+    "path": "relative",
+    "status": 1,
+    "refusal": "an absolute path is required (got \"relative.sock\")"
+  },
+  {
+    "path": "108 bytes",
+    "status": 1,
+    "refusal": "the path is 108 bytes long, more than the 107 bytes a unix socket address (sun_path) can hold"
+  },
+  {
+    "path": "served",
+    "status": 1,
+    "refusal": "cannot serve <SESSION>/ctl.sock: \"<SESSION>/ctl.sock\" is already served by a live process"
+  },
+  {
+    "path": "in a file",
+    "status": 1,
+    "refusal": "cannot serve <WORK>/file/x.sock: \"<WORK>/file\" is not a directory"
+  },
+  {
+    "path": "in no folder",
+    "status": 1,
+    "refusal": "cannot serve <WORK>/no/where/x.sock: cannot create \"<WORK>/no/where\": "
+  },
+  {
+    "path": "in everybody's folder",
+    "status": 1,
+    "refusal": "cannot serve <WORK>/open/x.sock: \"<WORK>/open\" is writable by group or others without the sticky bit (mode 0777): refusing to put a control socket there"
+  }
+]

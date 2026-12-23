@@ -717,6 +717,12 @@ impl Network {
             .set_field(&id, crate::treeview::HIGHLIGHT, Item::Check(true));
     }
 
+    /// `has_left_traces`: has this component run, in this session or in an earlier one that the
+    /// project remembers?
+    pub fn has_run(&self, n: &Node) -> bool {
+        n.ever_started || self.history_states_named(&n.name) > 1
+    }
+
     /// History rows of a component (every level).
     pub fn history_row_ids_of(&self, name: &str) -> Vec<String> {
         self.history
@@ -735,15 +741,29 @@ impl Network {
     }
 
     /// Were the saved disks of a component written by the other kind of machine than this one
-    /// (`container`, or User-Mode Linux)? It cannot read them, on any computer.
+    /// (`container`, or User-Mode Linux)? It cannot read them, on any computer. An empty file
+    /// says nothing of the others: a container that changed nothing leaves one, and so does a
+    /// copy on a full disk. Only empty files are nothing to lose, and no User-Mode Linux guest
+    /// starts from them.
     fn has_disks_of_the_other_kind(&self, name: &str, container: bool) -> bool {
         let dir = self.states_dir();
-        self.history_row_ids_of(name)
+        let disks: Vec<PathBuf> = self
+            .history_row_ids_of(name)
             .iter()
             .map(|id| self.history.field(id, "File name"))
             // a name that leads out of the project is not read (`unsafe_file_names`)
-            .filter(|f| plain_file_name(f) && dir.join(f).exists())
-            .any(|f| crate::container::is_container_disk(&dir.join(f)) != container)
+            .filter(|f| plain_file_name(f))
+            .map(|f| dir.join(f))
+            .filter(|f| f.exists())
+            .collect();
+        let mut written = disks
+            .iter()
+            .filter(|f| std::fs::metadata(f).is_ok_and(|m| m.len() > 0))
+            .peekable();
+        if written.peek().is_none() {
+            return !container && !disks.is_empty();
+        }
+        written.any(|f| crate::container::is_container_disk(f) != container)
     }
 
     /// Delete the saved disks of a component: its history is that of a new one.
@@ -1688,8 +1708,8 @@ impl Network {
         out
     }
 
-    /// The file names the project gives (startup scripts, disk states) that are not plain
-    /// names of files of its own folder: a project naming `/home/…/x` or `../x` would make
+    /// The file names the project gives (startup scripts, disk states, documents) that are not
+    /// plain names of files of its own folder: a project naming `/home/…/x` or `../x` would make
     /// opening, saving or deleting a component read, write or delete that file.
     pub fn unsafe_file_names(&self) -> Vec<String> {
         let mut names: Vec<String> = vec![];
@@ -1700,6 +1720,8 @@ impl Network {
             names.extend(n.quagga.iter().map(|q| q.rc.file.clone()));
         }
         names.extend(self.history_file_names());
+        let documents = self.documents.all_rows();
+        names.extend(documents.iter().map(|r| r.str("FileName")));
         names.retain(|f| !f.is_empty() && !plain_file_name(f));
         names.sort();
         names.dedup();
@@ -1916,25 +1938,25 @@ fn non_defective_defaults() -> Vec<(&'static str, Item)> {
 }
 
 fn router_completions(kind: Kind) -> Vec<(&'static str, Vec<(&'static str, Item)>)> {
-    if kind == Kind::Router {
-        vec![(
-            "port0",
-            vec![
-                ("IPv4 address", Item::Str(router_port0_default_ipv4())),
-                ("IPv6 address", Item::Str(String::new())),
-            ],
-        )]
-    } else {
-        vec![]
+    if kind != Kind::Router {
+        return vec![];
     }
-}
-
-/// `Initialization.router_port0_default_ipv4_config`.
-fn router_port0_default_ipv4() -> String {
-    std::env::var("MARIONNET_ROUTER_PORT0_DEFAULT_IPV4_CONFIG")
-        .ok()
-        .filter(|v| net::is_valid_ipv4_config(v))
-        .unwrap_or_else(|| "192.168.1.254/24".into())
+    // `Initialization.router_port0_default_ipv4_config` and its IPv6 sister
+    let setting = |version: u8| {
+        let name = format!("MARIONNET_ROUTER_PORT0_DEFAULT_IPV{version}_CONFIG");
+        crate::config::variable(&name)
+    };
+    let ipv4 = setting(4)
+        .and_then(|v| net::ipv4_canonical_config(&v))
+        .unwrap_or_else(|| "192.168.1.254/24".into());
+    let ipv6 = setting(6)
+        .and_then(|v| net::ipv6_canonical_config(&v))
+        .unwrap_or_default();
+    let port0 = vec![
+        ("IPv4 address", Item::Str(ipv4)),
+        ("IPv6 address", Item::Str(ipv6)),
+    ];
+    vec![("port0", port0)]
 }
 
 fn parse_quagga_key(k: &str) -> Option<(&'static str, &'static str)> {
@@ -2010,6 +2032,54 @@ mod plain_names {
             "x';touch PWNED;'/",
         ] {
             assert!(!plain_file_name(bad), "{bad:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod saved_disks {
+    use crate::inventory::{Filesystem, Inventory};
+    use crate::model::Kind;
+    use crate::project::State;
+    use std::sync::Arc;
+
+    /// Which disks make a component start from a clean one, on a computer where its machines
+    /// are containers and on one where they are User-Mode Linux guests.
+    #[test]
+    fn an_empty_disk_says_nothing_of_the_others() {
+        let mut inv = Inventory::default();
+        inv.machine.kernels = vec!["6.12.95".into()];
+        inv.machine.default_filesystem = Some("trixie-1".into());
+        inv.machine.filesystems = vec![Filesystem {
+            epithet: "trixie-1".into(),
+            supported_kernels: vec!["6.12.95".into()],
+            ..Default::default()
+        }];
+        let d = tempfile::tempdir().unwrap();
+        let mut tar = vec![b'x'; 512];
+        tar[257..262].copy_from_slice(b"ustar");
+        let (uml, tar, empty): (&[u8], &[u8], &[u8]) = (b"OOOM and so on", &tar, b"");
+        for (i, (disks, on_containers, on_uml)) in [
+            (vec![], false, false),
+            (vec![uml], true, false),
+            (vec![tar], false, true),
+            (vec![empty], false, true),
+            (vec![uml, empty], true, false),
+            (vec![empty, tar], false, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut st = State::new(Arc::new(inv.clone()));
+            st.new_project(&d.path().join(format!("{i}.mar")));
+            st.net.new_node(Kind::Machine, "m1", None).unwrap();
+            for content in &disks {
+                let cow = st.net.history_add_state("m1").unwrap();
+                std::fs::write(st.net.states_dir().join(cow), content).unwrap();
+            }
+            let other = |container| st.net.has_disks_of_the_other_kind("m1", container);
+            assert_eq!((other(true), other(false)), (on_containers, on_uml), "{i}");
+            st.close();
         }
     }
 }

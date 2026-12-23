@@ -5,8 +5,9 @@
 //! An image is installed when a text file names it, in the `containers` folder of the user's
 //! data (`~/.local/share/marionnet/containers`): `machine-<name>` or `router-<name>`, one
 //! line, the image's reference as `podman` takes it. Beside it, optional, what a UML
-//! filesystem may have too: `<file>.conf`, `<file>.relay`, `<file>_variants/`. So any image
-//! with a `bash` can be a machine; `marionnet images fetch IMAGE` writes the file.
+//! filesystem may have too: `<file>.conf`, `<file>.relay`, `<file>_variants/` (the variants
+//! that the user exports go to `~/.marionnet/filesystems`, whatever the machine is). So any
+//! image with a `bash` can be a machine; `marionnet images fetch IMAGE` writes the file.
 //!
 //! The images themselves are Podman's, and Podman keeps each user's apart: there is no
 //! installation for the whole computer.

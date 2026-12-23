@@ -52,6 +52,7 @@ case $image in
     install='
       set -e
       export DEBIAN_FRONTEND=noninteractive
+      echo "Acquire::Retries \"5\";" > /etc/apt/apt.conf.d/80retries # a download that fails is no news
       apt-get update -q >/dev/null
       apt-get install -y -q /dist/marionnet-rs_${VERSION}_$(dpkg --print-architecture).deb xvfb xauth python3 procps >/dev/null' ;;
 esac

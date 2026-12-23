@@ -36,6 +36,11 @@ pub const PROGRAM: &str = "marionnet-container";
 /// Where, in the folder of a machine, the reason of a failure is.
 const ERROR_FILE: &str = "error";
 
+/// Has this computer's kernel IPv6? The machines that are containers have no other kernel.
+pub fn has_ipv6() -> bool {
+    Path::new("/proc/sys/net/ipv6").is_dir()
+}
+
 /// The folder where the program of the machine `umid` keeps its control socket and its log,
 /// in the working directory of a session.
 pub fn control_dir(working_dir: &Path, umid: &str) -> PathBuf {

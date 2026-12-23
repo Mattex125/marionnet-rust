@@ -24,7 +24,10 @@ for line in ["new " + os.path.expanduser("~/lab.mar"),
              "connect c4 m1:eth1 G1:port1",
              "ifconfig-set m1 eth0 ipv4-address 192.168.1.1/24", "ifconfig-set m1 eth0 ipv4-gateway 192.168.1.254",
              "ifconfig-set R1 port0 ipv4-address 192.168.1.254/24", "ifconfig-set R1 port1 ipv4-address 192.168.2.254/24",
-             "ifconfig-set m2 eth0 ipv4-address 192.168.2.1/24", "ifconfig-set m2 eth0 ipv4-gateway 192.168.2.254"]:
+             "ifconfig-set m2 eth0 ipv4-address 192.168.2.1/24", "ifconfig-set m2 eth0 ipv4-gateway 192.168.2.254",
+             "ifconfig-set m1 eth0 ipv6-address fd00:1::1/64", "ifconfig-set m1 eth0 ipv6-gateway fd00:1::fe",
+             "ifconfig-set R1 port0 ipv6-address fd00:1::fe/64", "ifconfig-set R1 port1 ipv6-address fd00:2::fe/64",
+             "ifconfig-set m2 eth0 ipv6-address fd00:2::1/64", "ifconfig-set m2 eth0 ipv6-gateway fd00:2::fe"]:
     r = ask(line)
     if line.startswith("add m") or line.startswith("add r"): print(r["component"], r["fields"].get("distrib"), r["fields"].get("kernel"))
 print("start-all", ask("start-all").get("count"), ask("wait-all --state=on --timeout=300").get("waited"))
@@ -40,6 +43,11 @@ for _ in range(20):
     time.sleep(3)
 else: ok = False
 ex("m1", "traceroute -n -w 3 192.168.2.1")
+for _ in range(20):
+    if " 0% packet loss" in ex("m1", "ping6 -c 3 -W 5 fd00:2::1"): break
+    time.sleep(3)
+else: ok = False
+ex("m1", "ip -6 route")
 out = ex("m1", "dhclient eth1 2>&1 || udhcpc -i eth1; ip -br addr; ip route")
 ex("m1", "ip route replace default via 10.0.2.2; echo nameserver 10.0.2.3 > /etc/resolv.conf; cat /etc/resolv.conf")
 out = ex("m1", "wget -T 60 -qO- http://example.com | head -c 200")

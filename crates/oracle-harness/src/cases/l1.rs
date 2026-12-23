@@ -10,7 +10,7 @@
 use super::common::*;
 use crate::ensure;
 use crate::mar::xforest;
-use crate::session::Session;
+use crate::session::{chown_tree, LaunchOpts, Session};
 use crate::suite::{fail, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -763,7 +763,7 @@ fn l1_12(ctx: &mut Ctx) -> R {
             base.display(),
             p.display()
         ))?;
-        crate::session::chown_tree(&p, s.env());
+        chown_tree(&p, s.env());
         Ok(p)
     };
     let cases: Vec<(&str, PathBuf)> = vec![
@@ -1266,7 +1266,7 @@ fn l1_21(ctx: &mut Ctx) -> R {
             base.display(),
             p.display()
         ))?;
-        crate::session::chown_tree(&p, s.env());
+        chown_tree(&p, s.env());
         Ok(p)
     };
     let inside = mk("inside.mar", "cp ../layout.json lay/netmodel/layout.json")?;
@@ -1603,6 +1603,9 @@ fn l1_18(ctx: &mut Ctx) -> R {
     .into_iter()
     .map(|l| l.replace("@W@", &base))
     .collect();
+    // (the oracle says "saved" even without this folder, where nothing can be written)
+    std::fs::create_dir_all(s.work().join("sub/deeper"))?;
+    chown_tree(&s.work().join("sub"), s.env());
     let mut out = vec![];
     let mut n = normalizer(&s);
     for r in &reqs {
@@ -1878,6 +1881,14 @@ pub static CASES: &[Case] = &[
         run: l1_23,
     },
     Case {
+        id: "L1-24",
+        level: Level::L1,
+        title: "the address a new router has: environment and configuration file, IPv4 and IPv6",
+        needs: &[],
+        timeout: Duration::from_secs(400),
+        run: l1_24,
+    },
+    Case {
         id: "L1-18",
         level: Level::L1,
         title: "control-channel contract without processes (~130 requests)",
@@ -1899,7 +1910,7 @@ fn l1_23(ctx: &mut Ctx) -> R {
     for name in LEGACY_FIXTURES {
         let p = mar_path(&s, &format!("{name}.mar"));
         std::fs::copy(dir.join(format!("{name}.mar")), &p)?;
-        crate::session::chown_tree(&p, s.env());
+        chown_tree(&p, s.env());
         let r = open_ok(&s, &p)?;
         ctx.golden(
             &format!("{name}-open"),
@@ -1954,4 +1965,61 @@ fn smoke(ctx: &mut Ctx) -> R {
     ensure!(r.get("pid").is_some(), "status has no pid: {}", r.raw);
     ctx.golden("status", &normalizer(&s).json(&r.json))?;
     Ok(())
+}
+
+// L1-24 — the address of port 0 of a new router: from the environment, else from the user's
+// configuration file, by IPv4 and by IPv6; written the canonical way, and what is no address
+// with its prefix counts for nothing.
+fn l1_24(ctx: &mut Ctx) -> R {
+    const V4: &str = "MARIONNET_ROUTER_PORT0_DEFAULT_IPV4_CONFIG";
+    const V6: &str = "MARIONNET_ROUTER_PORT0_DEFAULT_IPV6_CONFIG";
+    let file = format!("# mine\n{V4}=10.20.30.40/16\n{V6}=\"2001:db8:0:1::9/64\"\n");
+    let settings = [
+        ("none", None, vec![]),
+        (
+            "environment",
+            None,
+            vec![(V4, "10.1.2.3/8"), (V6, "2001:DB8:0:0:0::0a/48")],
+        ),
+        ("file", Some(file.clone()), vec![]),
+        (
+            "environment-first",
+            Some(file),
+            vec![(V6, "fd00:0:0:7::1/64")],
+        ),
+        (
+            "not-addresses",
+            None,
+            vec![(V4, "10.1.2.300/8"), (V6, "2001:db8::1::2/64")],
+        ),
+        (
+            "no-prefix",
+            None,
+            vec![(V4, "10.1.2.3"), (V6, "2001:db8::1")],
+        ),
+    ];
+    let mut seen = serde_json::Map::new();
+    for (what, user_conf, environment) in settings {
+        let s = ctx.launch(&LaunchOpts {
+            user_conf,
+            extra_env: environment
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..LaunchOpts::default()
+        })?;
+        new_project(&s, "port0.mar")?;
+        play(&s, "add router r1\nadd machine m1")?;
+        let rows = s.ok("ifconfig")?.json["rows"].clone();
+        let of = |name: &str| {
+            let row = rows
+                .as_array()?
+                .iter()
+                .find(|r| r["fields"]["Name"] == name)?;
+            let port = &row["children"][0]["fields"];
+            Some(json!({"IPv4": port["IPv4 address"], "IPv6": port["IPv6 address"]}))
+        };
+        seen.insert(what.into(), json!({"r1": of("r1"), "m1": of("m1")}));
+    }
+    ctx.golden("port0", &Value::Object(seen))
 }
