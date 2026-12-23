@@ -387,13 +387,26 @@ fn c_02(ctx: &mut Ctx) -> R {
         both(&s, "ip link add vx0 type vxlan id 5 dev eth0 remote 10.0.0.PEER dstport 4789 && ip addr add 10.30.0.ME/24 dev vx0 && ip link set vx0 up")
             .and_then(|_| ping("10.30.0.2")),
     );
+    // the shortest of a few round trips, with the delay and without: on a slow computer the
+    // average has the computer in it
+    let shortest = || -> Result<f64, String> {
+        let out = m1("ping -c5 -i0.2 -W2 10.0.0.2 | grep ^rtt")?;
+        let (_, times) = out.split_once("= ").ok_or(&out)?;
+        let first = times.split('/').next().and_then(|t| t.parse().ok());
+        first.ok_or(out)
+    };
+    let without = shortest();
     f.holds_with(
         "sch_netem",
         "tc netem: 50 ms of delay, measured",
         m2("tc qdisc add dev eth0 root netem delay 50ms").and_then(|_| {
-            let a = m1("ping -c5 -i0.2 -W2 10.0.0.2 | awk -F/ '/^rtt/ {print; exit !($5 > 45 && $5 < 75)}'");
+            let with = shortest();
             m2("tc qdisc del dev eth0 root")?;
-            a
+            let (without, with) = (without?, with?);
+            that(
+                with >= 45.0 && with - without > 25.0,
+                format!("{with} ms, and {without} without it"),
+            )
         }),
     );
     f.holds_with(
@@ -977,6 +990,68 @@ fn c_09(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+/// In place of `vde_plug2tap`: it stops the machine, then takes longer than a computer in good
+/// health for everything.
+const LATE_PLUG: &str = r#"#!/bin/bash
+control=$(tr '\0' '\n' < /proc/$PPID/cmdline | sed -n 's/^control=//p')
+kill -STOP "$(cat "$control/pid")"
+sleep 12
+exec vde_plug2tap "$@"
+"#;
+
+// C-10 — a computer that is very slow, or busy with many machines that start together: the
+// network cards of a machine take seconds to come, and the machine comes to them more than a
+// minute later. It starts all the same.
+fn c_10(ctx: &mut Ctx) -> R {
+    let programs = ctx.env.scratch.join("late-programs");
+    std::fs::create_dir_all(&programs)?;
+    for own in ["vde_switch", "wirefilter"] {
+        let real = sh(&format!("command -v {own}"))?;
+        let _ = std::os::unix::fs::symlink(real.trim(), programs.join(own));
+    }
+    let plug = programs.join("vde_plug2tap");
+    std::fs::write(&plug, LATE_PLUG)?;
+    sh(&format!("chmod 755 '{}'", plug.display()))?;
+    let mut o = LaunchOpts::default();
+    let prefix = format!("{}/", programs.display());
+    o.extra_env.push(("MARIONNET_VDE_PREFIX".into(), prefix));
+    let s = ctx.launch(&o)?;
+    let mut f = Facts::default();
+    new_project(&s, "late.mar")?;
+    play(
+        &s,
+        &format!("add machine m1 {BASE}\nifconfig-set m1 eth0 ipv4-address 10.0.0.1/24"),
+    )?;
+    s.ok("start m1")?;
+    s.ok("wait m1 --state=on --timeout=60")?;
+    let (_, control) = process_of(&s, "m1")?;
+    let of_its_own = |file: &str| {
+        std::fs::read_to_string(Path::new(&control).join(file)).map_err(|e| {
+            format!(
+                "{file}: {e}; {}",
+                s.ctl("notifications").map_or_else(|e| e, |r| r.raw)
+            )
+        })
+    };
+    f.holds(
+        "network cards that take twelve seconds to come",
+        soon(40, || {
+            of_its_own("log").and_then(|l| that(l.contains("network cards plugged"), l))
+        }),
+    );
+    std::thread::sleep(Duration::from_secs(65));
+    f.holds(
+        "a machine that comes to them a minute later",
+        of_its_own("pid")
+            .and_then(|p| text(sh(&format!("kill -CONT {}", p.trim()))))
+            .and_then(|_| {
+                let it_has = "ip -o addr show dev eth0 | grep 10.0.0.1/24";
+                soon(2, || inside(&s, "m1", it_has))
+            }),
+    );
+    f.tell(ctx)
+}
+
 const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
 
 const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
@@ -1035,5 +1110,10 @@ pub static CASES: &[Case] = &[
         "C-09",
         "what a machine leaves in its shared folder and in its disk, and what it must not know",
         c_09,
+    ),
+    case(
+        "C-10",
+        "a very slow computer: the network cards, and the machine, take their time",
+        c_10,
     ),
 ];
