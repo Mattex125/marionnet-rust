@@ -7,8 +7,9 @@
 # plays the part that the image's init and uml/guest/marionnet-relay play in a User-Mode
 # Linux guest: the names of the machine, then the scripts Marionnet deposits in the hostfs
 # (the startup configuration among them), sourced in the same order, with the same
-# variables; at the end, the hooks those scripts leave in /etc/rc0.d. The network cards are
-# plugged and configured from outside, before the scripts run.
+# variables; at the end, the hooks those scripts leave in /etc/rc0.d, then the time for every
+# program to end. The network cards are plugged and configured from outside, before the scripts
+# run.
 #
 #   marionnet-container-init init       process 1: lives until SIGTERM (a Stop, `poweroff`)
 #   marionnet-container-init relay      Marionnet's scripts, in a process of their own: an
@@ -64,6 +65,28 @@ END
   done
 }
 
+# As the init of any machine before it halts: every program is told to end, and has ten seconds
+# for it (a database writes what it has in memory). A shell in a terminal does not listen to
+# that: it is told that its terminal is gone.
+end_the_programs() {
+  local p stat i
+  [[ $$ == 1 ]] || return
+  kill -TERM -1
+  for p in /proc/[0-9]*; do
+    read -r stat < "$p/stat" || continue
+    set -- ${stat##*) }
+    # what comes after the name; the fifth word is the terminal, or 0
+    [[ $5 == 0 ]] || kill -HUP "${p#/proc/}"
+  done
+  # those that somebody had suspended hear it only now
+  kill -CONT -1
+  for ((i = 0; i < 100; i++)); do
+    set -- /proc/[0-9]*
+    (($# > 1)) || break
+    sleep 0.1
+  done
+}
+
 case ${1:-init} in
 
 init)
@@ -86,7 +109,9 @@ init)
     sleep infinity &
     wait $!
   done
-  timeout 60 bash "$0" stop
+  # the two together take less than marionnet-container waits before it kills the machine
+  timeout 50 bash "$0" stop
+  end_the_programs 2>/dev/null
   ;;
 
 relay)
