@@ -34,8 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        filter: ["K4-14", "K4-01 K4-02 K4-03", "K4-04 K4-05 K4-06 K4-07", "K4-08 K4-09 K4-10", "K4-11 K4-12 K4-13"]
-        try: [1, 2, 3]
+        filter: ["K4-14"]
+        try: [1, 2, 3, 4, 5]
     name: k4 (${{ matrix.filter }}, try ${{ matrix.try }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90

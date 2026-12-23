@@ -432,6 +432,10 @@ fn routes(
     out
 }
 
+/// Two types of IPv6 routes that a kernel makes for its own use, of its `local` table. One with a
+/// single table for IPv6 (UML's: no CONFIG_IPV6_MULTIPLE_TABLES) shows them among the others.
+const OF_THE_LOCAL_TABLE: &[&str] = &["anycast", "multicast"];
+
 /// What the probe saw of `dev`, normalized; `all`: also what came from the network, by itself
 /// (the daemons' routes; the IPv6 routes and addresses that a router announces).
 fn normalize(text: &str, ifaces: &[String], all: bool) -> Value {
@@ -478,6 +482,7 @@ fn normalize(text: &str, ifaces: &[String], all: bool) -> Value {
     let objects = nexthop_objects(&get("nexthop"));
     let v6 = routes(&get("route6"), &objects)
         .into_iter()
+        .filter(|(dst, _, _)| !OF_THE_LOCAL_TABLE.contains(&dst.as_str()))
         // `default` is IPv4's
         .map(|(dst, hops, dynamic)| match dst.as_str() {
             "default" => ("::/0".to_string(), hops, dynamic),
@@ -1193,6 +1198,39 @@ mod tests {
         // and the addresses to ping are those that other links can reach
         let all = BTreeMap::from([("pc1".to_string(), later)]);
         assert_eq!(addresses(&all), ["2001:0:0:1:200:ff:fe00:1"]);
+    }
+
+    #[test]
+    fn a_kernel_with_one_table_for_ipv6_is_read_as_the_others() {
+        let others = "### route6\n\
+                      2001:0:0:1::/64 dev eth0 proto kernel metric 256 expires 86396sec pref medium\n\
+                      fe80::/64 dev eth0 proto kernel metric 256 pref medium\n\
+                      default via fe80::200:ff:fe00:a1 dev eth0 proto ra metric 1024 expires 23sec hoplimit 64 pref medium\n\
+                      ### end\n";
+        // trixie's kernel, for the same routes
+        let uml = "### route6\n\
+                   anycast 2001:0:0:1:: dev eth0 proto kernel metric 0 pref medium\n\
+                   2001:0:0:1::/64 dev eth0 proto kernel metric 256 expires 86398sec pref medium\n\
+                   anycast fe80:: dev eth0 proto kernel metric 0 pref medium\n\
+                   fe80::/64 dev eth0 proto kernel metric 256 pref medium\n\
+                   multicast ff00::/8 dev eth0 proto kernel metric 256 pref medium\n\
+                   default via fe80::200:ff:fe00:a1 dev eth0 proto ra metric 1024 expires 25sec hoplimit 64 pref medium\n\
+                   ### end\n";
+        let one = vec!["eth0".to_string()];
+        for all in [false, true] {
+            assert_eq!(
+                normalize(uml, &one, all)["routes"],
+                normalize(others, &one, all)["routes"]
+            );
+        }
+        assert_eq!(
+            normalize(uml, &one, true)["routes"],
+            json!([
+                "2001:0:0:1::/64 dev eth0",
+                "::/0 via fe80::200:ff:fe00:a1 dev eth0",
+                "fe80::/64 dev eth0"
+            ])
+        );
     }
 
     #[test]
