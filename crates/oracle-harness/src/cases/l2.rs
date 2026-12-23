@@ -2362,7 +2362,83 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(300),
         run: l2_32,
     },
+    Case {
+        id: "L2-33",
+        level: Level::L2,
+        title: "an IPv6 address by halves reaches the guest as it was written, and it is said",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_33,
+    },
 ];
+
+// L2-33 — the tables take a "::" forgotten and an address without the length of its network
+// (L1-25); a guest makes no address of the first, and of the second one that reaches nobody. It
+// is given both as they were written; the port tells the user, once for each guest.
+fn l2_33(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "halves.mar")?;
+    play(
+        &s,
+        "add machine m1 --ports=2\nadd router r1\nadd machine right\n\
+         ifconfig-set m1 eth0 ipv6-address 2001:db8:1:10/64\n\
+         ifconfig-set m1 eth0 ipv6-gateway 2001:db8:1:1\n\
+         ifconfig-set m1 eth1 ipv6-address 2001:db8:2::10\n\
+         ifconfig-set r1 port0 ipv6-address 2001:db8:3::1\n\
+         ifconfig-set right eth0 ipv6-address 2001:db8:1::11/64\n\
+         ifconfig-set right eth0 ipv6-gateway 2001:db8:1::1",
+    )?;
+    let mut given = serde_json::Map::new();
+    let mut told = vec![];
+    for round in ["first", "again"] {
+        for g in ["m1", "r1", "right"] {
+            let t = mark(&s);
+            start(&s, g)?;
+            settle();
+            let calls = since(&s, t);
+            let kernel = spy::of_tool(&calls, "uml");
+            ensure!(kernel.len() == 1, "{g}: {} kernels", kernel.len());
+            let ipv6: Vec<&str> = kernel[0].raw["boot_parameters"]
+                .as_str()
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.starts_with("ipv6_") && !l.ends_with("=''"))
+                .collect();
+            given.insert(g.into(), json!(ipv6));
+            stop(&s, g)?;
+        }
+        let all = s.ok("notifications")?.json["notifications"].clone();
+        told = all.as_array().cloned().unwrap_or_default();
+        let titles: Vec<&str> = told.iter().filter_map(|n| n["title"].as_str()).collect();
+        if !matches!(ctx.backend, Backend::Oracle) {
+            ensure!(
+                titles
+                    == [
+                        "\"m1\": IPv6 settings to correct",
+                        "\"r1\": IPv6 settings to correct"
+                    ],
+                "{round} start: {titles:?}"
+            );
+        }
+    }
+    if !matches!(ctx.backend, Backend::Oracle) {
+        let body = |i: usize| told[i]["body"].as_str().unwrap_or_default();
+        for words in [
+            "eth0: \"2001:db8:1:10/64\" is not a whole address",
+            "eth0: the gateway \"2001:db8:1:1\" is not a whole address",
+            "eth1: \"2001:db8:2::10\" has no length",
+            "\"2001:db8:2::10/64\" is the usual one",
+        ] {
+            ensure!(body(0).contains(words), "not said ({words}): {}", body(0));
+        }
+        ensure!(
+            body(1).starts_with("port0: \"2001:db8:3::1\" has no length"),
+            "{}",
+            body(1)
+        );
+    }
+    ctx.golden("given", &Value::Object(given))
+}
 
 // L2-32 — not all that comes from a kernel ends with it: the processes of its guest, let go when
 // it is killed, run on by themselves. The original kills them when it quits, if it has seen them

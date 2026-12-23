@@ -43,7 +43,9 @@ corner case of the original is reproduced. There the port may improve on the ori
 - what the original leaves unsaid: a project opened where no guest image is installed loses its
   machines and routers in both, and the port says so, in the window with a dialog, since saving
   the project then would lose them for good. A NAT bridge asked for IPv6 on a computer that has
-  none starts with IPv4 only in both, and the port says that too;
+  none starts with IPv4 only in both, and the port says that too. An IPv6 address that the tables
+  take and a guest does not (`2001:db8:1:10/64`, a `::` forgotten) leaves its card without one in
+  both: the port says it, on the card and when the machine starts;
 - features the original does not have. The Kathará import is one, but it is not free: its
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.

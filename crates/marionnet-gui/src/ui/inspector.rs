@@ -536,6 +536,14 @@ impl Ui {
         self.inspector.errors.borrow().get(key).cloned()
     }
 
+    /// What is written over a field, under the title of its group (tests).
+    pub fn inspector_note(&self, key: &str) -> Option<String> {
+        let editors = self.inspector.editors.borrow();
+        let group = &editors.iter().find(|e| e.key == key)?.group;
+        let note: String = group.description()?.into();
+        (!note.is_empty()).then_some(note)
+    }
+
     /// The choices a field offers (tests).
     pub fn inspector_choices(&self, key: &str) -> Vec<String> {
         self.inspector
@@ -867,9 +875,15 @@ impl Ui {
         for p in &ports {
             let port = p["fields"]["Name"].as_str().unwrap_or_default().to_string();
             let g = adw::PreferencesGroup::builder().title(&port).build();
+            let value = |column: &str| p["fields"][column].as_str().unwrap_or_default();
             for (slug, column) in SLUG_LABELS {
-                let v = p["fields"][column].as_str().unwrap_or_default();
-                self.entry_editor(&g, format!("ifconfig:{port}:{slug}"), column, v);
+                self.entry_editor(&g, format!("ifconfig:{port}:{slug}"), column, value(column));
+            }
+            // taken, but not what a guest makes an address of: said here, where it is written
+            let (address, gateway) = (value("IPv6 address"), value("IPv6 gateway"));
+            let faults = marionnet_core::net::ipv6_at_fault(address, gateway, value("MTU"));
+            if !faults.is_empty() {
+                g.set_description(Some(&faults.join("\n")));
             }
             page.add(&g);
         }

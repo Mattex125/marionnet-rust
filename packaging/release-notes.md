@@ -36,8 +36,9 @@ dialog, before you save it.
 **IPv6 everywhere.** Between machines, across routers (static routes, RIPng, OSPFv3), out to the
 Internet through a NAT bridge, and in Kathará's own IPv6 lab, with both kinds of machines. A Debian
 machine of the original's that had only an IPv6 address was cut off, in the original too: now it
-works. The drawing shows the IPv6 addresses beside the others. And where your computer has no IPv6,
-so that a bridge or a container cannot have it, Marionnet says so.
+works. The drawing shows the IPv6 addresses beside the others. An address written by halves
+(`2001:db8:1:10/64`, a `::` forgotten) is told to you, not left for you to find out. And where your
+computer has no IPv6, so that a bridge or a container cannot have it, Marionnet says so.
 
 **Nothing goes on running behind your back.** When Marionnet was killed, or you left your desktop
 session with it open, pieces of its machines stayed, in the original too, and each could keep a

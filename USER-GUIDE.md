@@ -119,7 +119,13 @@ keeps its first one). **Documents** are files kept in the project: import, open,
 
 A port can have an IPv4 address, an IPv6 one, or both; a machine can also give them to itself,
 in its console or in its startup script (`ip -6 …`, `radvd`). Routers forward both, and the
-Quagga services of a router include RIPng and OSPFv3. Two things depend on your computer:
+Quagga services of a router include RIPng and OSPFv3.
+
+An address is written with the length of its network, `2001:db8:1::10/64`, a gateway without. What
+no machine would take (a `::` forgotten, no length, an MTU under 1280) is said over the fields of
+its port, and again when the machine starts.
+
+Two things depend on your computer:
 
 - **Out of the virtual network** IPv6 goes through a *NAT bridge*, with **IPv6** turned on in its
   properties: it announces a private network, and a machine numbers itself from it as soon as its
