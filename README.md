@@ -206,8 +206,9 @@ containers in it, and nothing needs "nested virtualization".
    take the image out of UTM's CD/DVD menu first.
 4. In the virtual machine, open a terminal and run the [install command](#install).
 
-Marionnet is tested on ARM computers with Ubuntu 24.04 and 26.04 and Debian 13; nobody has told
-us yet how it goes in UTM. If something is wrong there, please
+Marionnet is tested on ARM computers with Ubuntu 24.04 and 26.04 and Debian 13, and was tried in
+a whole virtual machine with Ubuntu Server 26.04 for ARM; nobody has told us yet how it goes on a
+real Mac. If something is wrong there, please
 [open an issue](https://github.com/Mattex125/marionnet-rust/issues). On an older Mac with an
 Intel processor the same steps work with the ordinary Ubuntu for PCs, and the machines are then
 the original Marionnet's.
@@ -234,14 +235,14 @@ installed; `--all` adds an older Debian wheezy image.
 
 An image is two files with fixed names, put in one of the folders Marionnet looks in
 (`~/.local/share/marionnet` for you, `/usr/local/share/marionnet` or `/usr/share/marionnet` for
-every account):
+every account; what is in `~/.marionnet`, where the original looks for yours, is seen too):
 
 | File | Is |
 |---|---|
 | `kernels/linux-<name>` | a User-Mode Linux kernel (an executable) |
 | `filesystems/machine-<name>` | the disk of a machine (a raw image) |
 | `filesystems/router-<name>` | the disk of a router |
-| `filesystems/<file>.conf` | optional: which kernels it supports (`SUPPORTED_KERNELS`), its suggested memory... (without it, every kernel) |
+| `filesystems/machine-<name>.conf`, `router-<name>.conf` | optional: the kernels it runs on (`SUPPORTED_KERNELS`: any number of `[name]` and `/expression/`), the memory it suggests... Without the file, every kernel; with a file that names none of the installed ones, the image is not offered |
 
 `<name>` is what the projects call it: a project made with the distribution `mylab` and the
 kernel `mylab` needs `filesystems/machine-mylab` and `kernels/linux-mylab`. For example, from
@@ -378,6 +379,12 @@ Light or dark, as your desktop is; the terminals opened in the dark style are da
 
 Projects saved by Marionnet 1.x open with a warning: saving writes the current format, which
 those versions cannot read, so save under another name to keep the original.
+
+**A project of somebody you do not know** can be opened: one made to reach other files of your
+computer is refused. Starting its machines is another matter, as running any program is. What is
+root in a User-Mode Linux guest (the default on a PC) can reach, through the folder that the
+guest shares with the computer, every file that you can: so it is in the original Marionnet too.
+A machine that is a [container](#machines-that-are-containers) sees that folder only.
 
 The [user guide](USER-GUIDE.md) tells the rest: projects, snapshots, templates, exam mode,
 keyboard shortcuts, scripting the lab through its control socket.

@@ -47,7 +47,8 @@ without a window.
 The **Project** menu (top left) creates, opens, saves, saves under another name, copies
 (**Copy To** writes a copy and keeps working on the current file) and closes projects. The
 title shows a dot while there are unsaved changes; closing or quitting then asks whether to
-save them.
+save them. A network that is running has to be stopped before it is saved or copied, because the
+disks of its machines are part of the project; closing and quitting stop it by themselves.
 
 Projects saved by older Marionnet versions (1.x) open too, with a warning: saving writes the
 current format, which those versions cannot read, so save under another name to keep the
@@ -127,6 +128,7 @@ from a script. What is different:
 - **No graphical programs** in the machines, and no `eth42`, the original's hidden card that
   gives your computer access to a guest: to reach one from outside, use a *NAT bridge*.
 - **No systemd**: a service starts with `service NAME start` (or `/etc/init.d/NAME start`).
+  Nor `reboot`: use *Restart*, or `poweroff` and then *Start*.
 - **Disks**: a snapshot holds the files that changed since the image. One made by a container
   cannot start a User-Mode Linux machine, nor the reverse: a project that comes from the other
   kind of computer opens, says so, and its machines start from a clean disk.
