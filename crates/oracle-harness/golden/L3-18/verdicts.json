@@ -1,3 +1,8 @@
 {
-  "trixie_pair_reachable": true
+  "trixie_pair_reachable": true,
+  "ipv6_only": {
+    "interface_up": true,
+    "default_route": true,
+    "ping6": true
+  }
 }

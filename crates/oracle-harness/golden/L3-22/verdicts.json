@@ -1,0 +1,11 @@
+{
+  "address_from_the_announced_network": true,
+  "bridge_reachable": true,
+  "internet_by_ipv6": true,
+  "internet_by_ipv4": true,
+  "forwarding_and_accept_ra_while_on": [
+    "1",
+    "2"
+  ],
+  "no_leftovers": true
+}

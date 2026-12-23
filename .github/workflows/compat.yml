@@ -303,7 +303,7 @@ jobs:
               MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh "$BACKEND" K2 || rc=1
           fi
           # everything is there, but maybe a CPU that trixie can start on
-          expected=""; [[ $LEVEL != L3 ]] || ! grep -q ' amx_tile' /proc/cpuinfo || expected=L3-18
+          expected=""; [[ $LEVEL != L3 ]] || ! grep -q ' amx_tile' /proc/cpuinfo || expected="L3-18 L3-22"
           bash ci/no-silent-skip.sh $expected || rc=1
           exit $rc
       - name: The original's own differences, as a warning

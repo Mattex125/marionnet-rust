@@ -157,14 +157,18 @@ pub fn mkdir_owned(p: &Path, env: &Env) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A line of a case, for guests that are containers. A router is one also where it is not said
+/// A line of a case, for guests that are containers. A guest is one also where it is not said
 /// which: with both kinds of images on the computer, the default is the UML guest.
 fn in_containers(line: &str) -> String {
     let mut line = line
         .replace("=debian-wheezy-08367", "=kathara-base")
         .replace("=guignol-18474", "=kathara-quagga");
-    if line.starts_with("add router ") && !line.contains("--distrib=") {
-        line.push_str(" --distrib=kathara-quagga");
+    if !line.contains("--distrib=") {
+        if line.starts_with("add router ") {
+            line.push_str(" --distrib=kathara-quagga");
+        } else if line.starts_with("add machine ") {
+            line.push_str(" --distrib=kathara-base");
+        }
     }
     line
 }
@@ -680,9 +684,10 @@ mod tests {
     use super::in_containers;
 
     #[test]
-    fn a_router_that_is_a_container_is_asked_by_name() {
+    fn a_guest_that_is_a_container_is_asked_by_name() {
         for (line, theirs) in [
             ("add router r1", "add router r1 --distrib=kathara-quagga"),
+            ("add machine m1", "add machine m1 --distrib=kathara-base"),
             (
                 "add router r1 --distrib=guignol-18474",
                 "add router r1 --distrib=kathara-quagga",
