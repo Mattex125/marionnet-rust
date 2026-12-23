@@ -50,8 +50,10 @@ vm "time bash src/packaging/install-release.sh --from ~/dist --yes" 2>&1 | grep 
 say "doctor, in the user's own session"
 vm "marionnet doctor" || true
 vm 'echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; podman info --format "{{.Host.CgroupManager}} {{.Host.OCIRuntime.Name}} {{.Store.GraphDriverName}} {{.Version.Version}}"; systemctl --user is-system-running || true; ls -l /dev/net/tun; sysctl kernel.apparmor_restrict_unprivileged_userns 2>/dev/null' || true
+if [[ -z ${CASES_ONLY:-} ]]; then
 say "a lab of the user's, with the distributions the program chooses"
 vm "python3 src/ci/lab.py"
+fi
 if [[ ${PAGES:-} == 64k ]]; then
   say "a kernel with 64 KB pages (Apple's computers with Linux have 16 KB ones; the others 4 KB)"
   vm 'set -e; export DEBIAN_FRONTEND=noninteractive; getconf PAGESIZE
@@ -70,12 +72,21 @@ if [[ ${PAGES:-} == 64k ]]; then
   done
   vm "uname -r; getconf PAGESIZE; marionnet doctor; python3 src/ci/lab.py"
 fi
+if [[ -z ${CASES_ONLY:-} ]]; then
 say "the window, on a small lab"
 vm "sudo apt-get -qq install -y xvfb xauth imagemagick >/dev/null 2>&1; cd; (GSK_RENDERER=cairo timeout 60 xvfb-run -a -s '-screen 0 1280x800x24' bash -c 'marionnet lab.mar & sleep 40; import -window root win.png; kill %1'); ls -l win.png"
 # the picture, in the log: it is looked at afterwards
 echo "PNG-BEGIN"; vm "convert win.png -colors 64 png8:small.png; base64 -w 160 small.png"; echo "PNG-END"
+fi
 if (($#)); then
   say "the suite's cases: $*"
   filters=(); for c in "$@"; do [[ $c == all ]] || filters+=(--filter "$c"); done
-  vm "sudo apt-get -qq install -y git >/dev/null 2>&1; cd src && sudo ci/setup-containers.sh bin/marionnet-rs_*.deb && sudo BIN_DIR=\$PWD/bin INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container ${filters[*]}"
+  rc=0
+  vm "sudo apt-get -qq install -y git >/dev/null 2>&1; cd src && sudo ci/setup-containers.sh bin/marionnet-rs_*.deb && sudo BIN_DIR=\$PWD/bin INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container ${filters[*]}" 2>&1 | tee suite.log || rc=$?
+  # the outcome, on the page of the run
+  vm "cd src && sudo tar -c results" | tar -x -C ..
+  cd ..
+  echo "::notice title=$(uname -m), cases::$(grep -hE '^(PASS|FAIL|SKIP|DIVERGED) ' vm/suite.log | cut -c1-300 | sed 's/%/%25/g' | paste -sd'|' | sed 's/|/%0A/g')"
+  bash ci/say-failures.sh
+  exit $rc
 fi
