@@ -40,8 +40,9 @@ works. The drawing shows the IPv6 addresses beside the others. And where your co
 so that a bridge or a container cannot have it, Marionnet says so.
 
 **Nothing goes on running behind your back.** When Marionnet was killed, or you left your desktop
-session with it open, pieces of its machines stayed, and could keep a processor busy until the next
-restart of the computer; in the original too. Now they end with it.
+session with it open, pieces of its machines stayed, in the original too, and each could keep a
+processor busy until the next restart of the computer. On a busy computer it happened after an
+ordinary shutdown of a machine as well. Now all of a machine ends with it.
 
 **Repaired too.** *Restart Now*, after a change to a running machine's address, restarts it. A
 project is not copied elsewhere while it runs, nor a running machine's disk exported, as in the
