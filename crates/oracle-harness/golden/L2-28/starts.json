@@ -1,0 +1,62 @@
+[
+  {
+    "when": "never saved, never run",
+    "saved_before": false,
+    "reply": {
+      "ok": true,
+      "action": "start-all",
+      "accepted": true,
+      "count": 2
+    },
+    "archives": 1,
+    "saved_after": true
+  },
+  {
+    "when": "changed, but it has run",
+    "saved_before": false,
+    "reply": {
+      "ok": true,
+      "action": "start-all",
+      "accepted": true,
+      "count": 3
+    },
+    "archives": 0,
+    "saved_after": false
+  },
+  {
+    "when": "saved",
+    "saved_before": true,
+    "reply": {
+      "ok": true,
+      "action": "start-all",
+      "accepted": true,
+      "count": 3
+    },
+    "archives": 0,
+    "saved_after": true
+  },
+  {
+    "when": "opened again",
+    "saved_before": true,
+    "reply": {
+      "ok": true,
+      "action": "start-all",
+      "accepted": true,
+      "count": 3
+    },
+    "archives": 0,
+    "saved_after": true
+  },
+  {
+    "when": "opened again and changed",
+    "saved_before": false,
+    "reply": {
+      "ok": true,
+      "action": "start-all",
+      "accepted": true,
+      "count": 4
+    },
+    "archives": 0,
+    "saved_after": false
+  }
+]

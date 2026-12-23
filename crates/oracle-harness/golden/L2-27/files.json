@@ -1,0 +1,61 @@
+{
+  "guests": [
+    {
+      "umid": "umid=m0",
+      "kernel": "<KERNELS>/linux-6.12.95-i386",
+      "image": "<SYSTEM>/machine-old-1",
+      "console": [
+        "console_no=1",
+        "con=none",
+        "con0=xterm"
+      ]
+    },
+    {
+      "umid": "umid=m1",
+      "kernel": "<KERNELS>/linux-4.4.302",
+      "image": "<SYSTEM>/machine-new-2",
+      "console": [
+        "console_no=1",
+        "con0=xterm"
+      ]
+    },
+    {
+      "umid": "umid=m2",
+      "kernel": "<OWN>/kernels/linux-6.9.1",
+      "image": "<OWN>/filesystems/machine-any-3",
+      "console": [
+        "console_no=1",
+        "con=none",
+        "con0=xterm"
+      ]
+    },
+    {
+      "umid": "umid=m5",
+      "kernel": "<KERNELS>/linux-6.12.95",
+      "image": "<OWN>/filesystems/machine-mine-6",
+      "console": [
+        "console_no=1",
+        "con=none",
+        "con0=xterm"
+      ]
+    },
+    {
+      "umid": "umid=m11",
+      "kernel": "<KERNELS>/linux-6.12.95",
+      "image": "<SYSTEM>/machine-old-1",
+      "console": [
+        "console_no=1",
+        "con=none",
+        "con0=xterm"
+      ]
+    }
+  ],
+  "variants": [
+    [
+      "<OWN>/filesystems/machine-old-1_variants/v1"
+    ],
+    [
+      "<OWN>/filesystems/machine-old-1_variants/u1"
+    ]
+  ]
+}

@@ -7,10 +7,10 @@
 // One connection per session, kept open between requests: the servers read request after
 // request on it (the oracle's `session` loop, `serve::session`), and dispatch from global
 // state only. A connection per request, as `mrnctl` does, made the original create a thread
-// per request; under the load of a snapshot (tens of requests in a row, beside a GUI) it now
-// and then closed one unanswered or let its GTK thread fall 30 s behind (quirk Q-43). After
-// any failure the connection is dropped and the next request opens a new one, so a reply
-// that comes late can never be read as the answer to the next request.
+// per request; under the load of a snapshot (tens of requests in a row, beside a GUI) its GTK
+// thread now and then fell 30 s behind. After any failure the connection is dropped and the
+// next request opens a new one, so a reply that comes late can never be read as the answer to
+// the next request.
 
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};

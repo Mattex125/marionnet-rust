@@ -1,0 +1,164 @@
+{
+  "h_off_start": {
+    "reply": {
+      "ok": true,
+      "component": "h_off_start",
+      "action": "start",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "leads_to": "on"
+  },
+  "h_off_stop": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_off_stop\" cannot stop from state \"off\""
+    },
+    "leads_to": "off"
+  },
+  "h_off_suspend": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_off_suspend\" cannot suspend from state \"off\""
+    },
+    "leads_to": "off"
+  },
+  "h_off_resume": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_off_resume\" cannot resume from state \"off\""
+    },
+    "leads_to": "off"
+  },
+  "h_off_poweroff": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_off_poweroff\" cannot poweroff from state \"off\""
+    },
+    "leads_to": "off"
+  },
+  "h_off_restart": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_off_restart\" cannot restart from state \"off\""
+    },
+    "leads_to": "off"
+  },
+  "h_on_start": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_on_start\" cannot start from state \"on\""
+    },
+    "leads_to": "on"
+  },
+  "h_on_stop": {
+    "reply": {
+      "ok": true,
+      "component": "h_on_stop",
+      "action": "stop",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "leads_to": "off"
+  },
+  "h_on_suspend": {
+    "reply": {
+      "ok": true,
+      "component": "h_on_suspend",
+      "action": "suspend",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "leads_to": "sleeping"
+  },
+  "h_on_resume": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_on_resume\" cannot resume from state \"on\""
+    },
+    "leads_to": "on"
+  },
+  "h_on_poweroff": {
+    "reply": {
+      "ok": true,
+      "component": "h_on_poweroff",
+      "action": "poweroff",
+      "accepted": true,
+      "beyond_gui": true
+    },
+    "leads_to": "off"
+  },
+  "h_on_restart": {
+    "reply": {
+      "ok": true,
+      "component": "h_on_restart",
+      "action": "restart",
+      "accepted": true,
+      "beyond_gui": true
+    },
+    "leads_to": "on"
+  },
+  "h_sleeping_start": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_sleeping_start\" cannot start from state \"sleeping\""
+    },
+    "leads_to": "sleeping"
+  },
+  "h_sleeping_stop": {
+    "reply": {
+      "ok": true,
+      "component": "h_sleeping_stop",
+      "action": "stop",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "leads_to": "off"
+  },
+  "h_sleeping_suspend": {
+    "reply": {
+      "ok": false,
+      "error": "forbidden_transition",
+      "detail": "\"h_sleeping_suspend\" cannot suspend from state \"sleeping\""
+    },
+    "leads_to": "sleeping"
+  },
+  "h_sleeping_resume": {
+    "reply": {
+      "ok": true,
+      "component": "h_sleeping_resume",
+      "action": "resume",
+      "accepted": true,
+      "beyond_gui": false
+    },
+    "leads_to": "on"
+  },
+  "h_sleeping_poweroff": {
+    "reply": {
+      "ok": true,
+      "component": "h_sleeping_poweroff",
+      "action": "poweroff",
+      "accepted": true,
+      "beyond_gui": true
+    },
+    "leads_to": "off"
+  },
+  "h_sleeping_restart": {
+    "reply": {
+      "ok": true,
+      "component": "h_sleeping_restart",
+      "action": "restart",
+      "accepted": true,
+      "beyond_gui": true
+    },
+    "leads_to": "on"
+  }
+}

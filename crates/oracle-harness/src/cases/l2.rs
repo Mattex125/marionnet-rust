@@ -1377,6 +1377,680 @@ fn l2_23(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L2-25 — what a component accepts, and how it refuses, in each of its states: the same
+// requests with no project open, then while a machine and a switch are off, on and sleeping, and
+// off again after a run. The verbs are exercised one by one elsewhere; here each one meets each
+// state (added after a review found that the export of a running machine's disk was accepted,
+// and that `ifconfig-set` never restarted the machine it was asked to restart).
+fn l2_25(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    let copy = mar_path(&s, "copy.mar").display().to_string();
+    let missing = mar_path(&s, "missing.mar").display().to_string();
+    let seconds = regex::Regex::new(r"\b[0-9]+\.[0-9]s\b").expect("a valid expression");
+    let mut all = serde_json::Map::new();
+    for state in ["closed", "off", "on", "sleeping", "off-again"] {
+        match state {
+            "off" => {
+                new_project(&s, "every.mar")?;
+                play(&s, "add machine m1 --ports=2\nadd machine m2\nadd switch s1\nconnect c1 m1:eth0 s1:port1")?;
+                save(&s)?;
+            }
+            "on" => {
+                start(&s, "m1")?;
+                start(&s, "s1")?;
+            }
+            "sleeping" => {
+                for c in ["m1", "s1"] {
+                    s.ok(&format!("suspend {c}"))?;
+                    wait_state(&s, c, "sleeping", 60)?;
+                }
+            }
+            "off-again" => {
+                for c in ["m1", "s1"] {
+                    s.ok(&format!("resume {c}"))?;
+                    wait_state(&s, c, "on", 60)?;
+                    stop(&s, c)?;
+                }
+            }
+            _ => {}
+        }
+        // its last disk state, and the first one
+        let chain = match state {
+            "closed" => vec![],
+            _ => history_chain(&s)?,
+        };
+        let last = chain.last().map_or("LAST".into(), |(_, c)| c.clone());
+        let first = chain.first().map_or("FIRST".into(), |(_, c)| c.clone());
+        let mut lines: Vec<String> = r#"
+            status
+            ls
+            ls --can=start
+            ls --can=stop
+            ls --can=suspend
+            ls --can=resume
+            can
+            can m1
+            can m2
+            can s1
+            can c1
+            get m1
+            get s1
+            get c1
+            set m1 memory 96
+            set m1 port_no 9
+            set m1 distrib debian-wheezy-08367
+            set m1 kernel linux-6.12.95
+            set m1 variant none
+            set m1 console_no 2
+            set m1 console_no 1
+            set m1 label ciao
+            set s1 port_no 6
+            set s1 port_no 4
+            set s1 activate_fstp true
+            set s1 activate_fstp false
+            set c1 label ciao
+            rename m1 m9
+            rename m9 m1
+            rename s1 s9
+            rename s9 s1
+            rename c1 c9
+            rename c9 c1
+            rc-set m1 echo ciao --enable
+            rc-get m1
+            rc-set m1 --disable
+            rc-set s1 vlan/create 5 --enable
+            rc-set s1 --disable
+            ifconfig-set m1 eth0 mtu 1400
+            ifconfig-set m1 eth0 mtu 1500 --no-restart
+            ifconfig-set m1 eth0 mtu 1501 --no-restart
+            ifconfig-set m1 eth0 mtu 1500 --no-restart
+            ifconfig m1
+            defects-set m1 eth0 inward loss 10
+            defects-set m1 eth0 inward loss 11 --no-restart
+            defects-set m1 eth0 inward loss 0 --no-restart
+            defects-set s1 port1 outward loss 10 --no-restart
+            defects-set s1 port1 outward loss 0 --no-restart
+            defects m1
+            connect c2 m1:eth1 s1:port2
+            get c2
+            suspend c2
+            suspend c2
+            resume c2
+            resume c2
+            start c2
+            stop c2
+            poweroff c2
+            restart c2
+            del c2
+            connect c3 m1:eth0 s1:port3
+            log m1 boot
+            log m1 nothing
+            log s1
+            switch-info s1 ports
+            report s1
+            report m1 --timeout=1
+            exec s1 true
+            exec m1 true --timeout=1
+            wait m1 --ready --timeout=1
+            wait m2 --state=on --timeout=1
+            wait-all --state=sleeping --timeout=1
+            documents
+            history m1
+            history-set LAST comment ciao
+            history-export LAST v1
+            history-export LAST v1
+            history-export LAST v1 --force
+            history-export LAST 9bad
+            history-export FIRST v0
+            add machine m9 --distrib=debian-wheezy-08367 --variant=v1
+            get m9 variant
+            del m9
+            open MISSING
+            close
+        "#
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+        // what this state refuses (accepted, it would leave the state: L2-26)
+        lines.extend(
+            match state {
+                "on" => "start m1\nstart s1\nresume m1\nresume s1\ndel m1\ndel s1",
+                "sleeping" => "start m1\nstart s1\nsuspend m1\nsuspend s1\ndel m1\ndel s1",
+                _ => "stop m1\nsuspend m1\nresume m1\nrestart m1\npoweroff m1\nstop s1\nsuspend s1\nresume s1\nrestart s1\npoweroff s1",
+            }
+            .lines()
+            .map(String::from),
+        );
+        if !state.starts_with("off") {
+            lines.extend(["save", "save-as COPY", "history-start LAST"].map(String::from));
+        }
+        if state == "closed" {
+            // the original looks for the log of a project that is not there, and says where its
+            // own code stumbled
+            lines.retain(|l| !l.starts_with("log "));
+        }
+        let mut n = normalizer(&s)
+            .with_literal(last.clone(), "<LAST>")
+            .with_literal(first.clone(), "<FIRST>");
+        let mut replies = vec![];
+        for asked in &lines {
+            let line = asked
+                .replace("LAST", &last)
+                .replace("FIRST", &first)
+                .replace("MISSING", &missing)
+                .replace("COPY", &copy);
+            let r = s.ctl(&line)?;
+            // the transitions of a cable are tasks: each one ends before the next is asked
+            if r.ok()
+                && matches!(
+                    asked.as_str(),
+                    "suspend c2" | "resume c2" | "connect c2 m1:eth1 s1:port2"
+                )
+            {
+                let connected = asked != "suspend c2";
+                cable_is(
+                    &s,
+                    "c2",
+                    connected,
+                    connected && matches!(state, "on" | "sleeping"),
+                )?;
+            }
+            let reply = match asked.as_str() {
+                // the numbers of its endpoints depend on the order the cables came up in
+                "switch-info s1 ports" => {
+                    json!({ "ok": r.ok(), "error": r.json["error"], "detail": r.json["detail"] })
+                }
+                _ => n.json(&r.json),
+            };
+            let reply: Value =
+                serde_json::from_str(&seconds.replace_all(&reply.to_string(), "<SECONDS>s"))?;
+            replies.push(json!({ "request": asked, "reply": reply }));
+        }
+        all.insert(state.into(), Value::Array(replies));
+    }
+    ctx.golden("states", &Value::Object(all))
+}
+
+/// Wait until a cable is connected, or no longer is (`can` offers the opposite transition),
+/// and its process is there, or gone.
+fn cable_is(s: &Session, name: &str, connected: bool, running: bool) -> R {
+    let state = if running { "on" } else { "off" };
+    let t0 = std::time::Instant::now();
+    loop {
+        let r = s.ok(&format!("can {name}"))?;
+        let can = r.json["can"].to_string();
+        if can.contains("suspend") == connected && r.json["state"] == state {
+            return Ok(());
+        }
+        ensure!(
+            t0.elapsed() < Duration::from_secs(30),
+            "{name} is not {} and {state}: {}",
+            if connected {
+                "connected"
+            } else {
+                "disconnected"
+            },
+            r.raw
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// L2-26 — every transition asked in every state: the reply, and the state it leads to. One hub
+// for each pair, so that none waits for another.
+fn l2_26(ctx: &mut Ctx) -> R {
+    const VERBS: [&str; 6] = ["start", "stop", "suspend", "resume", "poweroff", "restart"];
+    let name = |from: &str, verb: &str| format!("h_{from}_{verb}");
+    let s = launch_l2(ctx)?;
+    new_project(&s, "transitions.mar")?;
+    let pairs: Vec<(&str, &str)> = ["off", "on", "sleeping"]
+        .iter()
+        .flat_map(|from| VERBS.iter().map(move |verb| (*from, *verb)))
+        .collect();
+    for (from, verb) in &pairs {
+        s.ok(&format!("add hub {}", name(from, verb)))?;
+    }
+    for (from, verb) in pairs.iter().filter(|(from, _)| *from != "off") {
+        start(&s, &name(from, verb))?;
+    }
+    for (from, verb) in pairs.iter().filter(|(from, _)| *from == "sleeping") {
+        let h = name(from, verb);
+        s.ok(&format!("suspend {h}"))?;
+        wait_state(&s, &h, "sleeping", 60)?;
+    }
+    let mut n = normalizer(&s);
+    let mut table = serde_json::Map::new();
+    for (from, verb) in &pairs {
+        let h = name(from, verb);
+        let r = s.ctl(&format!("{verb} {h}"))?;
+        table.insert(h, json!({ "reply": n.json(&r.json) }));
+    }
+    for (from, verb) in &pairs {
+        let h = name(from, verb);
+        let end = match (*from, *verb) {
+            ("off", "start") | ("on" | "sleeping", "restart") => "on",
+            ("on", "start" | "resume") | ("sleeping", "resume") => "on",
+            ("on", "suspend") | ("sleeping", "start" | "suspend") => "sleeping",
+            _ => "off",
+        };
+        wait_state(&s, &h, end, 120)?;
+        if let Some(o) = table.get_mut(&h).and_then(Value::as_object_mut) {
+            o.insert("leads_to".into(), json!(end));
+        }
+    }
+    ctx.golden("transitions", &Value::Object(table))?;
+    changed_and_restarted(ctx, &s)
+}
+
+/// A guest sees a change of its interfaces, or of their defects, when it starts again: with
+/// `--restart` that is now, whatever it was doing.
+fn changed_and_restarted(ctx: &mut Ctx, s: &Session) -> R {
+    let asked = [
+        ("ip", "ifconfig-set", "ipv4-address 10.0.0.9/24"),
+        ("loss", "defects-set", "inward loss 5"),
+    ];
+    let guests: Vec<(String, &str, String)> = ["off", "on", "sleeping"]
+        .iter()
+        .flat_map(|from| {
+            asked.iter().map(move |(what, verb, change)| {
+                let g = format!("m_{from}_{what}");
+                let line = format!("{verb} {g} eth0 {change} --restart");
+                (g, *from, line)
+            })
+        })
+        .collect();
+    for (g, from, _) in &guests {
+        s.ok(&format!("add machine {g}"))?;
+        if *from != "off" {
+            start(s, g)?;
+        }
+        if *from == "sleeping" {
+            s.ok(&format!("suspend {g}"))?;
+            wait_state(s, g, "sleeping", 60)?;
+        }
+    }
+    settle();
+    let t = mark(s);
+    let mut n = normalizer(s);
+    let mut table = serde_json::Map::new();
+    for (g, _, line) in &guests {
+        let r = s.ctl(line)?;
+        table.insert(
+            g.clone(),
+            json!({ "request": line, "reply": n.json(&r.json) }),
+        );
+    }
+    // each guest's new kernel, once nothing has been started for a while
+    let boots = || -> Vec<Call> {
+        since(s, t)
+            .into_iter()
+            .filter(|c| c.tool == "uml")
+            .collect()
+    };
+    let (mut seen, mut quiet) = (0, std::time::Instant::now());
+    let t0 = std::time::Instant::now();
+    while quiet.elapsed() < Duration::from_secs(12) && t0.elapsed() < Duration::from_secs(90) {
+        std::thread::sleep(Duration::from_millis(300));
+        let now = boots().len();
+        if now != seen {
+            (seen, quiet) = (now, std::time::Instant::now());
+        }
+    }
+    let boots = boots();
+    for (g, _, _) in &guests {
+        let umid = format!("umid={g}");
+        let of_g = |c: &&Call| c.raw["argv"].to_string().contains(&umid);
+        let new: Vec<bool> = boots
+            .iter()
+            .filter(of_g)
+            .map(|c| c.raw["boot_parameters"].to_string().contains("10.0.0.9"))
+            .collect();
+        let state = s.ok(&format!("can {g}"))?.json["state"].clone();
+        if let Some(o) = table.get_mut(g).and_then(Value::as_object_mut) {
+            o.insert("started_again".into(), json!(new.len()));
+            o.insert("with_the_new_address".into(), json!(new));
+            o.insert("leads_to".into(), state);
+        }
+    }
+    ctx.golden("changed-and-restarted", &Value::Object(table))
+}
+
+/// L2-27 — what is installed here. An installation with several kernels, of which some old, is
+/// what an original Marionnet that has been kept for years looks like: which one a new machine
+/// gets decides whether it boots. The user's own images (`~/.marionnet`) come first.
+fn l2_27(ctx: &mut Ctx) -> R {
+    let at = ctx
+        .env
+        .scratch
+        .join(format!("installed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&at);
+    let system = at.join("filesystems");
+    let own = at.join("home/.marionnet");
+    let file = |p: PathBuf, content: &str| -> std::io::Result<()> {
+        std::fs::create_dir_all(p.parent().unwrap_or(&at))?;
+        std::fs::write(&p, content)
+    };
+    for (name, conf) in [
+        // as the images of wheezy and guignol say it
+        (
+            "machine-old-1",
+            Some("SUPPORTED_KERNELS='/3.2.[6-9]/ /-i386$/'\nMEMORY_SUGGESTED_SIZE=96\n"),
+        ),
+        (
+            "machine-new-2",
+            Some("SUPPORTED_KERNELS='[4.4.302] con0=xterm /^6[.]/ con=null'\n"),
+        ),
+        ("machine-any-3", None),
+        ("machine-none-4", Some("SUPPORTED_KERNELS='[9.9.9]'\n")),
+        (
+            "machine-bad-5",
+            Some("SUPPORTED_KERNELS='con=null [6.9.1]'\n"),
+        ),
+        // as the original's own builder of images (pupisto) writes it: the regular expressions
+        // are those of OCaml's Str, where a group is \(…\) and a bare parenthesis is itself
+        (
+            "machine-built-7",
+            Some("SUPPORTED_KERNELS='/6.12.95\\(-ghost\\)?$/'\n"),
+        ),
+        (
+            "machine-either-8",
+            Some("SUPPORTED_KERNELS=\"/^\\(5\\|3\\)[.]/\"  # two families\n"),
+        ),
+        ("machine-bare-9", Some("SUPPORTED_KERNELS='/^(5|3)[.]/'\n")),
+        ("machine-unclosed-10", Some("SUPPORTED_KERNELS='/[6/'\n")),
+        ("machine-silent-11", Some("MEMORY_SUGGESTED_SIZE=64\n")),
+        (
+            "router-old-1",
+            Some("SUPPORTED_KERNELS='/3.2.[6-9]/ /-i386$/'\n"),
+        ),
+        ("router-new-2", None),
+    ] {
+        file(system.join(name), "an image\n")?;
+        if let Some(c) = conf {
+            file(system.join(format!("{name}.conf")), c)?;
+        }
+    }
+    for v in ["v1", "v2", "v2.conf"] {
+        file(system.join("machine-old-1_variants").join(v), "a variant\n")?;
+    }
+    for v in ["u1", "v1"] {
+        file(
+            own.join("filesystems/machine-old-1_variants").join(v),
+            "the user's\n",
+        )?;
+    }
+    for f in ["machine-any-3", "machine-mine-6"] {
+        file(own.join("filesystems").join(f), "the user's\n")?;
+    }
+    std::fs::create_dir_all(own.join("kernels"))?;
+    for k in ["linux-5.0.0", "linux-6.9.1"] {
+        std::fs::copy(ctx.env.helper("mrn-fake-uml"), own.join("kernels").join(k))?;
+    }
+    // a second name of an image shares its variants; a name that leads nowhere is not one
+    std::os::unix::fs::symlink("machine-old-1", system.join("machine-twin-12"))?;
+    file(system.join("machine-twin-12_variants/t1"), "a variant\n")?;
+    std::os::unix::fs::symlink("router-old-1", system.join("router-default"))?;
+    std::os::unix::fs::symlink("nowhere", system.join("machine-lost-13"))?;
+    std::os::unix::fs::symlink("nowhere", own.join("kernels/linux-7.0.0"))?;
+    sh(&format!(
+        "chown -R {}: '{}'",
+        ctx.env.run_user,
+        at.display()
+    ))?;
+
+    let mut o = l2_opts();
+    o.kernels = Kernels::Fake(
+        [
+            "3.2.64-ghost",
+            "4.4.302",
+            "6.9.1",
+            "6.12.95",
+            "6.12.95-i386",
+            "mine",
+        ]
+        .map(|k| format!("linux-{k}"))
+        .to_vec(),
+    );
+    for (k, v) in [
+        ("HOME", at.join("home")),
+        ("MARIONNET_FILESYSTEMS_PATH", system.clone()),
+    ] {
+        o.extra_env.push((k.into(), v.display().to_string()));
+    }
+    let s = ctx.launch(&o)?;
+    new_project(&s, "installed.mar")?;
+    let mut n = normalizer(&s)
+        .with_literal(system.display().to_string(), "<SYSTEM>")
+        .with_literal(own.display().to_string(), "<OWN>");
+    let mut replies = vec![];
+    let mut ask = |line: &str| -> R {
+        let r = s.ctl(line)?;
+        replies.push(json!({ "request": line, "reply": n.json(&r.json) }));
+        Ok(())
+    };
+    ask("add machine d0")?;
+    ask("set d0 distrib nothing")?;
+    const IMAGES: [&str; 13] = [
+        "old-1",
+        "new-2",
+        "any-3",
+        "none-4",
+        "bad-5",
+        "mine-6",
+        "built-7",
+        "either-8",
+        "bare-9",
+        "unclosed-10",
+        "silent-11",
+        "twin-12",
+        "lost-13",
+    ];
+    for (i, e) in IMAGES.iter().enumerate() {
+        ask(&format!("add machine m{i} --distrib={e}"))?;
+        ask(&format!("set m{i} kernel nothing"))?;
+        ask(&format!("set m{i} variant nothing"))?;
+    }
+    ask("add router r0")?;
+    ask("set r0 distrib nothing")?;
+    ask("set r0 kernel nothing")?;
+    ask("add router r1 --distrib=old-1")?;
+    ask("set m0 variant v1")?;
+    ask("set m1 kernel 4.4.302")?;
+    ask("set m2 kernel 6.9.1")?;
+    ask("set m11 variant u1")?;
+    ctx.golden("catalogue", &Value::Array(replies))?;
+
+    // the files these machines are made of
+    let t = mark(&s);
+    for m in ["m0", "m1", "m2", "m5", "m11"] {
+        start(&s, m)?;
+    }
+    settle();
+    let calls = since(&s, t);
+    let files: Vec<Value> = spy::of_tool(&calls, "uml")
+        .iter()
+        .map(|c| {
+            let ubda = c
+                .argv
+                .iter()
+                .find_map(|a| a.strip_prefix("ubda="))
+                .unwrap_or("");
+            json!({
+                "umid": c.argv.iter().find(|a| a.starts_with("umid=")),
+                "kernel": n.string(c.raw["argv0"].as_str().unwrap_or("")),
+                "image": n.string(ubda.rsplit(',').next().unwrap_or("")),
+                "console": c.argv.iter().filter(|a| a.starts_with("con")).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let copies: Vec<Value> = spy::of_tool(&calls, "cp")
+        .iter()
+        .map(|c| {
+            json!(c
+                .argv
+                .iter()
+                .filter(|a| a.contains("_variants"))
+                .map(|a| n.string(a))
+                .collect::<Vec<_>>())
+        })
+        .collect();
+    ctx.golden("files", &json!({ "guests": files, "variants": copies }))?;
+    drop(s);
+    let _ = std::fs::remove_dir_all(&at);
+    Ok(())
+}
+
+// L2-28 — "start everything" on a network just drawn: it is saved first, for from then on
+// something may go wrong. Not when something has already run, nor when it is saved.
+fn l2_28(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    let p = new_project(&s, "drawn.mar")?;
+    play(&s, "add hub h1\nadd hub h2")?;
+    let mut n = normalizer(&s);
+    let mut told = vec![];
+    for (step, before) in [
+        ("never saved, never run", ""),
+        ("changed, but it has run", "add hub h3"),
+        ("saved", "save"),
+        ("opened again", "close --save"),
+        ("opened again and changed", "add hub h4"),
+    ] {
+        if step == "opened again" {
+            s.ok(before)?;
+            s.ok(&format!("open {}", p.display()))?;
+        } else if !before.is_empty() {
+            s.ok(before)?;
+        }
+        let was = s.ok("status")?.json["saved"].clone();
+        let t = mark(&s);
+        let r = s.ok("start-all")?;
+        s.ok("wait-all --state=on --timeout=60")?;
+        settle();
+        told.push(json!({
+            "when": step,
+            "saved_before": was,
+            "reply": n.json(&r.json),
+            "archives": spy::of_tool(&since(&s, t), "tar").len(),
+            "saved_after": s.ok("status")?.json["saved"],
+        }));
+        s.ok("poweroff-all")?;
+        s.ok("wait-all --state=off --timeout=60")?;
+    }
+    ctx.golden("starts", &Value::Array(told))
+}
+
+// L2-29 — the end of a guest. Told to shut down, it writes its disk last of all: a project
+// closed meanwhile holds what it wrote. A kernel that ends as soon as it is started (this
+// computer cannot run it) leaves its component off, and that is said.
+fn l2_29(ctx: &mut Ctx) -> R {
+    let with = |variable: &str, value: &str| {
+        let mut o = l2_opts();
+        o.extra_env.push((variable.into(), value.into()));
+        o
+    };
+    let s = ctx.launch(&with("MRN_FAKE_UML_LAST_WORDS", "3"))?;
+    let p = new_project(&s, "late.mar")?;
+    play(&s, "add machine m1\nadd machine m2\nadd router r1")?;
+    let mut n = normalizer(&s);
+    let mut closed = vec![];
+    for (on, before) in [
+        // nobody but m1 is waited for, and nothing says that it is on for long
+        (&["m1"][..], &["stop m1"][..]),
+        (&["m2", "r1"], &[]),
+        (&["m1", "m2"], &["shutdown-all"]),
+    ] {
+        for g in on {
+            start(&s, g)?;
+        }
+        for l in before {
+            s.ok(l)?;
+            std::thread::sleep(Duration::from_secs(1)); // under way, and not over
+        }
+        let reply = n.json(&s.ok("close --save")?.json);
+        let disks = sh(&format!(
+            "tar -xOzf '{}' --wildcards '*/states/*.cow'",
+            p.display()
+        ))?;
+        let disks: Vec<&str> = disks.lines().collect();
+        closed.push(json!({"on": on, "before": before, "reply": reply, "disks": disks}));
+        s.ok(&format!("open {}", p.display()))?;
+    }
+    ctx.golden("closed", &Value::Array(closed))?;
+    drop(s);
+
+    let s = ctx.launch(&with("MRN_FAKE_UML_DIES", "1"))?;
+    new_project(&s, "dead.mar")?;
+    play(&s, "add machine m1\nadd router r1")?;
+    let mut ended = vec![];
+    for g in ["m1", "r1"] {
+        s.ok(&format!("start {g}"))?;
+        let mut told = String::new();
+        wait_until(Duration::from_secs(40), || {
+            if let Ok(r) = s.ctl("notifications --clear") {
+                let body = r.json["notifications"][0]["body"].as_str();
+                told = body.unwrap_or_default().to_string();
+            }
+            !told.is_empty()
+        });
+        ensure!(!told.is_empty(), "{g} ended at once, and nobody said it");
+        // (the number of a process)
+        let words: Vec<&str> = told
+            .split(' ')
+            .map(|w| w.parse::<u32>().map_or(w, |_| "<pid>"))
+            .collect();
+        ended.push(json!({"component": g, "told": words.join(" ")}));
+        wait_state(&s, g, "off", 30)?;
+    }
+    ctx.golden("ended-at-once", &Value::Array(ended))
+}
+
+// L2-30 — where the control channel is served: the paths that are refused, at once and with
+// what words (who drives a session waits for its socket, or for the end of the process); after
+// `quit` the socket is gone.
+fn l2_30(ctx: &mut Ctx) -> R {
+    let mut s = ctx.launch_default()?;
+    let work = s.work().display().to_string();
+    std::fs::write(s.work().join("file"), "")?;
+    sh(&format!("install -d -m 777 '{work}/open'"))?;
+    let mut n = normalizer(&s);
+    let mut refusals = vec![];
+    for (what, path) in [
+        ("relative", "relative.sock".to_string()),
+        ("108 bytes", format!("/{:s>107}", "/x.sock")),
+        ("served", s.socket.display().to_string()),
+        ("in a file", format!("{work}/file/x.sock")),
+        ("in no folder", format!("{work}/no/where/x.sock")),
+        ("in everybody's folder", format!("{work}/open/x.sock")),
+    ] {
+        let out = s.once_more(&["--control-socket", &path])?;
+        let err = String::from_utf8_lossy(&out.stderr);
+        // the program's name, then the refusal
+        let said = err
+            .lines()
+            .find_map(|l| l.split_once(": --control-socket: "));
+        // (why a folder cannot be made is said in the words of each language)
+        let said = said.and_then(|(_, r)| r.split_inclusive("\": ").next());
+        refusals.push(json!({
+            "path": what,
+            "status": out.status.code(),
+            "refusal": said.map(|r| n.string(r)),
+        }));
+    }
+    ctx.golden("refusals", &Value::Array(refusals))?;
+
+    ensure!(s.socket.exists(), "no {}", s.socket.display());
+    let _ = s.ctl("quit");
+    let left = wait_until(Duration::from_secs(30), || !s.is_alive());
+    let gone = !s.socket.exists();
+    s.quit();
+    ensure!(
+        left && gone,
+        "after quit: ended {left}, its socket removed {gone}"
+    );
+    Ok(())
+}
+
 pub static CASES: &[Case] = &[
     Case {
         id: "L2-01",
@@ -1569,6 +2243,54 @@ pub static CASES: &[Case] = &[
         needs: &[Need::Images],
         timeout: Duration::from_secs(240),
         run: l2_24,
+    },
+    Case {
+        id: "L2-25",
+        level: Level::L2,
+        title: "every verb in every state of a component: off, on, sleeping, off again",
+        needs: &[],
+        timeout: Duration::from_secs(600),
+        run: l2_25,
+    },
+    Case {
+        id: "L2-26",
+        level: Level::L2,
+        title: "every transition from every state: the reply, and where it leads",
+        needs: &[],
+        timeout: Duration::from_secs(600),
+        run: l2_26,
+    },
+    Case {
+        id: "L2-27",
+        level: Level::L2,
+        title: "what is installed: the kernel a machine gets, the variants, the user's own images",
+        needs: &[],
+        timeout: Duration::from_secs(400),
+        run: l2_27,
+    },
+    Case {
+        id: "L2-28",
+        level: Level::L2,
+        title: "start-all on a network never saved and never run: saved first",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_28,
+    },
+    Case {
+        id: "L2-29",
+        level: Level::L2,
+        title: "the end of a guest: its last words are in the project; one that ends at once",
+        needs: &[],
+        timeout: Duration::from_secs(400),
+        run: l2_29,
+    },
+    Case {
+        id: "L2-30",
+        level: Level::L2,
+        title: "the control socket: the paths refused, and none left after quit",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_30,
     },
 ];
 

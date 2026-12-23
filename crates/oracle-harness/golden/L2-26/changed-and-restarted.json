@@ -1,0 +1,115 @@
+{
+  "m_off_ip": {
+    "request": "ifconfig-set m_off_ip eth0 ipv4-address 10.0.0.9/24 --restart",
+    "reply": {
+      "ok": true,
+      "node": "m_off_ip",
+      "port": "eth0",
+      "field": "IPv4 address",
+      "old": "",
+      "new": "10.0.0.9/24",
+      "changed": true,
+      "restarted": false
+    },
+    "started_again": 0,
+    "with_the_new_address": [],
+    "leads_to": "off"
+  },
+  "m_off_loss": {
+    "request": "defects-set m_off_loss eth0 inward loss 5 --restart",
+    "reply": {
+      "ok": true,
+      "target": "m_off_loss",
+      "port": "eth0",
+      "direction": "inward",
+      "field": "Loss %",
+      "old": "0",
+      "new": "5",
+      "changed": true,
+      "adjusted": null,
+      "warning": null,
+      "restarted": false
+    },
+    "started_again": 0,
+    "with_the_new_address": [],
+    "leads_to": "off"
+  },
+  "m_on_ip": {
+    "request": "ifconfig-set m_on_ip eth0 ipv4-address 10.0.0.9/24 --restart",
+    "reply": {
+      "ok": true,
+      "node": "m_on_ip",
+      "port": "eth0",
+      "field": "IPv4 address",
+      "old": "",
+      "new": "10.0.0.9/24",
+      "changed": true,
+      "restarted": true
+    },
+    "started_again": 1,
+    "with_the_new_address": [
+      true
+    ],
+    "leads_to": "on"
+  },
+  "m_on_loss": {
+    "request": "defects-set m_on_loss eth0 inward loss 5 --restart",
+    "reply": {
+      "ok": true,
+      "target": "m_on_loss",
+      "port": "eth0",
+      "direction": "inward",
+      "field": "Loss %",
+      "old": "0",
+      "new": "5",
+      "changed": true,
+      "adjusted": null,
+      "warning": null,
+      "restarted": true
+    },
+    "started_again": 1,
+    "with_the_new_address": [
+      false
+    ],
+    "leads_to": "on"
+  },
+  "m_sleeping_ip": {
+    "request": "ifconfig-set m_sleeping_ip eth0 ipv4-address 10.0.0.9/24 --restart",
+    "reply": {
+      "ok": true,
+      "node": "m_sleeping_ip",
+      "port": "eth0",
+      "field": "IPv4 address",
+      "old": "",
+      "new": "10.0.0.9/24",
+      "changed": true,
+      "restarted": true
+    },
+    "started_again": 1,
+    "with_the_new_address": [
+      true
+    ],
+    "leads_to": "on"
+  },
+  "m_sleeping_loss": {
+    "request": "defects-set m_sleeping_loss eth0 inward loss 5 --restart",
+    "reply": {
+      "ok": true,
+      "target": "m_sleeping_loss",
+      "port": "eth0",
+      "direction": "inward",
+      "field": "Loss %",
+      "old": "0",
+      "new": "5",
+      "changed": true,
+      "adjusted": null,
+      "warning": null,
+      "restarted": true
+    },
+    "started_again": 1,
+    "with_the_new_address": [
+      false
+    ],
+    "leads_to": "on"
+  }
+}

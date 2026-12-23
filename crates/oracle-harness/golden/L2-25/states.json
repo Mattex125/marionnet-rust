@@ -1,0 +1,6068 @@
+{
+  "closed": [
+    {
+      "request": "status",
+      "reply": {
+        "ok": true,
+        "active": false,
+        "file": null,
+        "runnable": false,
+        "saved": false,
+        "nodes": 0,
+        "exam": false,
+        "pid": "<pid>"
+      }
+    },
+    {
+      "request": "ls",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=start",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=stop",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=suspend",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=resume",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "can",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "components": []
+      }
+    },
+    {
+      "request": "can m1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "can m2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m2\""
+      }
+    },
+    {
+      "request": "can s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "can c1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c1\""
+      }
+    },
+    {
+      "request": "get m1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "get s1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "get c1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set m1 memory 96",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set m1 port_no 9",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set m1 distrib debian-wheezy-08367",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set m1 kernel linux-6.12.95",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set m1 variant none",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set m1 console_no 2",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set m1 console_no 1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set m1 label ciao",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set s1 port_no 6",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set s1 port_no 4",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set s1 activate_fstp true",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set s1 activate_fstp false",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "set c1 label ciao",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rename m1 m9",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rename m9 m1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rename s1 s9",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rename s9 s1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rename c1 c9",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rename c9 c1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rc-set m1 echo ciao --enable",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rc-get m1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rc-set m1 --disable",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rc-set s1 vlan/create 5 --enable",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "rc-set s1 --disable",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1400",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1501 --no-restart",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "ifconfig m1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 10",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 11 --no-restart",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 0 --no-restart",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 10 --no-restart",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 0 --no-restart",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "defects m1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "connect c2 m1:eth1 s1:port2",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "get c2",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c2\""
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c2\""
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c2\""
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c2\""
+      }
+    },
+    {
+      "request": "start c2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c2\""
+      }
+    },
+    {
+      "request": "stop c2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c2\""
+      }
+    },
+    {
+      "request": "poweroff c2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c2\""
+      }
+    },
+    {
+      "request": "restart c2",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c2\""
+      }
+    },
+    {
+      "request": "del c2",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "connect c3 m1:eth0 s1:port3",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "switch-info s1 ports",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "report s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "report m1 --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "exec s1 true",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "exec m1 true --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "wait m1 --ready --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "wait m2 --state=on --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m2\""
+      }
+    },
+    {
+      "request": "wait-all --state=sleeping --timeout=1",
+      "reply": {
+        "ok": true,
+        "state": "sleeping",
+        "count": 0,
+        "waited": "<waited>"
+      }
+    },
+    {
+      "request": "documents",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "history m1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "history-set LAST comment ciao",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "history-export LAST v1 --force",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "history-export LAST 9bad",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "history-export FIRST v0",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "add machine m9 --distrib=debian-wheezy-08367 --variant=v1",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "get m9 variant",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "del m9",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    },
+    {
+      "request": "open MISSING",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no such file: \"<WORK>/missing.mar\""
+      }
+    },
+    {
+      "request": "close",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open",
+        "notifications": []
+      }
+    },
+    {
+      "request": "stop m1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "suspend m1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "resume m1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "restart m1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "poweroff m1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m1\""
+      }
+    },
+    {
+      "request": "stop s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "suspend s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "resume s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "restart s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "poweroff s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s1\""
+      }
+    },
+    {
+      "request": "save",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open",
+        "notifications": []
+      }
+    },
+    {
+      "request": "save-as COPY",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open",
+        "notifications": []
+      }
+    },
+    {
+      "request": "history-start LAST",
+      "reply": {
+        "ok": false,
+        "error": "no_active_project",
+        "detail": "no project is open"
+      }
+    }
+  ],
+  "off": [
+    {
+      "request": "status",
+      "reply": {
+        "ok": true,
+        "active": true,
+        "file": "<WORK>/every.mar",
+        "runnable": true,
+        "saved": true,
+        "nodes": 3,
+        "exam": false,
+        "pid": "<pid>"
+      }
+    },
+    {
+      "request": "ls",
+      "reply": {
+        "ok": true,
+        "count": 3,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=start",
+      "reply": {
+        "ok": true,
+        "count": 3,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=stop",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=suspend",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=resume",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "can",
+      "reply": {
+        "ok": true,
+        "count": 4,
+        "components": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "start"
+            ],
+            "beyond_gui": []
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "start"
+            ],
+            "beyond_gui": []
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "start"
+            ],
+            "beyond_gui": []
+          },
+          {
+            "name": "c1",
+            "kind": "cable",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "suspend"
+            ],
+            "beyond_gui": []
+          }
+        ]
+      }
+    },
+    {
+      "request": "can m1",
+      "reply": {
+        "ok": true,
+        "name": "m1",
+        "kind": "machine",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "start"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "can m2",
+      "reply": {
+        "ok": true,
+        "name": "m2",
+        "kind": "machine",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "start"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "can s1",
+      "reply": {
+        "ok": true,
+        "name": "s1",
+        "kind": "switch",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "start"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "can c1",
+      "reply": {
+        "ok": true,
+        "name": "c1",
+        "kind": "cable",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "suspend"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "get m1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "fields": {
+          "name": "m1",
+          "label": "",
+          "memory": "192",
+          "distrib": "debian-trixie-16341",
+          "variant": "",
+          "kernel": "6.12.95",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#1>",
+          "console_no": "1",
+          "terminal": "X HOST",
+          "port_no": "2"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get s1",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "fields": {
+          "name": "s1",
+          "label": "",
+          "port_no": "4",
+          "auto_mdix": "false",
+          "show_vde_terminal": "false",
+          "activate_fstp": "false",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#2>"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get c1",
+      "reply": {
+        "ok": true,
+        "component": "c1",
+        "kind": "cable",
+        "fields": {
+          "name": "c1",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth0",
+          "rightnodename": "s1",
+          "rightreceptname": "port1"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "set m1 memory 96",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "memory",
+        "old": "192",
+        "new": "96",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set m1 port_no 9",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "a machine cannot have more than 8 ports"
+      }
+    },
+    {
+      "request": "set m1 distrib debian-wheezy-08367",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "distrib",
+        "old": "debian-trixie-16341",
+        "new": "debian-wheezy-08367",
+        "changed": true,
+        "adjusted": [
+          {
+            "field": "kernel",
+            "old": "6.12.95",
+            "new": "6.12.95-i386"
+          }
+        ]
+      }
+    },
+    {
+      "request": "set m1 kernel linux-6.12.95",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the filesystem \"debian-wheezy-08367\" does not support the kernel \"linux-6.12.95\"; supported kernels: 6.12.95-i386. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+      }
+    },
+    {
+      "request": "set m1 variant none",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no variant is installed for the filesystem \"debian-wheezy-08367\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"none\" in silence, as it does when loading a project which names a variant that disappeared"
+      }
+    },
+    {
+      "request": "set m1 console_no 2",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "console_no",
+        "old": "1",
+        "new": "2",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set m1 console_no 1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "console_no",
+        "old": "2",
+        "new": "1",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set m1 label ciao",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "label",
+        "old": "",
+        "new": "ciao",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set s1 port_no 6",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "port_no",
+        "old": "4",
+        "new": "6",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set s1 port_no 4",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "port_no",
+        "old": "6",
+        "new": "4",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set s1 activate_fstp true",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "activate_fstp",
+        "old": "false",
+        "new": "true",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set s1 activate_fstp false",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "activate_fstp",
+        "old": "true",
+        "new": "false",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set c1 label ciao",
+      "reply": {
+        "ok": true,
+        "component": "c1",
+        "kind": "cable",
+        "field": "label",
+        "old": "",
+        "new": "ciao",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename m1 m9",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "name",
+        "old": "m1",
+        "new": "m9",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename m9 m1",
+      "reply": {
+        "ok": true,
+        "component": "m9",
+        "kind": "machine",
+        "field": "name",
+        "old": "m9",
+        "new": "m1",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename s1 s9",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "name",
+        "old": "s1",
+        "new": "s9",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename s9 s1",
+      "reply": {
+        "ok": true,
+        "component": "s9",
+        "kind": "switch",
+        "field": "name",
+        "old": "s9",
+        "new": "s1",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename c1 c9",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "a cable is not renamed in place: the GUI destroys it and creates it again (cable.ml:158-176). Use del + connect (§ 4.5)"
+      }
+    },
+    {
+      "request": "rename c9 c1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c9\""
+      }
+    },
+    {
+      "request": "rc-set m1 echo ciao --enable",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "rc_config",
+        "enabled_before": false,
+        "enabled": true,
+        "old_bytes": 0,
+        "bytes": 9,
+        "changed": true,
+        "hostfs": "<TMP>/<PWD#1>/every/hostfs/m1"
+      }
+    },
+    {
+      "request": "rc-get m1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "rc_config",
+        "enabled": true,
+        "content": "echo ciao",
+        "bytes": 9,
+        "available": [
+          "rc_config"
+        ],
+        "hostfs": "<TMP>/<PWD#1>/every/hostfs/m1"
+      }
+    },
+    {
+      "request": "rc-set m1 --disable",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "rc_config",
+        "enabled_before": true,
+        "enabled": false,
+        "old_bytes": 9,
+        "bytes": 9,
+        "changed": true,
+        "hostfs": "<TMP>/<PWD#1>/every/hostfs/m1"
+      }
+    },
+    {
+      "request": "rc-set s1 vlan/create 5 --enable",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "rc_config",
+        "enabled_before": false,
+        "enabled": true,
+        "old_bytes": 0,
+        "bytes": 13,
+        "changed": true,
+        "hostfs": null
+      }
+    },
+    {
+      "request": "rc-set s1 --disable",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "rc_config",
+        "enabled_before": true,
+        "enabled": false,
+        "old_bytes": 13,
+        "bytes": 13,
+        "changed": true,
+        "hostfs": null
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1400",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1500",
+        "new": "1400",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1400",
+        "new": "1500",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1501 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1500",
+        "new": "1501",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1501",
+        "new": "1500",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig m1",
+      "reply": {
+        "ok": true,
+        "treeview": "ifconfig",
+        "columns": [
+          "Name",
+          "_uneditable",
+          "Type",
+          "MAC address",
+          "MTU",
+          "IPv4 address",
+          "IPv4 gateway",
+          "IPv6 address",
+          "IPv6 gateway"
+        ],
+        "slugs": [
+          "mac-address",
+          "mtu",
+          "ipv4-address",
+          "ipv4-gateway",
+          "ipv6-address",
+          "ipv6-gateway"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "_uneditable": true,
+              "Type": "machine",
+              "MAC address": "",
+              "MTU": "",
+              "IPv4 address": "",
+              "IPv4 gateway": "",
+              "IPv6 address": "",
+              "IPv6 gateway": ""
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "eth0",
+                  "_uneditable": false,
+                  "Type": "machine-port",
+                  "MAC address": "<MAC#1>",
+                  "MTU": "1500",
+                  "IPv4 address": "",
+                  "IPv4 gateway": "",
+                  "IPv6 address": "",
+                  "IPv6 gateway": ""
+                },
+                "children": []
+              },
+              {
+                "fields": {
+                  "Name": "eth1",
+                  "_uneditable": false,
+                  "Type": "machine-port",
+                  "MAC address": "<MAC#2>",
+                  "MTU": "1500",
+                  "IPv4 address": "",
+                  "IPv4 gateway": "",
+                  "IPv6 address": "",
+                  "IPv6 gateway": ""
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 10",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "0",
+        "new": "10",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 11 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "10",
+        "new": "11",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 0 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "11",
+        "new": "0",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 10 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "s1",
+        "port": "port1",
+        "direction": "outward",
+        "field": "Loss %",
+        "old": "0",
+        "new": "10",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 0 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "s1",
+        "port": "port1",
+        "direction": "outward",
+        "field": "Loss %",
+        "old": "10",
+        "new": "0",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects m1",
+      "reply": {
+        "ok": true,
+        "treeview": "defects",
+        "columns": [
+          "Name",
+          "_uneditable",
+          "Type",
+          "Loss %",
+          "Duplication %",
+          "Flipped bits %",
+          "Minimum delay (ms)",
+          "Maximum delay (ms)"
+        ],
+        "slugs": [
+          "loss",
+          "duplication",
+          "flipped-bits",
+          "minimum-delay-ms",
+          "maximum-delay-ms"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "_uneditable": true,
+              "Type": "machine",
+              "Loss %": "",
+              "Duplication %": "",
+              "Flipped bits %": "",
+              "Minimum delay (ms)": "",
+              "Maximum delay (ms)": ""
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "eth0",
+                  "_uneditable": true,
+                  "Type": "machine-port",
+                  "Loss %": "",
+                  "Duplication %": "",
+                  "Flipped bits %": "",
+                  "Minimum delay (ms)": "",
+                  "Maximum delay (ms)": ""
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "inward",
+                      "_uneditable": false,
+                      "Type": "inward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  },
+                  {
+                    "fields": {
+                      "Name": "outward",
+                      "_uneditable": false,
+                      "Type": "outward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "fields": {
+                  "Name": "eth1",
+                  "_uneditable": true,
+                  "Type": "machine-port",
+                  "Loss %": "",
+                  "Duplication %": "",
+                  "Flipped bits %": "",
+                  "Minimum delay (ms)": "",
+                  "Maximum delay (ms)": ""
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "inward",
+                      "_uneditable": false,
+                      "Type": "inward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  },
+                  {
+                    "fields": {
+                      "Name": "outward",
+                      "_uneditable": false,
+                      "Type": "outward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "connect c2 m1:eth1 s1:port2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "added": true,
+        "fields": {
+          "name": "c2",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth1",
+          "rightnodename": "s1",
+          "rightreceptname": "port2"
+        },
+        "omitted": [],
+        "correct": true
+      }
+    },
+    {
+      "request": "get c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "fields": {
+          "name": "c2",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth1",
+          "rightnodename": "s1",
+          "rightreceptname": "port2"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "action": "suspend",
+        "accepted": true,
+        "beyond_gui": false
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"c2\" cannot suspend from state \"off\""
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "action": "resume",
+        "accepted": true,
+        "beyond_gui": false
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"c2\" cannot resume from state \"off\""
+      }
+    },
+    {
+      "request": "start c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"start\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "stop c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"stop\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "poweroff c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"poweroff\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "restart c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"restart\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "del c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "deleted": true,
+        "cables_destroyed": []
+      }
+    },
+    {
+      "request": "connect c3 m1:eth0 s1:port3",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "port m1:eth0 is already taken by a cable; free ports of \"m1\": eth1"
+      }
+    },
+    {
+      "request": "log m1 boot",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" has written no boot journal yet (<TMP>/<PWD#1>/every/hostfs/m1/boot.log): it has not been started since this project was opened, or its guest has not reached the end of its boot — see wait --ready"
+      }
+    },
+    {
+      "request": "log m1 nothing",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no journal named \"nothing\"; this channel serves rc_config, boot, commands, console, terminal, report, exec — the files a guest writes in its hostfs directory (the first of which a switch has too), and the two Marionnet records host-side for a guest, its console and its terminal session (help publishes them as \"logs\")"
+      }
+    },
+    {
+      "request": "log s1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" has written no rc_config journal yet (<TMP>/<PWD#1>/s1-rc_config.log): it has not been started since this project was opened"
+      }
+    },
+    {
+      "request": "switch-info s1 ports",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is off: these tables are the memory of a running vde_switch and exist nowhere else — start it (or resume it) and ask again. What it did say at startup outlives it, though: see log s1"
+      }
+    },
+    {
+      "request": "report s1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is a switch: report applies to a machine or a router, the only kinds which run a guest system able to describe itself — what a switch knows is asked with switch-info"
+      }
+    },
+    {
+      "request": "report m1 --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" is off: a report is taken *inside* a running guest, so there is nobody to take it — start it (or resume it) and ask again. The report of its last session, if it had one, outlives it: see log m1 report"
+      }
+    },
+    {
+      "request": "exec s1 true",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is a switch: exec runs a command inside a guest system, which only a machine or a router has — what a switch knows is asked with switch-info"
+      }
+    },
+    {
+      "request": "exec m1 true --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" is off: a command runs *inside* a running guest, so there is nobody to run it — start it (or resume it) and ask again"
+      }
+    },
+    {
+      "request": "wait m1 --ready --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m1\" has not been started since this project was opened (it is \"off\", and its hostfs directory holds no boot_parameters), hence nothing could have written marionnet-guest-ready (<SECONDS>s waited)"
+      }
+    },
+    {
+      "request": "wait m2 --state=on --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m2\" was still \"off\" after <SECONDS>s (expected \"on\")"
+      }
+    },
+    {
+      "request": "wait-all --state=sleeping --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "3 of 3 nodes were still not \"sleeping\" after <SECONDS>s",
+        "pending": [
+          {
+            "name": "m1",
+            "state": "off"
+          },
+          {
+            "name": "m2",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "documents",
+      "reply": {
+        "ok": true,
+        "treeview": "documents",
+        "columns": [
+          "Icon",
+          "Title",
+          "Author",
+          "Type",
+          "Comment",
+          "FileName",
+          "Format"
+        ],
+        "slugs": [
+          "title",
+          "author",
+          "type",
+          "comment"
+        ],
+        "count": 0,
+        "rows": []
+      }
+    },
+    {
+      "request": "history m1",
+      "reply": {
+        "ok": true,
+        "treeview": "history",
+        "columns": [
+          "Name",
+          "Type",
+          "Activation scenario",
+          "Timestamp",
+          "Comment",
+          "File name",
+          "Prefixed filesystem"
+        ],
+        "slugs": [
+          "comment"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "Type": "machine",
+              "Activation scenario": "[no scenario]",
+              "Timestamp": "-",
+              "Comment": "machine-debian-wheezy-08367",
+              "File name": "<LAST>",
+              "Prefixed filesystem": "machine-debian-wheezy-08367"
+            },
+            "children": []
+          }
+        ]
+      }
+    },
+    {
+      "request": "history-set LAST comment ciao",
+      "reply": {
+        "ok": true,
+        "state": "<LAST>",
+        "field": "Comment",
+        "old": "machine-debian-wheezy-08367",
+        "new": "ciao",
+        "changed": true
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "the state file <LAST> does not exist (was this machine ever started?)"
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "the state file <LAST> does not exist (was this machine ever started?)"
+      }
+    },
+    {
+      "request": "history-export LAST v1 --force",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "the state file <LAST> does not exist (was this machine ever started?)"
+      }
+    },
+    {
+      "request": "history-export LAST 9bad",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "\"9bad\" is not a variant name: it must begin with a letter and hold only letters, digits, dashes and underscores (the GUI dialog refuses it too)"
+      }
+    },
+    {
+      "request": "history-export FIRST v0",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "the state file <LAST> does not exist (was this machine ever started?)"
+      }
+    },
+    {
+      "request": "add machine m9 --distrib=debian-wheezy-08367 --variant=v1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no variant is installed for the filesystem \"debian-wheezy-08367\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"v1\" in silence, as it does when loading a project which names a variant that disappeared"
+      }
+    },
+    {
+      "request": "get m9 variant",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m9\""
+      }
+    },
+    {
+      "request": "del m9",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m9\""
+      }
+    },
+    {
+      "request": "open MISSING",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no such file: \"<WORK>/missing.mar\""
+      }
+    },
+    {
+      "request": "close",
+      "reply": {
+        "ok": false,
+        "error": "unsaved_changes",
+        "detail": "the project has unsaved changes: pass --save or --no-save to say what to do with them",
+        "notifications": []
+      }
+    },
+    {
+      "request": "stop m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot stop from state \"off\""
+      }
+    },
+    {
+      "request": "suspend m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot suspend from state \"off\""
+      }
+    },
+    {
+      "request": "resume m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot resume from state \"off\""
+      }
+    },
+    {
+      "request": "restart m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot restart from state \"off\""
+      }
+    },
+    {
+      "request": "poweroff m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot poweroff from state \"off\""
+      }
+    },
+    {
+      "request": "stop s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot stop from state \"off\""
+      }
+    },
+    {
+      "request": "suspend s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot suspend from state \"off\""
+      }
+    },
+    {
+      "request": "resume s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot resume from state \"off\""
+      }
+    },
+    {
+      "request": "restart s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot restart from state \"off\""
+      }
+    },
+    {
+      "request": "poweroff s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot poweroff from state \"off\""
+      }
+    }
+  ],
+  "on": [
+    {
+      "request": "status",
+      "reply": {
+        "ok": true,
+        "active": true,
+        "file": "<WORK>/every.mar",
+        "runnable": true,
+        "saved": false,
+        "nodes": 3,
+        "exam": false,
+        "pid": "<pid>"
+      }
+    },
+    {
+      "request": "ls",
+      "reply": {
+        "ok": true,
+        "count": 3,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "on"
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "on"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=start",
+      "reply": {
+        "ok": true,
+        "count": 1,
+        "nodes": [
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=stop",
+      "reply": {
+        "ok": true,
+        "count": 2,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "on"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "on"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=suspend",
+      "reply": {
+        "ok": true,
+        "count": 2,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "on"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "on"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=resume",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "can",
+      "reply": {
+        "ok": true,
+        "count": 4,
+        "components": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "on",
+            "can": [
+              "stop",
+              "suspend",
+              "poweroff",
+              "restart"
+            ],
+            "beyond_gui": [
+              "poweroff",
+              "restart"
+            ]
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "start"
+            ],
+            "beyond_gui": []
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "on",
+            "can": [
+              "stop",
+              "suspend",
+              "poweroff",
+              "restart"
+            ],
+            "beyond_gui": [
+              "poweroff",
+              "restart"
+            ]
+          },
+          {
+            "name": "c1",
+            "kind": "cable",
+            "state": "on",
+            "can": [
+              "set",
+              "del",
+              "suspend"
+            ],
+            "beyond_gui": []
+          }
+        ]
+      }
+    },
+    {
+      "request": "can m1",
+      "reply": {
+        "ok": true,
+        "name": "m1",
+        "kind": "machine",
+        "state": "on",
+        "can": [
+          "stop",
+          "suspend",
+          "poweroff",
+          "restart"
+        ],
+        "beyond_gui": [
+          "poweroff",
+          "restart"
+        ]
+      }
+    },
+    {
+      "request": "can m2",
+      "reply": {
+        "ok": true,
+        "name": "m2",
+        "kind": "machine",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "start"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "can s1",
+      "reply": {
+        "ok": true,
+        "name": "s1",
+        "kind": "switch",
+        "state": "on",
+        "can": [
+          "stop",
+          "suspend",
+          "poweroff",
+          "restart"
+        ],
+        "beyond_gui": [
+          "poweroff",
+          "restart"
+        ]
+      }
+    },
+    {
+      "request": "can c1",
+      "reply": {
+        "ok": true,
+        "name": "c1",
+        "kind": "cable",
+        "state": "on",
+        "can": [
+          "set",
+          "del",
+          "suspend"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "get m1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "fields": {
+          "name": "m1",
+          "label": "ciao",
+          "memory": "96",
+          "distrib": "debian-wheezy-08367",
+          "variant": "",
+          "kernel": "6.12.95-i386",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#1>",
+          "console_no": "1",
+          "terminal": "X HOST",
+          "port_no": "2"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get s1",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "fields": {
+          "name": "s1",
+          "label": "",
+          "port_no": "4",
+          "auto_mdix": "false",
+          "show_vde_terminal": "false",
+          "activate_fstp": "false",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#2>"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get c1",
+      "reply": {
+        "ok": true,
+        "component": "c1",
+        "kind": "cable",
+        "fields": {
+          "name": "c1",
+          "label": "ciao",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth0",
+          "rightnodename": "s1",
+          "rightreceptname": "port1"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "set m1 memory 96",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set m1 port_no 9",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set m1 distrib debian-wheezy-08367",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set m1 kernel linux-6.12.95",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set m1 variant none",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set m1 console_no 2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set m1 console_no 1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set m1 label ciao",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set s1 port_no 6",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set s1 port_no 4",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set s1 activate_fstp true",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set s1 activate_fstp false",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "set c1 label ciao",
+      "reply": {
+        "ok": true,
+        "component": "c1",
+        "kind": "cable",
+        "field": "label",
+        "old": "ciao",
+        "new": "ciao",
+        "changed": false,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename m1 m9",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "rename m9 m1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m9\""
+      }
+    },
+    {
+      "request": "rename s1 s9",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "rename s9 s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s9\""
+      }
+    },
+    {
+      "request": "rename c1 c9",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "a cable is not renamed in place: the GUI destroys it and creates it again (cable.ml:158-176). Use del + connect (§ 4.5)"
+      }
+    },
+    {
+      "request": "rename c9 c1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c9\""
+      }
+    },
+    {
+      "request": "rc-set m1 echo ciao --enable",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "rc-get m1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "rc_config",
+        "enabled": false,
+        "content": "echo ciao",
+        "bytes": 9,
+        "available": [
+          "rc_config"
+        ],
+        "hostfs": "<TMP>/<PWD#1>/every/hostfs/m1"
+      }
+    },
+    {
+      "request": "rc-set m1 --disable",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "rc-set s1 vlan/create 5 --enable",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "rc-set s1 --disable",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"on\""
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1400",
+      "reply": {
+        "ok": false,
+        "error": "restart_choice_required",
+        "detail": "\"m1\" is on: the GUI asks here whether to reboot it, so the script must say --restart or --no-restart"
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1500",
+        "new": "1500",
+        "changed": false,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1501 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1500",
+        "new": "1501",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1501",
+        "new": "1500",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig m1",
+      "reply": {
+        "ok": true,
+        "treeview": "ifconfig",
+        "columns": [
+          "Name",
+          "_uneditable",
+          "Type",
+          "MAC address",
+          "MTU",
+          "IPv4 address",
+          "IPv4 gateway",
+          "IPv6 address",
+          "IPv6 gateway"
+        ],
+        "slugs": [
+          "mac-address",
+          "mtu",
+          "ipv4-address",
+          "ipv4-gateway",
+          "ipv6-address",
+          "ipv6-gateway"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "_uneditable": true,
+              "Type": "machine",
+              "MAC address": "",
+              "MTU": "",
+              "IPv4 address": "",
+              "IPv4 gateway": "",
+              "IPv6 address": "",
+              "IPv6 gateway": ""
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "eth0",
+                  "_uneditable": false,
+                  "Type": "machine-port",
+                  "MAC address": "<MAC#1>",
+                  "MTU": "1500",
+                  "IPv4 address": "",
+                  "IPv4 gateway": "",
+                  "IPv6 address": "",
+                  "IPv6 gateway": ""
+                },
+                "children": []
+              },
+              {
+                "fields": {
+                  "Name": "eth1",
+                  "_uneditable": false,
+                  "Type": "machine-port",
+                  "MAC address": "<MAC#2>",
+                  "MTU": "1500",
+                  "IPv4 address": "",
+                  "IPv4 gateway": "",
+                  "IPv6 address": "",
+                  "IPv6 gateway": ""
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 10",
+      "reply": {
+        "ok": false,
+        "error": "restart_choice_required",
+        "detail": "\"m1\" is on: the GUI asks here whether to reboot it, so the script must say --restart or --no-restart"
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 11 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "0",
+        "new": "11",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 0 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "11",
+        "new": "0",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 10 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "s1",
+        "port": "port1",
+        "direction": "outward",
+        "field": "Loss %",
+        "old": "0",
+        "new": "10",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 0 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "s1",
+        "port": "port1",
+        "direction": "outward",
+        "field": "Loss %",
+        "old": "10",
+        "new": "0",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects m1",
+      "reply": {
+        "ok": true,
+        "treeview": "defects",
+        "columns": [
+          "Name",
+          "_uneditable",
+          "Type",
+          "Loss %",
+          "Duplication %",
+          "Flipped bits %",
+          "Minimum delay (ms)",
+          "Maximum delay (ms)"
+        ],
+        "slugs": [
+          "loss",
+          "duplication",
+          "flipped-bits",
+          "minimum-delay-ms",
+          "maximum-delay-ms"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "_uneditable": true,
+              "Type": "machine",
+              "Loss %": "",
+              "Duplication %": "",
+              "Flipped bits %": "",
+              "Minimum delay (ms)": "",
+              "Maximum delay (ms)": ""
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "eth0",
+                  "_uneditable": true,
+                  "Type": "machine-port",
+                  "Loss %": "",
+                  "Duplication %": "",
+                  "Flipped bits %": "",
+                  "Minimum delay (ms)": "",
+                  "Maximum delay (ms)": ""
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "inward",
+                      "_uneditable": false,
+                      "Type": "inward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  },
+                  {
+                    "fields": {
+                      "Name": "outward",
+                      "_uneditable": false,
+                      "Type": "outward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "fields": {
+                  "Name": "eth1",
+                  "_uneditable": true,
+                  "Type": "machine-port",
+                  "Loss %": "",
+                  "Duplication %": "",
+                  "Flipped bits %": "",
+                  "Minimum delay (ms)": "",
+                  "Maximum delay (ms)": ""
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "inward",
+                      "_uneditable": false,
+                      "Type": "inward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  },
+                  {
+                    "fields": {
+                      "Name": "outward",
+                      "_uneditable": false,
+                      "Type": "outward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "connect c2 m1:eth1 s1:port2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "added": true,
+        "fields": {
+          "name": "c2",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth1",
+          "rightnodename": "s1",
+          "rightreceptname": "port2"
+        },
+        "omitted": [],
+        "correct": true
+      }
+    },
+    {
+      "request": "get c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "fields": {
+          "name": "c2",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth1",
+          "rightnodename": "s1",
+          "rightreceptname": "port2"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "action": "suspend",
+        "accepted": true,
+        "beyond_gui": false
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"c2\" cannot suspend from state \"off\""
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "action": "resume",
+        "accepted": true,
+        "beyond_gui": false
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"c2\" cannot resume from state \"on\""
+      }
+    },
+    {
+      "request": "start c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"start\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "stop c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"stop\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "poweroff c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"poweroff\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "restart c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"restart\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "del c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "deleted": true,
+        "cables_destroyed": []
+      }
+    },
+    {
+      "request": "connect c3 m1:eth0 s1:port3",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "port m1:eth0 is already taken by a cable; free ports of \"m1\": eth1"
+      }
+    },
+    {
+      "request": "log m1 boot",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" has written no boot journal yet (<TMP>/<PWD#1>/every/hostfs/m1/boot.log): it has not been started since this project was opened, or its guest has not reached the end of its boot — see wait --ready"
+      }
+    },
+    {
+      "request": "log m1 nothing",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no journal named \"nothing\"; this channel serves rc_config, boot, commands, console, terminal, report, exec — the files a guest writes in its hostfs directory (the first of which a switch has too), and the two Marionnet records host-side for a guest, its console and its terminal session (help publishes them as \"logs\")"
+      }
+    },
+    {
+      "request": "log s1",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "file": "rc_config",
+        "path": "<TMP>/<PWD#1>/s1-rc_config.log",
+        "content": "# marionnet: journal of the rc of switch \"s1\" (journalisation-profonde, episode 4)\n# date: <TS#1>\n# what follows is what marionnet said to vde_switch, and what vde_switch answered\n# 0 command(s) to send\n# no rc: this switch has no startup configuration to send\n",
+        "lines": 5,
+        "total_lines": 5,
+        "dropped_lines": 0,
+        "truncated": false,
+        "bytes": 274,
+        "file_bytes": 274,
+        "mtime": "<mtime>",
+        "available": [
+          "rc_config"
+        ]
+      }
+    },
+    {
+      "request": "switch-info s1 ports",
+      "reply": {
+        "ok": true,
+        "error": null,
+        "detail": null
+      }
+    },
+    {
+      "request": "report s1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is a switch: report applies to a machine or a router, the only kinds which run a guest system able to describe itself — what a switch knows is asked with switch-info"
+      }
+    },
+    {
+      "request": "report m1 --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m1\" did not answer the request for a report within <SECONDS>s. Its guest may still be booting (see wait --ready) — the watcher is started at the very end of the boot, later than the marker --ready waits for, so a request may legitimately wait for it. Or it runs no watcher at all: a guest booted by an older Marionnet, or one whose boot never reached its relay, has none (see log m1 boot)"
+      }
+    },
+    {
+      "request": "exec s1 true",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is a switch: exec runs a command inside a guest system, which only a machine or a router has — what a switch knows is asked with switch-info"
+      }
+    },
+    {
+      "request": "exec m1 true --timeout=1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "command": "true",
+        "status": 0,
+        "timed_out": false,
+        "output": "fake-uml m1: true\n",
+        "lines": 1,
+        "total_lines": 1,
+        "dropped_lines": 0,
+        "truncated": false,
+        "seconds": "<seconds>",
+        "epoch": "<epoch>",
+        "waited": "<waited>",
+        "journal": "exec"
+      }
+    },
+    {
+      "request": "wait m1 --ready --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m1\" wrote no marionnet-guest-ready in its hostfs directory after <SECONDS>s: the guest may still be booting, or its startup configuration may be disabled, or may simply not write the marker (see rc-get, and § 4.7)"
+      }
+    },
+    {
+      "request": "wait m2 --state=on --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m2\" was still \"off\" after <SECONDS>s (expected \"on\")"
+      }
+    },
+    {
+      "request": "wait-all --state=sleeping --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "3 of 3 nodes were still not \"sleeping\" after <SECONDS>s",
+        "pending": [
+          {
+            "name": "m1",
+            "state": "on"
+          },
+          {
+            "name": "m2",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "state": "on"
+          }
+        ]
+      }
+    },
+    {
+      "request": "documents",
+      "reply": {
+        "ok": true,
+        "treeview": "documents",
+        "columns": [
+          "Icon",
+          "Title",
+          "Author",
+          "Type",
+          "Comment",
+          "FileName",
+          "Format"
+        ],
+        "slugs": [
+          "title",
+          "author",
+          "type",
+          "comment"
+        ],
+        "count": 0,
+        "rows": []
+      }
+    },
+    {
+      "request": "history m1",
+      "reply": {
+        "ok": true,
+        "treeview": "history",
+        "columns": [
+          "Name",
+          "Type",
+          "Activation scenario",
+          "Timestamp",
+          "Comment",
+          "File name",
+          "Prefixed filesystem"
+        ],
+        "slugs": [
+          "comment"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "Type": "machine",
+              "Activation scenario": "[no scenario]",
+              "Timestamp": "-",
+              "Comment": "ciao",
+              "File name": "<FIRST>",
+              "Prefixed filesystem": "machine-debian-wheezy-08367"
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "m1",
+                  "Type": "machine",
+                  "Activation scenario": "[no scenario]",
+                  "Timestamp": "<TS#2>",
+                  "Comment": "[no comment]",
+                  "File name": "<LAST>",
+                  "Prefixed filesystem": "machine-debian-wheezy-08367"
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "history-set LAST comment ciao",
+      "reply": {
+        "ok": true,
+        "state": "<LAST>",
+        "field": "Comment",
+        "old": "[no comment]",
+        "new": "ciao",
+        "changed": true
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is on: the GUI refuses to export the state of a running device (\"You have to shut it down first\") — its cow file is a filesystem nobody unmounted"
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is on: the GUI refuses to export the state of a running device (\"You have to shut it down first\") — its cow file is a filesystem nobody unmounted"
+      }
+    },
+    {
+      "request": "history-export LAST v1 --force",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is on: the GUI refuses to export the state of a running device (\"You have to shut it down first\") — its cow file is a filesystem nobody unmounted"
+      }
+    },
+    {
+      "request": "history-export LAST 9bad",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "\"9bad\" is not a variant name: it must begin with a letter and hold only letters, digits, dashes and underscores (the GUI dialog refuses it too)"
+      }
+    },
+    {
+      "request": "history-export FIRST v0",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is on: the GUI refuses to export the state of a running device (\"You have to shut it down first\") — its cow file is a filesystem nobody unmounted"
+      }
+    },
+    {
+      "request": "add machine m9 --distrib=debian-wheezy-08367 --variant=v1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no variant is installed for the filesystem \"debian-wheezy-08367\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"v1\" in silence, as it does when loading a project which names a variant that disappeared"
+      }
+    },
+    {
+      "request": "get m9 variant",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m9\""
+      }
+    },
+    {
+      "request": "del m9",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m9\""
+      }
+    },
+    {
+      "request": "open MISSING",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no such file: \"<WORK>/missing.mar\""
+      }
+    },
+    {
+      "request": "close",
+      "reply": {
+        "ok": false,
+        "error": "unsaved_changes",
+        "detail": "the project has unsaved changes: pass --save or --no-save to say what to do with them",
+        "notifications": []
+      }
+    },
+    {
+      "request": "start m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot start from state \"on\""
+      }
+    },
+    {
+      "request": "start s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot start from state \"on\""
+      }
+    },
+    {
+      "request": "resume m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot resume from state \"on\""
+      }
+    },
+    {
+      "request": "resume s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot resume from state \"on\""
+      }
+    },
+    {
+      "request": "del m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be deleted in state \"on\""
+      }
+    },
+    {
+      "request": "del s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be deleted in state \"on\""
+      }
+    },
+    {
+      "request": "save",
+      "reply": {
+        "ok": false,
+        "error": "components_running",
+        "detail": "the project cannot be written while components are on or sleeping (m1, s1): their disks would be archived in mid-flight. Stop them first, or use \"close --save\", which shuts everything down and then saves.",
+        "notifications": []
+      }
+    },
+    {
+      "request": "save-as COPY",
+      "reply": {
+        "ok": false,
+        "error": "components_running",
+        "detail": "the project cannot be written while components are on or sleeping (m1, s1): their disks would be archived in mid-flight. Stop them first, or use \"close --save\", which shuts everything down and then saves.",
+        "notifications": []
+      }
+    },
+    {
+      "request": "history-start LAST",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is on: the GUI greys out \"Start in this state\" here"
+      }
+    }
+  ],
+  "sleeping": [
+    {
+      "request": "status",
+      "reply": {
+        "ok": true,
+        "active": true,
+        "file": "<WORK>/every.mar",
+        "runnable": true,
+        "saved": false,
+        "nodes": 3,
+        "exam": false,
+        "pid": "<pid>"
+      }
+    },
+    {
+      "request": "ls",
+      "reply": {
+        "ok": true,
+        "count": 3,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "sleeping"
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "sleeping"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=start",
+      "reply": {
+        "ok": true,
+        "count": 1,
+        "nodes": [
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=stop",
+      "reply": {
+        "ok": true,
+        "count": 2,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "sleeping"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "sleeping"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=suspend",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=resume",
+      "reply": {
+        "ok": true,
+        "count": 2,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "sleeping"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "sleeping"
+          }
+        ]
+      }
+    },
+    {
+      "request": "can",
+      "reply": {
+        "ok": true,
+        "count": 4,
+        "components": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "sleeping",
+            "can": [
+              "stop",
+              "resume",
+              "poweroff",
+              "restart"
+            ],
+            "beyond_gui": [
+              "poweroff",
+              "restart"
+            ]
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "start"
+            ],
+            "beyond_gui": []
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "sleeping",
+            "can": [
+              "stop",
+              "resume",
+              "poweroff",
+              "restart"
+            ],
+            "beyond_gui": [
+              "poweroff",
+              "restart"
+            ]
+          },
+          {
+            "name": "c1",
+            "kind": "cable",
+            "state": "on",
+            "can": [
+              "set",
+              "del",
+              "suspend"
+            ],
+            "beyond_gui": []
+          }
+        ]
+      }
+    },
+    {
+      "request": "can m1",
+      "reply": {
+        "ok": true,
+        "name": "m1",
+        "kind": "machine",
+        "state": "sleeping",
+        "can": [
+          "stop",
+          "resume",
+          "poweroff",
+          "restart"
+        ],
+        "beyond_gui": [
+          "poweroff",
+          "restart"
+        ]
+      }
+    },
+    {
+      "request": "can m2",
+      "reply": {
+        "ok": true,
+        "name": "m2",
+        "kind": "machine",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "start"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "can s1",
+      "reply": {
+        "ok": true,
+        "name": "s1",
+        "kind": "switch",
+        "state": "sleeping",
+        "can": [
+          "stop",
+          "resume",
+          "poweroff",
+          "restart"
+        ],
+        "beyond_gui": [
+          "poweroff",
+          "restart"
+        ]
+      }
+    },
+    {
+      "request": "can c1",
+      "reply": {
+        "ok": true,
+        "name": "c1",
+        "kind": "cable",
+        "state": "on",
+        "can": [
+          "set",
+          "del",
+          "suspend"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "get m1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "fields": {
+          "name": "m1",
+          "label": "ciao",
+          "memory": "96",
+          "distrib": "debian-wheezy-08367",
+          "variant": "",
+          "kernel": "6.12.95-i386",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#1>",
+          "console_no": "1",
+          "terminal": "X HOST",
+          "port_no": "2"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get s1",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "fields": {
+          "name": "s1",
+          "label": "",
+          "port_no": "4",
+          "auto_mdix": "false",
+          "show_vde_terminal": "false",
+          "activate_fstp": "false",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#2>"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get c1",
+      "reply": {
+        "ok": true,
+        "component": "c1",
+        "kind": "cable",
+        "fields": {
+          "name": "c1",
+          "label": "ciao",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth0",
+          "rightnodename": "s1",
+          "rightreceptname": "port1"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "set m1 memory 96",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set m1 port_no 9",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set m1 distrib debian-wheezy-08367",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set m1 kernel linux-6.12.95",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set m1 variant none",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set m1 console_no 2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set m1 console_no 1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set m1 label ciao",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set s1 port_no 6",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set s1 port_no 4",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set s1 activate_fstp true",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set s1 activate_fstp false",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "set c1 label ciao",
+      "reply": {
+        "ok": true,
+        "component": "c1",
+        "kind": "cable",
+        "field": "label",
+        "old": "ciao",
+        "new": "ciao",
+        "changed": false,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename m1 m9",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "rename m9 m1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m9\""
+      }
+    },
+    {
+      "request": "rename s1 s9",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "rename s9 s1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"s9\""
+      }
+    },
+    {
+      "request": "rename c1 c9",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "a cable is not renamed in place: the GUI destroys it and creates it again (cable.ml:158-176). Use del + connect (§ 4.5)"
+      }
+    },
+    {
+      "request": "rename c9 c1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c9\""
+      }
+    },
+    {
+      "request": "rc-set m1 echo ciao --enable",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "rc-get m1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "rc_config",
+        "enabled": false,
+        "content": "echo ciao",
+        "bytes": 9,
+        "available": [
+          "rc_config"
+        ],
+        "hostfs": "<TMP>/<PWD#1>/every/hostfs/m1"
+      }
+    },
+    {
+      "request": "rc-set m1 --disable",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "rc-set s1 vlan/create 5 --enable",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "rc-set s1 --disable",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be modified in state \"sleeping\""
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1400",
+      "reply": {
+        "ok": false,
+        "error": "restart_choice_required",
+        "detail": "\"m1\" is sleeping: the GUI asks here whether to reboot it, so the script must say --restart or --no-restart"
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1500",
+        "new": "1500",
+        "changed": false,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1501 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1500",
+        "new": "1501",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1501",
+        "new": "1500",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig m1",
+      "reply": {
+        "ok": true,
+        "treeview": "ifconfig",
+        "columns": [
+          "Name",
+          "_uneditable",
+          "Type",
+          "MAC address",
+          "MTU",
+          "IPv4 address",
+          "IPv4 gateway",
+          "IPv6 address",
+          "IPv6 gateway"
+        ],
+        "slugs": [
+          "mac-address",
+          "mtu",
+          "ipv4-address",
+          "ipv4-gateway",
+          "ipv6-address",
+          "ipv6-gateway"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "_uneditable": true,
+              "Type": "machine",
+              "MAC address": "",
+              "MTU": "",
+              "IPv4 address": "",
+              "IPv4 gateway": "",
+              "IPv6 address": "",
+              "IPv6 gateway": ""
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "eth0",
+                  "_uneditable": false,
+                  "Type": "machine-port",
+                  "MAC address": "<MAC#1>",
+                  "MTU": "1500",
+                  "IPv4 address": "",
+                  "IPv4 gateway": "",
+                  "IPv6 address": "",
+                  "IPv6 gateway": ""
+                },
+                "children": []
+              },
+              {
+                "fields": {
+                  "Name": "eth1",
+                  "_uneditable": false,
+                  "Type": "machine-port",
+                  "MAC address": "<MAC#2>",
+                  "MTU": "1500",
+                  "IPv4 address": "",
+                  "IPv4 gateway": "",
+                  "IPv6 address": "",
+                  "IPv6 gateway": ""
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 10",
+      "reply": {
+        "ok": false,
+        "error": "restart_choice_required",
+        "detail": "\"m1\" is sleeping: the GUI asks here whether to reboot it, so the script must say --restart or --no-restart"
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 11 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "0",
+        "new": "11",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 0 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "11",
+        "new": "0",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 10 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "s1",
+        "port": "port1",
+        "direction": "outward",
+        "field": "Loss %",
+        "old": "0",
+        "new": "10",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 0 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "s1",
+        "port": "port1",
+        "direction": "outward",
+        "field": "Loss %",
+        "old": "10",
+        "new": "0",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects m1",
+      "reply": {
+        "ok": true,
+        "treeview": "defects",
+        "columns": [
+          "Name",
+          "_uneditable",
+          "Type",
+          "Loss %",
+          "Duplication %",
+          "Flipped bits %",
+          "Minimum delay (ms)",
+          "Maximum delay (ms)"
+        ],
+        "slugs": [
+          "loss",
+          "duplication",
+          "flipped-bits",
+          "minimum-delay-ms",
+          "maximum-delay-ms"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "_uneditable": true,
+              "Type": "machine",
+              "Loss %": "",
+              "Duplication %": "",
+              "Flipped bits %": "",
+              "Minimum delay (ms)": "",
+              "Maximum delay (ms)": ""
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "eth0",
+                  "_uneditable": true,
+                  "Type": "machine-port",
+                  "Loss %": "",
+                  "Duplication %": "",
+                  "Flipped bits %": "",
+                  "Minimum delay (ms)": "",
+                  "Maximum delay (ms)": ""
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "inward",
+                      "_uneditable": false,
+                      "Type": "inward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  },
+                  {
+                    "fields": {
+                      "Name": "outward",
+                      "_uneditable": false,
+                      "Type": "outward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "fields": {
+                  "Name": "eth1",
+                  "_uneditable": true,
+                  "Type": "machine-port",
+                  "Loss %": "",
+                  "Duplication %": "",
+                  "Flipped bits %": "",
+                  "Minimum delay (ms)": "",
+                  "Maximum delay (ms)": ""
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "inward",
+                      "_uneditable": false,
+                      "Type": "inward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  },
+                  {
+                    "fields": {
+                      "Name": "outward",
+                      "_uneditable": false,
+                      "Type": "outward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "connect c2 m1:eth1 s1:port2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "added": true,
+        "fields": {
+          "name": "c2",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth1",
+          "rightnodename": "s1",
+          "rightreceptname": "port2"
+        },
+        "omitted": [],
+        "correct": true
+      }
+    },
+    {
+      "request": "get c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "fields": {
+          "name": "c2",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth1",
+          "rightnodename": "s1",
+          "rightreceptname": "port2"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "action": "suspend",
+        "accepted": true,
+        "beyond_gui": false
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"c2\" cannot suspend from state \"off\""
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "action": "resume",
+        "accepted": true,
+        "beyond_gui": false
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"c2\" cannot resume from state \"on\""
+      }
+    },
+    {
+      "request": "start c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"start\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "stop c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"stop\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "poweroff c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"poweroff\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "restart c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"restart\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "del c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "deleted": true,
+        "cables_destroyed": []
+      }
+    },
+    {
+      "request": "connect c3 m1:eth0 s1:port3",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "port m1:eth0 is already taken by a cable; free ports of \"m1\": eth1"
+      }
+    },
+    {
+      "request": "log m1 boot",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" has written no boot journal yet (<TMP>/<PWD#1>/every/hostfs/m1/boot.log): it has not been started since this project was opened, or its guest has not reached the end of its boot — see wait --ready"
+      }
+    },
+    {
+      "request": "log m1 nothing",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no journal named \"nothing\"; this channel serves rc_config, boot, commands, console, terminal, report, exec — the files a guest writes in its hostfs directory (the first of which a switch has too), and the two Marionnet records host-side for a guest, its console and its terminal session (help publishes them as \"logs\")"
+      }
+    },
+    {
+      "request": "log s1",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "file": "rc_config",
+        "path": "<TMP>/<PWD#1>/s1-rc_config.log",
+        "content": "# marionnet: journal of the rc of switch \"s1\" (journalisation-profonde, episode 4)\n# date: <TS#1>\n# what follows is what marionnet said to vde_switch, and what vde_switch answered\n# 0 command(s) to send\n# no rc: this switch has no startup configuration to send\n",
+        "lines": 5,
+        "total_lines": 5,
+        "dropped_lines": 0,
+        "truncated": false,
+        "bytes": 274,
+        "file_bytes": 274,
+        "mtime": "<mtime>",
+        "available": [
+          "rc_config"
+        ]
+      }
+    },
+    {
+      "request": "switch-info s1 ports",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is sleeping: these tables are the memory of a running vde_switch and exist nowhere else — start it (or resume it) and ask again. What it did say at startup outlives it, though: see log s1"
+      }
+    },
+    {
+      "request": "report s1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is a switch: report applies to a machine or a router, the only kinds which run a guest system able to describe itself — what a switch knows is asked with switch-info"
+      }
+    },
+    {
+      "request": "report m1 --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" is sleeping: a report is taken *inside* a running guest, so there is nobody to take it — start it (or resume it) and ask again. The report of its last session, if it had one, outlives it: see log m1 report"
+      }
+    },
+    {
+      "request": "exec s1 true",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is a switch: exec runs a command inside a guest system, which only a machine or a router has — what a switch knows is asked with switch-info"
+      }
+    },
+    {
+      "request": "exec m1 true --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" is sleeping: a command runs *inside* a running guest, so there is nobody to run it — start it (or resume it) and ask again"
+      }
+    },
+    {
+      "request": "wait m1 --ready --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m1\" is \"sleeping\", not \"on\": --ready reports on the guest of a RUNNING component, and what a stopped one left in its hostfs directory says nothing about a boot under way. Start it (and remember that start answers before the startup is done) (<SECONDS>s waited)"
+      }
+    },
+    {
+      "request": "wait m2 --state=on --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m2\" was still \"off\" after <SECONDS>s (expected \"on\")"
+      }
+    },
+    {
+      "request": "wait-all --state=sleeping --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "1 of 3 nodes were still not \"sleeping\" after <SECONDS>s",
+        "pending": [
+          {
+            "name": "m2",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "documents",
+      "reply": {
+        "ok": true,
+        "treeview": "documents",
+        "columns": [
+          "Icon",
+          "Title",
+          "Author",
+          "Type",
+          "Comment",
+          "FileName",
+          "Format"
+        ],
+        "slugs": [
+          "title",
+          "author",
+          "type",
+          "comment"
+        ],
+        "count": 0,
+        "rows": []
+      }
+    },
+    {
+      "request": "history m1",
+      "reply": {
+        "ok": true,
+        "treeview": "history",
+        "columns": [
+          "Name",
+          "Type",
+          "Activation scenario",
+          "Timestamp",
+          "Comment",
+          "File name",
+          "Prefixed filesystem"
+        ],
+        "slugs": [
+          "comment"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "Type": "machine",
+              "Activation scenario": "[no scenario]",
+              "Timestamp": "-",
+              "Comment": "ciao",
+              "File name": "<FIRST>",
+              "Prefixed filesystem": "machine-debian-wheezy-08367"
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "m1",
+                  "Type": "machine",
+                  "Activation scenario": "[no scenario]",
+                  "Timestamp": "<TS#2>",
+                  "Comment": "ciao",
+                  "File name": "<LAST>",
+                  "Prefixed filesystem": "machine-debian-wheezy-08367"
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "history-set LAST comment ciao",
+      "reply": {
+        "ok": true,
+        "state": "<LAST>",
+        "field": "Comment",
+        "old": "ciao",
+        "new": "ciao",
+        "changed": false
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is sleeping: the GUI refuses to export the state of a running device (\"You have to shut it down first\") — its cow file is a filesystem nobody unmounted"
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is sleeping: the GUI refuses to export the state of a running device (\"You have to shut it down first\") — its cow file is a filesystem nobody unmounted"
+      }
+    },
+    {
+      "request": "history-export LAST v1 --force",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is sleeping: the GUI refuses to export the state of a running device (\"You have to shut it down first\") — its cow file is a filesystem nobody unmounted"
+      }
+    },
+    {
+      "request": "history-export LAST 9bad",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "\"9bad\" is not a variant name: it must begin with a letter and hold only letters, digits, dashes and underscores (the GUI dialog refuses it too)"
+      }
+    },
+    {
+      "request": "history-export FIRST v0",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is sleeping: the GUI refuses to export the state of a running device (\"You have to shut it down first\") — its cow file is a filesystem nobody unmounted"
+      }
+    },
+    {
+      "request": "add machine m9 --distrib=debian-wheezy-08367 --variant=v1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no variant is installed for the filesystem \"debian-wheezy-08367\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"v1\" in silence, as it does when loading a project which names a variant that disappeared"
+      }
+    },
+    {
+      "request": "get m9 variant",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m9\""
+      }
+    },
+    {
+      "request": "del m9",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"m9\""
+      }
+    },
+    {
+      "request": "open MISSING",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no such file: \"<WORK>/missing.mar\""
+      }
+    },
+    {
+      "request": "close",
+      "reply": {
+        "ok": false,
+        "error": "unsaved_changes",
+        "detail": "the project has unsaved changes: pass --save or --no-save to say what to do with them",
+        "notifications": []
+      }
+    },
+    {
+      "request": "start m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot start from state \"sleeping\""
+      }
+    },
+    {
+      "request": "start s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot start from state \"sleeping\""
+      }
+    },
+    {
+      "request": "suspend m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot suspend from state \"sleeping\""
+      }
+    },
+    {
+      "request": "suspend s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot suspend from state \"sleeping\""
+      }
+    },
+    {
+      "request": "del m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot be deleted in state \"sleeping\""
+      }
+    },
+    {
+      "request": "del s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot be deleted in state \"sleeping\""
+      }
+    },
+    {
+      "request": "save",
+      "reply": {
+        "ok": false,
+        "error": "components_running",
+        "detail": "the project cannot be written while components are on or sleeping (m1, s1): their disks would be archived in mid-flight. Stop them first, or use \"close --save\", which shuts everything down and then saves.",
+        "notifications": []
+      }
+    },
+    {
+      "request": "save-as COPY",
+      "reply": {
+        "ok": false,
+        "error": "components_running",
+        "detail": "the project cannot be written while components are on or sleeping (m1, s1): their disks would be archived in mid-flight. Stop them first, or use \"close --save\", which shuts everything down and then saves.",
+        "notifications": []
+      }
+    },
+    {
+      "request": "history-start LAST",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" is sleeping: the GUI greys out \"Start in this state\" here"
+      }
+    }
+  ],
+  "off-again": [
+    {
+      "request": "status",
+      "reply": {
+        "ok": true,
+        "active": true,
+        "file": "<WORK>/every.mar",
+        "runnable": true,
+        "saved": false,
+        "nodes": 3,
+        "exam": false,
+        "pid": "<pid>"
+      }
+    },
+    {
+      "request": "ls",
+      "reply": {
+        "ok": true,
+        "count": 3,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=start",
+      "reply": {
+        "ok": true,
+        "count": 3,
+        "nodes": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "ls --can=stop",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=suspend",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "ls --can=resume",
+      "reply": {
+        "ok": true,
+        "count": 0,
+        "nodes": []
+      }
+    },
+    {
+      "request": "can",
+      "reply": {
+        "ok": true,
+        "count": 4,
+        "components": [
+          {
+            "name": "m1",
+            "kind": "machine",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "start"
+            ],
+            "beyond_gui": []
+          },
+          {
+            "name": "m2",
+            "kind": "machine",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "start"
+            ],
+            "beyond_gui": []
+          },
+          {
+            "name": "s1",
+            "kind": "switch",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "start"
+            ],
+            "beyond_gui": []
+          },
+          {
+            "name": "c1",
+            "kind": "cable",
+            "state": "off",
+            "can": [
+              "set",
+              "del",
+              "suspend"
+            ],
+            "beyond_gui": []
+          }
+        ]
+      }
+    },
+    {
+      "request": "can m1",
+      "reply": {
+        "ok": true,
+        "name": "m1",
+        "kind": "machine",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "start"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "can m2",
+      "reply": {
+        "ok": true,
+        "name": "m2",
+        "kind": "machine",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "start"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "can s1",
+      "reply": {
+        "ok": true,
+        "name": "s1",
+        "kind": "switch",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "start"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "can c1",
+      "reply": {
+        "ok": true,
+        "name": "c1",
+        "kind": "cable",
+        "state": "off",
+        "can": [
+          "set",
+          "del",
+          "suspend"
+        ],
+        "beyond_gui": []
+      }
+    },
+    {
+      "request": "get m1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "fields": {
+          "name": "m1",
+          "label": "ciao",
+          "memory": "96",
+          "distrib": "debian-wheezy-08367",
+          "variant": "",
+          "kernel": "6.12.95-i386",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#1>",
+          "console_no": "1",
+          "terminal": "X HOST",
+          "port_no": "2"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get s1",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "fields": {
+          "name": "s1",
+          "label": "",
+          "port_no": "4",
+          "auto_mdix": "false",
+          "show_vde_terminal": "false",
+          "activate_fstp": "false",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#2>"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get c1",
+      "reply": {
+        "ok": true,
+        "component": "c1",
+        "kind": "cable",
+        "fields": {
+          "name": "c1",
+          "label": "ciao",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth0",
+          "rightnodename": "s1",
+          "rightreceptname": "port1"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "set m1 memory 96",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "memory",
+        "old": "96",
+        "new": "96",
+        "changed": false,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set m1 port_no 9",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "a machine cannot have more than 8 ports"
+      }
+    },
+    {
+      "request": "set m1 distrib debian-wheezy-08367",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "distrib",
+        "old": "debian-wheezy-08367",
+        "new": "debian-wheezy-08367",
+        "changed": false,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set m1 kernel linux-6.12.95",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the filesystem \"debian-wheezy-08367\" does not support the kernel \"linux-6.12.95\"; supported kernels: 6.12.95-i386. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+      }
+    },
+    {
+      "request": "set m1 variant none",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no variant is installed for the filesystem \"debian-wheezy-08367\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"none\" in silence, as it does when loading a project which names a variant that disappeared"
+      }
+    },
+    {
+      "request": "set m1 console_no 2",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "console_no",
+        "old": "1",
+        "new": "2",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set m1 console_no 1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "console_no",
+        "old": "2",
+        "new": "1",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set m1 label ciao",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "label",
+        "old": "ciao",
+        "new": "ciao",
+        "changed": false,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set s1 port_no 6",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "port_no",
+        "old": "4",
+        "new": "6",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set s1 port_no 4",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "port_no",
+        "old": "6",
+        "new": "4",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set s1 activate_fstp true",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "activate_fstp",
+        "old": "false",
+        "new": "true",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set s1 activate_fstp false",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "activate_fstp",
+        "old": "true",
+        "new": "false",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "set c1 label ciao",
+      "reply": {
+        "ok": true,
+        "component": "c1",
+        "kind": "cable",
+        "field": "label",
+        "old": "ciao",
+        "new": "ciao",
+        "changed": false,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename m1 m9",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "name",
+        "old": "m1",
+        "new": "m9",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename m9 m1",
+      "reply": {
+        "ok": true,
+        "component": "m9",
+        "kind": "machine",
+        "field": "name",
+        "old": "m9",
+        "new": "m1",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename s1 s9",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "name",
+        "old": "s1",
+        "new": "s9",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename s9 s1",
+      "reply": {
+        "ok": true,
+        "component": "s9",
+        "kind": "switch",
+        "field": "name",
+        "old": "s9",
+        "new": "s1",
+        "changed": true,
+        "adjusted": []
+      }
+    },
+    {
+      "request": "rename c1 c9",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "a cable is not renamed in place: the GUI destroys it and creates it again (cable.ml:158-176). Use del + connect (§ 4.5)"
+      }
+    },
+    {
+      "request": "rename c9 c1",
+      "reply": {
+        "ok": false,
+        "error": "unknown_node",
+        "detail": "no component named \"c9\""
+      }
+    },
+    {
+      "request": "rc-set m1 echo ciao --enable",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "rc_config",
+        "enabled_before": false,
+        "enabled": true,
+        "old_bytes": 9,
+        "bytes": 9,
+        "changed": true,
+        "hostfs": "<TMP>/<PWD#1>/every/hostfs/m1"
+      }
+    },
+    {
+      "request": "rc-get m1",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "rc_config",
+        "enabled": true,
+        "content": "echo ciao",
+        "bytes": 9,
+        "available": [
+          "rc_config"
+        ],
+        "hostfs": "<TMP>/<PWD#1>/every/hostfs/m1"
+      }
+    },
+    {
+      "request": "rc-set m1 --disable",
+      "reply": {
+        "ok": true,
+        "component": "m1",
+        "kind": "machine",
+        "field": "rc_config",
+        "enabled_before": true,
+        "enabled": false,
+        "old_bytes": 9,
+        "bytes": 9,
+        "changed": true,
+        "hostfs": "<TMP>/<PWD#1>/every/hostfs/m1"
+      }
+    },
+    {
+      "request": "rc-set s1 vlan/create 5 --enable",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "rc_config",
+        "enabled_before": false,
+        "enabled": true,
+        "old_bytes": 13,
+        "bytes": 13,
+        "changed": true,
+        "hostfs": null
+      }
+    },
+    {
+      "request": "rc-set s1 --disable",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "kind": "switch",
+        "field": "rc_config",
+        "enabled_before": true,
+        "enabled": false,
+        "old_bytes": 13,
+        "bytes": 13,
+        "changed": true,
+        "hostfs": null
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1400",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1500",
+        "new": "1400",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1400",
+        "new": "1500",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1501 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1500",
+        "new": "1501",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig-set m1 eth0 mtu 1500 --no-restart",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "port": "eth0",
+        "field": "MTU",
+        "old": "1501",
+        "new": "1500",
+        "changed": true,
+        "restarted": false
+      }
+    },
+    {
+      "request": "ifconfig m1",
+      "reply": {
+        "ok": true,
+        "treeview": "ifconfig",
+        "columns": [
+          "Name",
+          "_uneditable",
+          "Type",
+          "MAC address",
+          "MTU",
+          "IPv4 address",
+          "IPv4 gateway",
+          "IPv6 address",
+          "IPv6 gateway"
+        ],
+        "slugs": [
+          "mac-address",
+          "mtu",
+          "ipv4-address",
+          "ipv4-gateway",
+          "ipv6-address",
+          "ipv6-gateway"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "_uneditable": true,
+              "Type": "machine",
+              "MAC address": "",
+              "MTU": "",
+              "IPv4 address": "",
+              "IPv4 gateway": "",
+              "IPv6 address": "",
+              "IPv6 gateway": ""
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "eth0",
+                  "_uneditable": false,
+                  "Type": "machine-port",
+                  "MAC address": "<MAC#1>",
+                  "MTU": "1500",
+                  "IPv4 address": "",
+                  "IPv4 gateway": "",
+                  "IPv6 address": "",
+                  "IPv6 gateway": ""
+                },
+                "children": []
+              },
+              {
+                "fields": {
+                  "Name": "eth1",
+                  "_uneditable": false,
+                  "Type": "machine-port",
+                  "MAC address": "<MAC#2>",
+                  "MTU": "1500",
+                  "IPv4 address": "",
+                  "IPv4 gateway": "",
+                  "IPv6 address": "",
+                  "IPv6 gateway": ""
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 10",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "0",
+        "new": "10",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 11 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "10",
+        "new": "11",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set m1 eth0 inward loss 0 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "m1",
+        "port": "eth0",
+        "direction": "inward",
+        "field": "Loss %",
+        "old": "11",
+        "new": "0",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 10 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "s1",
+        "port": "port1",
+        "direction": "outward",
+        "field": "Loss %",
+        "old": "0",
+        "new": "10",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects-set s1 port1 outward loss 0 --no-restart",
+      "reply": {
+        "ok": true,
+        "target": "s1",
+        "port": "port1",
+        "direction": "outward",
+        "field": "Loss %",
+        "old": "10",
+        "new": "0",
+        "changed": true,
+        "adjusted": null,
+        "warning": null,
+        "restarted": false
+      }
+    },
+    {
+      "request": "defects m1",
+      "reply": {
+        "ok": true,
+        "treeview": "defects",
+        "columns": [
+          "Name",
+          "_uneditable",
+          "Type",
+          "Loss %",
+          "Duplication %",
+          "Flipped bits %",
+          "Minimum delay (ms)",
+          "Maximum delay (ms)"
+        ],
+        "slugs": [
+          "loss",
+          "duplication",
+          "flipped-bits",
+          "minimum-delay-ms",
+          "maximum-delay-ms"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "_uneditable": true,
+              "Type": "machine",
+              "Loss %": "",
+              "Duplication %": "",
+              "Flipped bits %": "",
+              "Minimum delay (ms)": "",
+              "Maximum delay (ms)": ""
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "eth0",
+                  "_uneditable": true,
+                  "Type": "machine-port",
+                  "Loss %": "",
+                  "Duplication %": "",
+                  "Flipped bits %": "",
+                  "Minimum delay (ms)": "",
+                  "Maximum delay (ms)": ""
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "inward",
+                      "_uneditable": false,
+                      "Type": "inward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  },
+                  {
+                    "fields": {
+                      "Name": "outward",
+                      "_uneditable": false,
+                      "Type": "outward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "fields": {
+                  "Name": "eth1",
+                  "_uneditable": true,
+                  "Type": "machine-port",
+                  "Loss %": "",
+                  "Duplication %": "",
+                  "Flipped bits %": "",
+                  "Minimum delay (ms)": "",
+                  "Maximum delay (ms)": ""
+                },
+                "children": [
+                  {
+                    "fields": {
+                      "Name": "inward",
+                      "_uneditable": false,
+                      "Type": "inward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  },
+                  {
+                    "fields": {
+                      "Name": "outward",
+                      "_uneditable": false,
+                      "Type": "outward",
+                      "Loss %": "0",
+                      "Duplication %": "0",
+                      "Flipped bits %": "0",
+                      "Minimum delay (ms)": "0",
+                      "Maximum delay (ms)": "0"
+                    },
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "connect c2 m1:eth1 s1:port2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "added": true,
+        "fields": {
+          "name": "c2",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth1",
+          "rightnodename": "s1",
+          "rightreceptname": "port2"
+        },
+        "omitted": [],
+        "correct": true
+      }
+    },
+    {
+      "request": "get c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "fields": {
+          "name": "c2",
+          "label": "",
+          "crossover": "false",
+          "leftnodename": "m1",
+          "leftreceptname": "eth1",
+          "rightnodename": "s1",
+          "rightreceptname": "port2"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "action": "suspend",
+        "accepted": true,
+        "beyond_gui": false
+      }
+    },
+    {
+      "request": "suspend c2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"c2\" cannot suspend from state \"off\""
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "action": "resume",
+        "accepted": true,
+        "beyond_gui": false
+      }
+    },
+    {
+      "request": "resume c2",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"c2\" cannot resume from state \"off\""
+      }
+    },
+    {
+      "request": "start c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"start\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "stop c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"stop\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "poweroff c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"poweroff\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "restart c2",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "the action \"restart\" does not apply to \"c2\" (kind cable)"
+      }
+    },
+    {
+      "request": "del c2",
+      "reply": {
+        "ok": true,
+        "component": "c2",
+        "kind": "cable",
+        "deleted": true,
+        "cables_destroyed": []
+      }
+    },
+    {
+      "request": "connect c3 m1:eth0 s1:port3",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "port m1:eth0 is already taken by a cable; free ports of \"m1\": eth1"
+      }
+    },
+    {
+      "request": "log m1 boot",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" has written no boot journal yet (<TMP>/<PWD#1>/every/hostfs/m1/boot.log): it has not been started since this project was opened, or its guest has not reached the end of its boot — see wait --ready"
+      }
+    },
+    {
+      "request": "log m1 nothing",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no journal named \"nothing\"; this channel serves rc_config, boot, commands, console, terminal, report, exec — the files a guest writes in its hostfs directory (the first of which a switch has too), and the two Marionnet records host-side for a guest, its console and its terminal session (help publishes them as \"logs\")"
+      }
+    },
+    {
+      "request": "log s1",
+      "reply": {
+        "ok": true,
+        "component": "s1",
+        "file": "rc_config",
+        "path": "<TMP>/<PWD#1>/s1-rc_config.log",
+        "content": "# marionnet: journal of the rc of switch \"s1\" (journalisation-profonde, episode 4)\n# date: <TS#1>\n# what follows is what marionnet said to vde_switch, and what vde_switch answered\n# 0 command(s) to send\n# no rc: this switch has no startup configuration to send\n",
+        "lines": 5,
+        "total_lines": 5,
+        "dropped_lines": 0,
+        "truncated": false,
+        "bytes": 274,
+        "file_bytes": 274,
+        "mtime": "<mtime>",
+        "available": [
+          "rc_config"
+        ]
+      }
+    },
+    {
+      "request": "switch-info s1 ports",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is off: these tables are the memory of a running vde_switch and exist nowhere else — start it (or resume it) and ask again. What it did say at startup outlives it, though: see log s1"
+      }
+    },
+    {
+      "request": "report s1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is a switch: report applies to a machine or a router, the only kinds which run a guest system able to describe itself — what a switch knows is asked with switch-info"
+      }
+    },
+    {
+      "request": "report m1 --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" is off: a report is taken *inside* a running guest, so there is nobody to take it — start it (or resume it) and ask again. The report of its last session, if it had one, outlives it: see log m1 report"
+      }
+    },
+    {
+      "request": "exec s1 true",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"s1\" is a switch: exec runs a command inside a guest system, which only a machine or a router has — what a switch knows is asked with switch-info"
+      }
+    },
+    {
+      "request": "exec m1 true --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "\"m1\" is off: a command runs *inside* a running guest, so there is nobody to run it — start it (or resume it) and ask again"
+      }
+    },
+    {
+      "request": "wait m1 --ready --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m1\" is \"off\", not \"on\": --ready reports on the guest of a RUNNING component, and what a stopped one left in its hostfs directory says nothing about a boot under way. Start it (and remember that start answers before the startup is done) (<SECONDS>s waited)"
+      }
+    },
+    {
+      "request": "wait m2 --state=on --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "\"m2\" was still \"off\" after <SECONDS>s (expected \"on\")"
+      }
+    },
+    {
+      "request": "wait-all --state=sleeping --timeout=1",
+      "reply": {
+        "ok": false,
+        "error": "timeout",
+        "detail": "3 of 3 nodes were still not \"sleeping\" after <SECONDS>s",
+        "pending": [
+          {
+            "name": "m1",
+            "state": "off"
+          },
+          {
+            "name": "m2",
+            "state": "off"
+          },
+          {
+            "name": "s1",
+            "state": "off"
+          }
+        ]
+      }
+    },
+    {
+      "request": "documents",
+      "reply": {
+        "ok": true,
+        "treeview": "documents",
+        "columns": [
+          "Icon",
+          "Title",
+          "Author",
+          "Type",
+          "Comment",
+          "FileName",
+          "Format"
+        ],
+        "slugs": [
+          "title",
+          "author",
+          "type",
+          "comment"
+        ],
+        "count": 0,
+        "rows": []
+      }
+    },
+    {
+      "request": "history m1",
+      "reply": {
+        "ok": true,
+        "treeview": "history",
+        "columns": [
+          "Name",
+          "Type",
+          "Activation scenario",
+          "Timestamp",
+          "Comment",
+          "File name",
+          "Prefixed filesystem"
+        ],
+        "slugs": [
+          "comment"
+        ],
+        "count": 1,
+        "rows": [
+          {
+            "fields": {
+              "Name": "m1",
+              "Type": "machine",
+              "Activation scenario": "[no scenario]",
+              "Timestamp": "-",
+              "Comment": "ciao",
+              "File name": "<FIRST>",
+              "Prefixed filesystem": "machine-debian-wheezy-08367"
+            },
+            "children": [
+              {
+                "fields": {
+                  "Name": "m1",
+                  "Type": "machine",
+                  "Activation scenario": "[no scenario]",
+                  "Timestamp": "<TS#2>",
+                  "Comment": "ciao",
+                  "File name": "<LAST>",
+                  "Prefixed filesystem": "machine-debian-wheezy-08367"
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "request": "history-set LAST comment ciao",
+      "reply": {
+        "ok": true,
+        "state": "<LAST>",
+        "field": "Comment",
+        "old": "ciao",
+        "new": "ciao",
+        "changed": false
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "state": "<LAST>",
+        "variant": "v1",
+        "path": "<HOME>/.marionnet/filesystems/machine-debian-wheezy-08367_variants/v1",
+        "bytes": 13
+      }
+    },
+    {
+      "request": "history-export LAST v1",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "a variant named v1 already exists here"
+      }
+    },
+    {
+      "request": "history-export LAST v1 --force",
+      "reply": {
+        "ok": true,
+        "node": "m1",
+        "state": "<LAST>",
+        "variant": "v1",
+        "path": "<HOME>/.marionnet/filesystems/machine-debian-wheezy-08367_variants/v1",
+        "bytes": 13
+      }
+    },
+    {
+      "request": "history-export LAST 9bad",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "\"9bad\" is not a variant name: it must begin with a letter and hold only letters, digits, dashes and underscores (the GUI dialog refuses it too)"
+      }
+    },
+    {
+      "request": "history-export FIRST v0",
+      "reply": {
+        "ok": false,
+        "error": "constraint_violated",
+        "detail": "the state file <FIRST> does not exist (was this machine ever started?)"
+      }
+    },
+    {
+      "request": "add machine m9 --distrib=debian-wheezy-08367 --variant=v1",
+      "reply": {
+        "ok": true,
+        "component": "m9",
+        "kind": "machine",
+        "added": true,
+        "fields": {
+          "name": "m9",
+          "label": "",
+          "memory": "96",
+          "distrib": "debian-wheezy-08367",
+          "variant": "v1",
+          "kernel": "6.12.95-i386",
+          "rc_config_active": "false",
+          "rc_config_file": "<RC#3>",
+          "console_no": "1",
+          "terminal": "X HOST",
+          "port_no": "1"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "get m9 variant",
+      "reply": {
+        "ok": true,
+        "component": "m9",
+        "kind": "machine",
+        "fields": {
+          "variant": "v1"
+        },
+        "omitted": []
+      }
+    },
+    {
+      "request": "del m9",
+      "reply": {
+        "ok": true,
+        "component": "m9",
+        "kind": "machine",
+        "deleted": true,
+        "cables_destroyed": []
+      }
+    },
+    {
+      "request": "open MISSING",
+      "reply": {
+        "ok": false,
+        "error": "bad_argument",
+        "detail": "no such file: \"<WORK>/missing.mar\""
+      }
+    },
+    {
+      "request": "close",
+      "reply": {
+        "ok": false,
+        "error": "unsaved_changes",
+        "detail": "the project has unsaved changes: pass --save or --no-save to say what to do with them",
+        "notifications": []
+      }
+    },
+    {
+      "request": "stop m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot stop from state \"off\""
+      }
+    },
+    {
+      "request": "suspend m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot suspend from state \"off\""
+      }
+    },
+    {
+      "request": "resume m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot resume from state \"off\""
+      }
+    },
+    {
+      "request": "restart m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot restart from state \"off\""
+      }
+    },
+    {
+      "request": "poweroff m1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"m1\" cannot poweroff from state \"off\""
+      }
+    },
+    {
+      "request": "stop s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot stop from state \"off\""
+      }
+    },
+    {
+      "request": "suspend s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot suspend from state \"off\""
+      }
+    },
+    {
+      "request": "resume s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot resume from state \"off\""
+      }
+    },
+    {
+      "request": "restart s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot restart from state \"off\""
+      }
+    },
+    {
+      "request": "poweroff s1",
+      "reply": {
+        "ok": false,
+        "error": "forbidden_transition",
+        "detail": "\"s1\" cannot poweroff from state \"off\""
+      }
+    }
+  ]
+}

@@ -1,0 +1,648 @@
+[
+  {
+    "request": "add machine d0",
+    "reply": {
+      "ok": true,
+      "component": "d0",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "d0",
+        "label": "",
+        "memory": "48",
+        "distrib": "any-3",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#1>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set d0 distrib nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no filesystem \"nothing\" is installed here; installed filesystems: any-3, bad-5, built-7, either-8, mine-6, new-2, old-1, twin-12, unclosed-10. The GUI dialog                offers no other one either (gui_bricks.ml, distribution_choices); the model would                have silently switched to a neighbour of the same family, as it does when loading                a project that names an absent filesystem"
+    }
+  },
+  {
+    "request": "add machine m0 --distrib=old-1",
+    "reply": {
+      "ok": true,
+      "component": "m0",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m0",
+        "label": "",
+        "memory": "96",
+        "distrib": "old-1",
+        "variant": "",
+        "kernel": "6.12.95-i386",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#2>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m0 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"old-1\" does not support the kernel \"nothing\"; supported kernels: 6.12.95-i386, 3.2.64-ghost. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m0 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant \"nothing\" for the filesystem \"old-1\"; available variants: t1, u1, v1, v2 (or \"aucune\" for no variant). The GUI dialog offers no other one either; the model would have dropped it in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m1 --distrib=new-2",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m1",
+        "label": "",
+        "memory": "48",
+        "distrib": "new-2",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#3>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m1 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"new-2\" does not support the kernel \"nothing\"; supported kernels: 6.12.95, 6.12.95-i386, 6.9.1, 4.4.302. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m1 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant is installed for the filesystem \"new-2\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"nothing\" in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m2 --distrib=any-3",
+    "reply": {
+      "ok": true,
+      "component": "m2",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m2",
+        "label": "",
+        "memory": "48",
+        "distrib": "any-3",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#4>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m2 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"any-3\" does not support the kernel \"nothing\"; supported kernels: 6.12.95, 6.12.95-i386, 6.9.1, 5.0.0, 4.4.302, 3.2.64-ghost, mine. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m2 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant is installed for the filesystem \"any-3\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"nothing\" in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m3 --distrib=none-4",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no filesystem \"none-4\" is installed here; installed filesystems: any-3, bad-5, built-7, either-8, mine-6, new-2, old-1, twin-12, unclosed-10. The GUI dialog                offers no other one either (gui_bricks.ml, distribution_choices); the model would                have silently switched to a neighbour of the same family, as it does when loading                a project that names an absent filesystem"
+    }
+  },
+  {
+    "request": "set m3 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"m3\""
+    }
+  },
+  {
+    "request": "set m3 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"m3\""
+    }
+  },
+  {
+    "request": "add machine m4 --distrib=bad-5",
+    "reply": {
+      "ok": true,
+      "component": "m4",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m4",
+        "label": "",
+        "memory": "48",
+        "distrib": "bad-5",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#5>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m4 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"bad-5\" does not support the kernel \"nothing\"; supported kernels: 6.12.95, 6.12.95-i386, 6.9.1, 5.0.0, 4.4.302, 3.2.64-ghost, mine. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m4 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant is installed for the filesystem \"bad-5\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"nothing\" in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m5 --distrib=mine-6",
+    "reply": {
+      "ok": true,
+      "component": "m5",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m5",
+        "label": "",
+        "memory": "48",
+        "distrib": "mine-6",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#6>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m5 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"mine-6\" does not support the kernel \"nothing\"; supported kernels: 6.12.95, 6.12.95-i386, 6.9.1, 5.0.0, 4.4.302, 3.2.64-ghost, mine. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m5 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant is installed for the filesystem \"mine-6\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"nothing\" in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m6 --distrib=built-7",
+    "reply": {
+      "ok": true,
+      "component": "m6",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m6",
+        "label": "",
+        "memory": "48",
+        "distrib": "built-7",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#7>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m6 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"built-7\" does not support the kernel \"nothing\"; supported kernels: 6.12.95. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m6 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant is installed for the filesystem \"built-7\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"nothing\" in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m7 --distrib=either-8",
+    "reply": {
+      "ok": true,
+      "component": "m7",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m7",
+        "label": "",
+        "memory": "48",
+        "distrib": "either-8",
+        "variant": "",
+        "kernel": "5.0.0",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#8>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m7 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"either-8\" does not support the kernel \"nothing\"; supported kernels: 5.0.0, 3.2.64-ghost. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m7 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant is installed for the filesystem \"either-8\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"nothing\" in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m8 --distrib=bare-9",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no filesystem \"bare-9\" is installed here; installed filesystems: any-3, bad-5, built-7, either-8, mine-6, new-2, old-1, twin-12, unclosed-10. The GUI dialog                offers no other one either (gui_bricks.ml, distribution_choices); the model would                have silently switched to a neighbour of the same family, as it does when loading                a project that names an absent filesystem"
+    }
+  },
+  {
+    "request": "set m8 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"m8\""
+    }
+  },
+  {
+    "request": "set m8 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"m8\""
+    }
+  },
+  {
+    "request": "add machine m9 --distrib=unclosed-10",
+    "reply": {
+      "ok": true,
+      "component": "m9",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m9",
+        "label": "",
+        "memory": "48",
+        "distrib": "unclosed-10",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#9>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m9 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"unclosed-10\" does not support the kernel \"nothing\"; supported kernels: 6.12.95, 6.12.95-i386, 6.9.1, 5.0.0, 4.4.302, 3.2.64-ghost, mine. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m9 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant is installed for the filesystem \"unclosed-10\": the only value it accepts is \"aucune\" (no variant). The model would have dropped \"nothing\" in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m10 --distrib=silent-11",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no filesystem \"silent-11\" is installed here; installed filesystems: any-3, bad-5, built-7, either-8, mine-6, new-2, old-1, twin-12, unclosed-10. The GUI dialog                offers no other one either (gui_bricks.ml, distribution_choices); the model would                have silently switched to a neighbour of the same family, as it does when loading                a project that names an absent filesystem"
+    }
+  },
+  {
+    "request": "set m10 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"m10\""
+    }
+  },
+  {
+    "request": "set m10 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"m10\""
+    }
+  },
+  {
+    "request": "add machine m11 --distrib=twin-12",
+    "reply": {
+      "ok": true,
+      "component": "m11",
+      "kind": "machine",
+      "added": true,
+      "fields": {
+        "name": "m11",
+        "label": "",
+        "memory": "48",
+        "distrib": "twin-12",
+        "variant": "",
+        "kernel": "6.12.95",
+        "rc_config_active": "false",
+        "rc_config_file": "<RC#10>",
+        "console_no": "1",
+        "terminal": "X HOST",
+        "port_no": "1"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m11 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"twin-12\" does not support the kernel \"nothing\"; supported kernels: 6.12.95, 6.12.95-i386, 6.9.1, 5.0.0, 4.4.302, 3.2.64-ghost, mine. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "set m11 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no variant \"nothing\" for the filesystem \"twin-12\"; available variants: t1, u1, v1, v2 (or \"aucune\" for no variant). The GUI dialog offers no other one either; the model would have dropped it in silence, as it does when loading a project which names a variant that disappeared"
+    }
+  },
+  {
+    "request": "add machine m12 --distrib=lost-13",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no filesystem \"lost-13\" is installed here; installed filesystems: any-3, bad-5, built-7, either-8, mine-6, new-2, old-1, twin-12, unclosed-10. The GUI dialog                offers no other one either (gui_bricks.ml, distribution_choices); the model would                have silently switched to a neighbour of the same family, as it does when loading                a project that names an absent filesystem"
+    }
+  },
+  {
+    "request": "set m12 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"m12\""
+    }
+  },
+  {
+    "request": "set m12 variant nothing",
+    "reply": {
+      "ok": false,
+      "error": "unknown_node",
+      "detail": "no component named \"m12\""
+    }
+  },
+  {
+    "request": "add router r0",
+    "reply": {
+      "ok": true,
+      "component": "r0",
+      "kind": "router",
+      "added": true,
+      "fields": {
+        "name": "r0",
+        "label": "",
+        "distrib": "default",
+        "variant": "",
+        "kernel": "6.12.95",
+        "show_unix_terminal": "false",
+        "rc_config_unix_active": "false",
+        "rc_config_unix_file": "<RC#11>",
+        "terminal": "X HOST",
+        "port_no": "4",
+        "quagga_zebra_selected": "true",
+        "quagga_zebra_terminal": "false",
+        "quagga_zebra_active": "false",
+        "quagga_zebra_file": "<RC#12>",
+        "quagga_rip_selected": "true",
+        "quagga_rip_terminal": "false",
+        "quagga_rip_active": "false",
+        "quagga_rip_file": "<RC#13>",
+        "quagga_ripng_selected": "true",
+        "quagga_ripng_terminal": "false",
+        "quagga_ripng_active": "false",
+        "quagga_ripng_file": "<RC#14>",
+        "quagga_ospf_selected": "true",
+        "quagga_ospf_terminal": "false",
+        "quagga_ospf_active": "false",
+        "quagga_ospf_file": "<RC#15>",
+        "quagga_bgp_selected": "true",
+        "quagga_bgp_terminal": "false",
+        "quagga_bgp_active": "false",
+        "quagga_bgp_file": "<RC#16>",
+        "quagga_ospf6_selected": "true",
+        "quagga_ospf6_terminal": "false",
+        "quagga_ospf6_active": "false",
+        "quagga_ospf6_file": "<RC#17>",
+        "quagga_isis_selected": "true",
+        "quagga_isis_terminal": "false",
+        "quagga_isis_active": "false",
+        "quagga_isis_file": "<RC#18>"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set r0 distrib nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "no filesystem \"nothing\" is installed here; installed filesystems: default, new-2, old-1. The GUI dialog                offers no other one either (gui_bricks.ml, distribution_choices); the model would                have silently switched to a neighbour of the same family, as it does when loading                a project that names an absent filesystem"
+    }
+  },
+  {
+    "request": "set r0 kernel nothing",
+    "reply": {
+      "ok": false,
+      "error": "bad_argument",
+      "detail": "the filesystem \"default\" does not support the kernel \"nothing\"; supported kernels: 6.12.95, 6.12.95-i386, 6.9.1, 5.0.0, 4.4.302, 3.2.64-ghost, mine. The GUI dialog offers no other one either (gui_bricks.ml:540-541); a kernel outside this list produces a component that never boots"
+    }
+  },
+  {
+    "request": "add router r1 --distrib=old-1",
+    "reply": {
+      "ok": true,
+      "component": "r1",
+      "kind": "router",
+      "added": true,
+      "fields": {
+        "name": "r1",
+        "label": "",
+        "distrib": "old-1",
+        "variant": "",
+        "kernel": "6.12.95-i386",
+        "show_unix_terminal": "false",
+        "rc_config_unix_active": "false",
+        "rc_config_unix_file": "<RC#19>",
+        "terminal": "X HOST",
+        "port_no": "4",
+        "quagga_zebra_selected": "true",
+        "quagga_zebra_terminal": "false",
+        "quagga_zebra_active": "false",
+        "quagga_zebra_file": "<RC#20>",
+        "quagga_rip_selected": "true",
+        "quagga_rip_terminal": "false",
+        "quagga_rip_active": "false",
+        "quagga_rip_file": "<RC#21>",
+        "quagga_ripng_selected": "true",
+        "quagga_ripng_terminal": "false",
+        "quagga_ripng_active": "false",
+        "quagga_ripng_file": "<RC#22>",
+        "quagga_ospf_selected": "true",
+        "quagga_ospf_terminal": "false",
+        "quagga_ospf_active": "false",
+        "quagga_ospf_file": "<RC#23>",
+        "quagga_bgp_selected": "true",
+        "quagga_bgp_terminal": "false",
+        "quagga_bgp_active": "false",
+        "quagga_bgp_file": "<RC#24>",
+        "quagga_ospf6_selected": "true",
+        "quagga_ospf6_terminal": "false",
+        "quagga_ospf6_active": "false",
+        "quagga_ospf6_file": "<RC#25>",
+        "quagga_isis_selected": "true",
+        "quagga_isis_terminal": "false",
+        "quagga_isis_active": "false",
+        "quagga_isis_file": "<RC#26>"
+      },
+      "omitted": []
+    }
+  },
+  {
+    "request": "set m0 variant v1",
+    "reply": {
+      "ok": true,
+      "component": "m0",
+      "kind": "machine",
+      "field": "variant",
+      "old": "",
+      "new": "v1",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set m1 kernel 4.4.302",
+    "reply": {
+      "ok": true,
+      "component": "m1",
+      "kind": "machine",
+      "field": "kernel",
+      "old": "6.12.95",
+      "new": "4.4.302",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set m2 kernel 6.9.1",
+    "reply": {
+      "ok": true,
+      "component": "m2",
+      "kind": "machine",
+      "field": "kernel",
+      "old": "6.12.95",
+      "new": "6.9.1",
+      "changed": true,
+      "adjusted": []
+    }
+  },
+  {
+    "request": "set m11 variant u1",
+    "reply": {
+      "ok": true,
+      "component": "m11",
+      "kind": "machine",
+      "field": "variant",
+      "old": "",
+      "new": "u1",
+      "changed": true,
+      "adjusted": []
+    }
+  }
+]

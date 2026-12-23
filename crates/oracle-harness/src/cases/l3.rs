@@ -15,7 +15,7 @@
 use super::common::*;
 use crate::ensure;
 use crate::session::{chown_tree, LaunchOpts, Session};
-use crate::suite::{fail, Case, Ctx, Fault, Level, Need, R};
+use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -634,6 +634,10 @@ fn l3_11(ctx: &mut Ctx) -> R {
 // L3-12 — IPv6 address and gateway, MTU and MAC from ifconfig-set. A second pair is given
 // IPv6 only: on the wheezy image its interface stays DOWN (quirk Q-19), recorded as a verdict.
 fn l3_12(ctx: &mut Ctx) -> R {
+    // a container has the kernel of this computer
+    if ctx.env.containers.is_some() && !std::path::Path::new("/proc/net/if_inet6").exists() {
+        return skip("the kernel of this computer has no IPv6 (ipv6.disable=1)");
+    }
     let s = l3_session(ctx)?;
     new_project(&s, "v6.mar")?;
     play(&s, &format!(
@@ -942,6 +946,62 @@ fn l3_18(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L3-19 — what a machine writes until the end is in the saved project: closing it waits for a
+// machine that is shutting down, and shuts down one that is on.
+fn l3_19(ctx: &mut Ctx) -> R {
+    let s = l3_session(ctx)?;
+    let p = new_project(&s, "late.mar")?;
+    play(&s, &format!("add machine m1 {WHEEZY}"))?;
+    boot(&s, &["m1"], &["m1"])?;
+    for (work, stopped) in [("one", true), ("two", false)] {
+        // a program that writes all the time (and says on this side how far it is), then, told
+        // to quit, writes the rest, as a database does
+        let writes = format!(
+            "trap 'echo the rest >> /root/{work}; exit' TERM; n=0; while :; do n=$((n+1)); \
+             echo $n >> /root/{work}; echo $n > /mnt/hostfs/{work}; sleep 0.1; done"
+        );
+        exec(&s, "m1", &format!("({writes}) > /dev/null 2>&1 &"), 20)?;
+        let said = format!(
+            "find '{}' -path '*/hostfs/m1/{work}' -exec cat {{}} +",
+            s.dir.join("tmp").display()
+        );
+        let mut reached = 0;
+        let mut look = || {
+            let now = sh(&said).ok().and_then(|n| n.trim().parse().ok());
+            reached = now.unwrap_or(0).max(reached);
+            reached
+        };
+        ensure!(
+            wait_until(Duration::from_secs(60), || look() >= 30),
+            "m1 does not write"
+        );
+        if stopped {
+            s.ok("stop m1")?;
+            // under way, and not over: a container takes some tenths of a second, a guest of
+            // User-Mode Linux some seconds
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        look();
+        s.ok("close --save")?;
+        s.ok(&format!("open {}", p.display()))?;
+        boot(&s, &["m1"], &["m1"])?;
+        let (_, all) = exec(&s, "m1", &format!("cat /root/{work}"), 30)?;
+        let lines: Vec<&str> = all.lines().collect();
+        ensure!(
+            lines.last() == Some(&"the rest") && lines.len() > reached,
+            "m1 had written {reached} lines when it was closed, and the project holds {}, to \
+             `{}`",
+            lines.len(),
+            lines.last().unwrap_or(&"")
+        );
+    }
+    ctx.golden(
+        "verdicts",
+        &json!({"stopped_just_before": "kept", "still_on": "kept"}),
+    )?;
+    Ok(())
+}
+
 const IMG: &[Need] = &[Need::Images, Need::I386, Need::NetAdmin];
 
 pub static CASES: &[Case] = &[
@@ -1088,6 +1148,14 @@ pub static CASES: &[Case] = &[
         needs: &[Need::Images, Need::NetAdmin, Need::Uml64],
         timeout: Duration::from_secs(600),
         run: l3_18,
+    },
+    Case {
+        id: "L3-19",
+        level: Level::L3,
+        title: "what a machine writes until the end is in the saved project",
+        needs: IMG,
+        timeout: Duration::from_secs(900),
+        run: l3_19,
     },
 ];
 

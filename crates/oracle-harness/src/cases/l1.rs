@@ -10,7 +10,7 @@
 use super::common::*;
 use crate::ensure;
 use crate::mar::xforest;
-use crate::session::Session;
+use crate::session::{chown_tree, Session};
 use crate::suite::{fail, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -763,7 +763,7 @@ fn l1_12(ctx: &mut Ctx) -> R {
             base.display(),
             p.display()
         ))?;
-        crate::session::chown_tree(&p, s.env());
+        chown_tree(&p, s.env());
         Ok(p)
     };
     let cases: Vec<(&str, PathBuf)> = vec![
@@ -1266,7 +1266,7 @@ fn l1_21(ctx: &mut Ctx) -> R {
             base.display(),
             p.display()
         ))?;
-        crate::session::chown_tree(&p, s.env());
+        chown_tree(&p, s.env());
         Ok(p)
     };
     let inside = mk("inside.mar", "cp ../layout.json lay/netmodel/layout.json")?;
@@ -1603,6 +1603,9 @@ fn l1_18(ctx: &mut Ctx) -> R {
     .into_iter()
     .map(|l| l.replace("@W@", &base))
     .collect();
+    // (the oracle says "saved" even without this folder, where nothing can be written)
+    std::fs::create_dir_all(s.work().join("sub/deeper"))?;
+    chown_tree(&s.work().join("sub"), s.env());
     let mut out = vec![];
     let mut n = normalizer(&s);
     for r in &reqs {
@@ -1899,7 +1902,7 @@ fn l1_23(ctx: &mut Ctx) -> R {
     for name in LEGACY_FIXTURES {
         let p = mar_path(&s, &format!("{name}.mar"));
         std::fs::copy(dir.join(format!("{name}.mar")), &p)?;
-        crate::session::chown_tree(&p, s.env());
+        chown_tree(&p, s.env());
         let r = open_ok(&s, &p)?;
         ctx.golden(
             &format!("{name}-open"),
