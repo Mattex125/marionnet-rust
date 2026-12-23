@@ -14,7 +14,7 @@
 
 use super::common::*;
 use crate::ensure;
-use crate::session::{chown_tree, Backend, LaunchOpts, Session};
+use crate::session::{chown_tree, ppid, Backend, LaunchOpts, Session};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -60,9 +60,14 @@ fn wait_on(s: &Session, name: &str, limit: Duration) -> R {
             busy && t0.elapsed() < limit,
             "{name} did not start: {}\n{}",
             r.raw,
-            s.ctl("notifications").map(|r| r.raw).unwrap_or_default()
+            told(s)
         );
     }
+}
+
+/// What the program has told the user.
+fn told(s: &Session) -> String {
+    s.ctl("notifications").map(|r| r.raw).unwrap_or_default()
 }
 
 /// Start the given components and wait until every guest among them answers `exec`.
@@ -83,9 +88,12 @@ pub(super) fn boot(s: &Session, names: &[&str], guests: &[&str]) -> R {
                     break;
                 }
             }
-            if t0.elapsed() > Duration::from_secs(300) {
-                return fail(format!("guest {g} never answered exec (300 s)"));
-            }
+            let off = s.ctl(&format!("can {g}")).map(|r| r.json["state"] == "off");
+            ensure!(off != Ok(true), "guest {g} went off: {}", told(s));
+            ensure!(
+                t0.elapsed() < Duration::from_secs(300),
+                "guest {g} never answered exec (300 s)"
+            );
             std::thread::sleep(Duration::from_secs(2));
         }
     }
@@ -159,17 +167,6 @@ fn rx_packets(s: &Session, vm: &str, dev: &str) -> Result<u64, Fault> {
     out.trim()
         .parse()
         .map_err(|_| Fault::Fail(format!("rx_packets of {vm}:{dev}: {out}")))
-}
-
-fn ppid(pid: u32) -> Option<u32> {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()?
-        .rsplit(')')
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()
 }
 
 pub(super) fn write_work(s: &Session, name: &str, content: &str) -> Result<String, Fault> {
@@ -602,7 +599,7 @@ fn l3_10(ctx: &mut Ctx) -> R {
         st == 0 && leased.map(|o| (100..=200).contains(&o)).unwrap_or(false),
         "no lease in .100–.200: {out}\nthe DHCP servers of the computer: {}\n{}\n{}",
         sh("pgrep -a dnsmasq || true")?.trim(),
-        s.ctl("notifications").map(|r| r.raw).unwrap_or_default(),
+        told(&s),
         sh("ip -br addr; ls -l /run/marionnet-natbridge/*; journalctl -n 12 --no-pager -t dnsmasq -t dnsmasq-dhcp -t sudo -t kernel || true")?
     );
     ensure!(
@@ -1261,7 +1258,7 @@ fn out_by_ipv6(ctx: &mut Ctx, image: &str) -> R {
     ensure!(
         numbered,
         "the guest did not number itself:\n{addr}\n{route}\n{}\n{}",
-        s.ctl("notifications").map(|r| r.raw).unwrap_or_default(),
+        told(&s),
         u.at_home("ip -br addr; ip -6 route; pgrep -a dnsmasq")?
     );
     let bridge = ping6(&s, "m1", "fd00:192:168:214::1", 5)?.is_some();

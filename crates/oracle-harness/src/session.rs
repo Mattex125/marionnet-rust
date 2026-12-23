@@ -571,11 +571,17 @@ impl Session {
         if let Some(mut c) = self.child.take() {
             let _ = c.wait();
         }
-        // a machine that is a container has a guardian, which removes it: let it
-        let guards = |l: &[(u32, String)]| l.iter().filter(|(p, _)| is_guardian(*p)).count();
+        // a machine that is a container has a guardian, which removes it: let it finish, on a
+        // slow computer too. A container whose processes are gone without Podman's knowing takes
+        // Podman itself from the sessions that follow
+        let guarded = || {
+            processes_with_marker(&self.id)
+                .iter()
+                .any(|m| is_guard(m.0))
+        };
         let t0 = Instant::now();
-        while guards(&processes_with_marker(&self.id)) > 0 && t0.elapsed().as_secs() < 30 {
-            self.kill_marked(|p| !is_guardian(p));
+        while guarded() && t0.elapsed() < Duration::from_secs(300) {
+            self.kill_marked(|p| !is_guard(p));
             std::thread::sleep(Duration::from_millis(100));
         }
         for _ in 0..3 {
@@ -646,9 +652,28 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
-/// The process that outlives a `marionnet-container` to remove its container.
-fn is_guardian(pid: u32) -> bool {
-    fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "marionnet-guard")
+pub fn ppid(pid: u32) -> Option<u32> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields = stat.rsplit(')').next()?;
+    fields.split_whitespace().nth(1)?.parse().ok()
+}
+
+fn comm(pid: u32) -> String {
+    let name = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    name.trim().to_string()
+}
+
+/// The process that outlives a `marionnet-container` to remove its container, or one at work
+/// for it (`podman rm`).
+fn is_guard(pid: u32) -> bool {
+    std::iter::successors(Some(pid), |p| ppid(*p)).any(|p| comm(p) == "marionnet-guard")
+}
+
+/// The process that keeps the namespace of all the containers of a user, `cmd` its command
+/// line: it has the environment of the command of Podman's that happened to start it, and
+/// belongs to no session.
+fn is_podmans_pause(pid: u32, cmd: &str) -> bool {
+    cmd == "catatonit -P" || comm(pid) == "podman pause"
 }
 
 /// Processes whose environment holds MRN_SESSION=<id>, with their command line.
@@ -674,7 +699,9 @@ pub fn processes_with_marker(id: &str) -> Vec<(u32, String)> {
                                 .to_string()
                         })
                         .unwrap_or_default();
-                    v.push((pid, cmd));
+                    if !is_podmans_pause(pid, &cmd) {
+                        v.push((pid, cmd));
+                    }
                 }
             }
         }
