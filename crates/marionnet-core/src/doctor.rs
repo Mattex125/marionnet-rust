@@ -9,6 +9,7 @@
 //! password.
 
 use crate::inventory::{Installations, Inventory};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -340,12 +341,29 @@ fn progs_label(what: &str) -> &str {
     }
 }
 
+/// AMX, of recent Xeons: a processor state too large for the 64-bit UML kernels.
+fn has_amx() -> bool {
+    std::fs::read_to_string("/proc/cpuinfo")
+        .is_ok_and(|t| t.split_whitespace().any(|w| w == "amx_tile"))
+}
+
+/// Why the UML kernel `file` cannot run a guest on this computer.
+pub fn kernel_trouble(file: &Path) -> Option<String> {
+    let mut head = [0; 5];
+    std::fs::File::open(file).ok()?.read_exact(&mut head).ok()?;
+    (head == *b"\x7fELF\x02" && has_amx()).then(|| {
+        format!(
+            "the 64-bit User-Mode Linux kernel does not run on the processor of this computer, a \
+             recent Xeon (AMX); {} doctor says which machines do",
+            command_name()
+        )
+    })
+}
+
 /// `containers`: some are installed.
 fn check_arch(containers: bool) -> Check {
     let a = std::env::consts::ARCH;
-    let amx = std::fs::read_to_string("/proc/cpuinfo")
-        .is_ok_and(|t| t.split_whitespace().any(|w| w == "amx_tile"));
-    if a == "x86_64" && amx {
+    if a == "x86_64" && has_amx() {
         let what = "x86_64 with AMX (a recent Xeon): the 64-bit UML kernel cannot run guests on \
                     it; only the images with the 32-bit kernel do (Debian wheezy, the routers)";
         if containers {
@@ -912,6 +930,14 @@ mod tests {
         assert_eq!(free_ids(""), 100_000);
         assert_eq!(free_ids("anna:100000:65536\n"), 165_536);
         assert_eq!(free_ids("anna:165536:65536\nroot:1:10\nbroken\n"), 231_072);
+    }
+
+    #[test]
+    fn a_64_bit_kernel_is_told_from_the_others() {
+        let mine = std::env::current_exe().unwrap();
+        assert_eq!(kernel_trouble(&mine).is_some(), has_amx());
+        assert_eq!(kernel_trouble(Path::new("/etc/passwd")), None);
+        assert_eq!(kernel_trouble(Path::new("/nowhere")), None);
     }
 
     #[test]

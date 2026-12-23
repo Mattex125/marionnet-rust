@@ -446,7 +446,8 @@ helpers, the working directory, the display) and, for each problem, prints the c
 fixes it on your distribution. The same report is in the window: main menu, **System Check**.
 
 - **Machines do not start, routers do**: on a recent Xeon (with AMX) only the 32-bit kernel
-  runs guests; `marionnet images fetch --all` adds the Debian wheezy image, which uses it.
+  runs guests; `marionnet images fetch --all` adds the Debian wheezy image, which uses it, and
+  `marionnet images fetch --containers` the machines that are containers, which run there too.
 - **No console window on Wayland** (Hyprland, Omarchy, GNOME...): the consoles are xterms,
   which need XWayland.
 - **Another Marionnet starts instead of this one**: another `marionnet` (an original in

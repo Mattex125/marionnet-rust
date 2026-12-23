@@ -274,6 +274,11 @@ pub struct RunConfig {
     pub golden_dir: PathBuf,
 }
 
+/// A recent Xeon, where the x86_64 UML kernel runs no guest.
+pub fn host_has_amx() -> bool {
+    std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|c| c.contains(" amx_tile"))
+}
+
 fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
     if let (Some(dir), Need::Images | Need::I386 | Need::Uml64) = (env.containers_dir(), n) {
         return (!dir.join("machine-kathara-base").is_file()).then_some(
@@ -285,10 +290,7 @@ fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
         Need::NetAdmin => (!env.have_net_admin()).then_some("no /dev/net/tun or privileged gates"),
         Need::I386 => (!Path::new("/lib/i386-linux-gnu/libc.so.6").exists())
             .then_some("libc6:i386 not installed"),
-        Need::Uml64 => std::fs::read_to_string("/proc/cpuinfo")
-            .map(|c| c.contains(" amx_tile"))
-            .unwrap_or(false)
-            .then_some("host CPU has AMX: the x86_64 UML kernel 6.12.95 cannot set guest FP registers (errno 14)"),
+        Need::Uml64 => host_has_amx().then_some("host CPU has AMX: the x86_64 UML kernel 6.12.95 cannot set guest FP registers (errno 14)"),
         Need::Oracle => (!env.oracle_bin.exists())
             .then_some("the oracle is not installed (oracle/setup-native.sh): this case reads and writes with both implementations"),
         Need::KatharaPy => crate::cases::k1::kathara_python()
