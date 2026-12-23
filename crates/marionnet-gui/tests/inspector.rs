@@ -62,9 +62,9 @@ fn values(f: &FieldSpec, current: &str, choices: &[String]) -> (Option<String>, 
     match f.ty {
         FieldType::Text if f.key == "label" => (Some("a label".into()), None),
         FieldType::Text => (None, None), // the name: renamed separately
-        FieldType::Int { min, max } => {
+        FieldType::Int { min, max, step } => {
             let v = if current == min.to_string() {
-                min + 1
+                min + step
             } else {
                 min
             };

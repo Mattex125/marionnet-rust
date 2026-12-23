@@ -13,8 +13,8 @@ difference is declared, so none happens by accident.
 | Area | What is guaranteed | Cases of the suite |
 |---|---|---|
 | Project files | A project saved by marionnet-rs opens identically in the original, and the reverse. The formats of Marionnet 1.x (v1, v2) are read | L1-16, L1-19, L1-20 (15 projects × 2 directions × 3 hops), L1-23 |
-| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22, L1-24 |
-| Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects give the same results, with IPv6 as with IPv4 (alone too: across routers, with RIPng and OSPFv3, and out through a NAT bridge) | L3-01 … L3-22 |
+| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22, L1-24 … L1-26 |
+| Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects give the same results, with IPv6 as with IPv4 (alone too: across routers, with RIPng and OSPFv3, and out through a NAT bridge) | L3-01 … L3-23 |
 | Privileged helpers | The original helper scripts (carried unmodified in `host/`) are called with the arguments they accept | L2-14, L2-15, L2-21 |
 | Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original, and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-03, K3-01 … K3-18, K4-01 … K4-14 |
 
@@ -33,7 +33,10 @@ corner case of the original is reproduced. There the port may improve on the ori
 - exact process command lines (for example the original gives `vde_switch` world-writable
   sockets with `-mod 777`);
 - waits and timings imitated from the original (a stop artificially lasting 2.5 s);
-- bugs of the original, for example a cable's minimum/maximum delay applied as min ± max;
+- bugs of the original, for example a cable's minimum/maximum delay applied as min ± max; a
+  component that does not start when one of its defects is written `5%`, which the table takes,
+  or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has given it
+  a network that is none, refuses every right one;
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
   was. A project called `tmp.mar`, which the original saves empty, is saved like any other;

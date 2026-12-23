@@ -1,0 +1,24 @@
+{
+  "card": {
+    "Name": "eth0",
+    "_uneditable": false,
+    "Type": "machine-port",
+    "MAC address": "2_:04:06:00:00:01",
+    "MTU": "1521",
+    "IPv4 address": "224.0.0.1/4",
+    "IPv4 gateway": "0.0.0.0",
+    "IPv6 address": "",
+    "IPv6 gateway": ""
+  },
+  "defects": {
+    "Name": "inward",
+    "_uneditable": false,
+    "Type": "inward",
+    "Loss %": "02-04-06-00-00-01",
+    "Duplication %": "02-04-06-00-00-01",
+    "Flipped bits %": "02-04-06-00-00-01",
+    "Minimum delay (ms)": "02-04-06-00-00-01",
+    "Maximum delay (ms)": "02-04-06-00-00-01"
+  },
+  "memory": "1024"
+}

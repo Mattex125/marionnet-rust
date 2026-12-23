@@ -71,6 +71,8 @@ pub enum FieldType {
     Int {
         min: i64,
         max: i64,
+        /// What one click adds or takes away; the values in between can be written.
+        step: i64,
     },
     Bool,
     Choice(ChoiceSource),
@@ -155,6 +157,9 @@ fn structural(mut s: FieldSpec) -> FieldSpec {
 
 fn common(kind: Kind, what: &str) -> Vec<FieldSpec> {
     let (min, max, _) = kind.port_bounds();
+    // The original draws the lights of its ports in two rows, over 8 of them: one with 9, or 11,
+    // 13, 15, is in the project that it opens, and does not start.
+    let step = if crate::life::has_ledgrid(kind) { 2 } else { 1 };
     let mut v = vec![
         structural(f(
             "name",
@@ -180,7 +185,7 @@ fn common(kind: Kind, what: &str) -> Vec<FieldSpec> {
                 "Ports"
             },
             "The number of ports.",
-            FieldType::Int { min, max },
+            FieldType::Int { min, max, step },
             "General",
         )));
     }
@@ -264,7 +269,11 @@ fn vm_fields(router: bool) -> Vec<FieldSpec> {
                 "memory",
                 "Memory (MiB)",
                 "Amount of RAM to be reserved for this machine.",
-                FieldType::Int { min: 8, max: 1024 },
+                FieldType::Int {
+                    min: 8,
+                    max: 1024,
+                    step: 8,
+                },
                 "System",
             ),
         );
@@ -272,7 +281,11 @@ fn vm_fields(router: bool) -> Vec<FieldSpec> {
             "console_no",
             "Consoles",
             "Number of consoles (tty0, tty1 ...) of the virtual machine.",
-            FieldType::Int { min: 1, max: 8 },
+            FieldType::Int {
+                min: 1,
+                max: 8,
+                step: 1,
+            },
             "System",
         ));
         v.push(f(
@@ -472,6 +485,20 @@ mod tests {
         }
         assert_eq!(of(Kind::Machine).ports.name(0), "eth0");
         assert_eq!(of(Kind::Switch).ports.name(0), "port1");
+    }
+
+    #[test]
+    fn a_click_on_the_ports_makes_no_component_that_the_original_does_not_start() {
+        for d in all() {
+            let Some(FieldType::Int { min, max, step }) = d.field("port_no").map(|f| f.ty) else {
+                continue;
+            };
+            let reached = (min..=max).step_by(step as usize);
+            // its window of lights: over 8 ports, two rows of the same length
+            let lights = d.caps.ledgrid;
+            assert!(!lights || reached.clone().all(|n| n <= 8 || n % 2 == 0));
+            assert!(reached.clone().any(|n| n == d.ports.default) && max % step == 0);
+        }
     }
 
     #[test]

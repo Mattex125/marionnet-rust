@@ -1889,6 +1889,22 @@ pub static CASES: &[Case] = &[
         run: l1_24,
     },
     Case {
+        id: "L1-25",
+        level: Level::L1,
+        title: "what is taken for an IPv6 address: by a port, as its gateway, by a NAT bridge",
+        needs: &[],
+        timeout: Duration::from_secs(400),
+        run: l1_25,
+    },
+    Case {
+        id: "L1-26",
+        level: Level::L1,
+        title: "what is taken for an IPv4 address, a MAC, an MTU, a defect, a machine's memory",
+        needs: &[],
+        timeout: Duration::from_secs(400),
+        run: l1_26,
+    },
+    Case {
         id: "L1-18",
         level: Level::L1,
         title: "control-channel contract without processes (~130 requests)",
@@ -2022,4 +2038,255 @@ fn l1_24(ctx: &mut Ctx) -> R {
         seen.insert(what.into(), json!({"r1": of("r1"), "m1": of("m1")}));
     }
     ctx.golden("port0", &Value::Object(seen))
+}
+
+// L1-25 — a hundred texts, right and wrong, written for an IPv6 address: which are taken by a
+// port (with the length of its network, or without), as its gateway and by a NAT bridge, and
+// what is kept. The original's rule is its own: `2001:db8:1:10/64`, a "::" forgotten, is taken.
+const IPV6_TEXTS: &str = "\
+2001:db8:1::10/64
+2001:DB8:1::10/64
+2001:0db8:0001:0000:0000:0000:0000:0010/64
+2001:db8:1:2:3:4:5:6/64
+2001:db8:1:2:3:4:5:6:7/64
+2001:db8:1:10/64
+2001:db8/64
+2001:db8:1::10
+2001:db8::1::2/64
+2001:db8:::1/64
+2001:db8::1/128
+2001:db8::1/129
+2001:db8::1/0
+2001:db8::1/-1
+2001:db8::1/+64
+2001:db8::1/064
+2001:db8::1/0x40
+2001:db8::1/0b11
+2001:db8::1/1_0
+2001:db8::1/
+2001:db8::1/64x
+2001:db8::1/64/64
+2001:db8::1/64 eth0
+2001:db8::1 /64
+2001:db8::1 eth0
+2001:db8::g/64
+2001:db8::12345/64
+2001:db8::1%eth0/64
+[2001:db8::1]/64
+2001:db8:0:0:1:0:0:1/64
+1:0:0:2:0:0:0:3/64
+1:0:0:2:0:0:3:4/64
+1:2:3:4:5:6:7:0/64
+1:2:3:4:5:6:7:8
+1:2:3:4:5:6:7::/64
+1:2:3:4:5:6:7:8::/64
+1:2:3:4::5:6:7:8/64
+1:2:3::4:5:6:7:8:9/64
+1::3:4:5:6:7:8/64
+1::/64
+1_0::2/64
+0x1::2/64
+1::0x2/64
++1::2/64
+-1::2/64
+::2:3:4:5:6:7:8/64
+::1/64
+::1/128
+::1
+::/0
+::
+:::
+:::/64
+::::/64
+:
+:/64
+/
+/64
+0::1/64
+0:0:0:0::1/64
+0:0:0:0:0:0:0:0/0
+0:0:0:0:0:0:0:1/64
+0000::0001/64
+fe80::1
+fe80::1/64
+fe80::1%eth0
+fe7f::1/64
+febf::1/64
+fec0::1/64
+ff02::1/64
+FD00::1/64
+fd00:1::1/64
+fd00:1::1/48
+fd00:1::2/64
+fd00:1:0:0:0:0:0:1/64
+fd00:0:0:7::1/64
+fd00:0:0:7:0::1/64
+fc00::1/64
+fc00::ff
+::ffff:192.168.0.1/96
+::192.168.0.1/96
+::a.b/64
+1_50::2/64
+1_500::2/64
+1__0::2/64
+fd00:1::1 /64
+fd00:1::1/0O100
+10.0.0.1/24
+10.0.0.1
+bogus
+none";
+
+fn l1_25(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    new_project(&s, "ipv6.mar")?;
+    play(&s, "add machine m1\nadd nat_bridge nb1")?;
+    let port = |column: &str| -> Result<Value, Fault> {
+        Ok(s.ok("ifconfig m1")?.json["rows"][0]["children"][0]["fields"][column].clone())
+    };
+    let mut seen = serde_json::Map::new();
+    for text in IPV6_TEXTS.lines() {
+        let mut by = vec![];
+        for (field, column) in [
+            ("ipv6-address", "IPv6 address"),
+            ("ipv6-gateway", "IPv6 gateway"),
+        ] {
+            let r = s.ctl(&format!("ifconfig-set m1 eth0 {field} {text}"))?;
+            if r.ok() {
+                by.push(format!("{field}: {}", port(column)?));
+            } else {
+                ensure!(
+                    r.error() == Some("constraint_violated"),
+                    "{field} {text}: {}",
+                    r.raw
+                );
+            }
+        }
+        let r = s.ctl(&format!("set nb1 ipv6_address {text}"))?;
+        if r.ok() {
+            let kept = s.ok("get nb1 ipv6_address")?.json["fields"]["ipv6_address"].clone();
+            by.push(format!("NAT bridge: {kept}"));
+        } else {
+            ensure!(r.error() == Some("bad_argument"), "nb1 {text}: {}", r.raw);
+        }
+        seen.insert(text.into(), json!(by.join(", ")));
+    }
+    ctx.golden("taken", &Value::Object(seen))
+}
+
+// L1-26 — the same for the other columns and for the numbers: the original reads most of them
+// with `Scanf`, which has its own idea of a number (`0x1f`, `1_0`, `.5`, what follows ignored).
+const OTHER_TEXTS: &str = "\
+0
+.5
+5.
+.
++5
+-5
+1e1
+1e
+1_0.5
+1._5
+_1
+8
+99.5
+100
+100.5
+100000
+100001
+1e6
+nan
+0x10
+0x1.8
+0b11
+0B11
+0o17
+0O17
+0u5
+00005
+12abc
+5%
+5 6
+1024
+1025
+1521
+1522
+99999999999999999999
+10.0.0.1/24
+10.0.0.1
+10.0.0.1/0
+10.0.0.1/33
+10.0.0.1/-1
+10.0.0.1/+24
+10.0.0.1/2_4
+10.0.0.1/0O30
+10.0.0.1/255.255.255.0
+10.0.0.1 /24
+10.0.0.1/ 24
+10. 0.0.1/24
+10.0.0.1/24 x
+10.0.0.1:80
+10.0.0/24
+10.0.0.1.1/24
+010.0.0.1/0x18
+0x0a.0b1.0o7.1_0/24
+0O7.0.0.1/24
+256.0.0.1/24
+0.0.0.0
+224.0.0.1/4
+a.b.c.d/24
+02:04:06:00:00:01
+FF:ff:Aa:00:00:01
+02:04:06:00:00:01 x
+02:04:06:00:00:0g
+02:04:06:00:00:g1
+02:04:06:00:00:1
+02:04:06:00:00:001
+02:04:06:00:00
+2:4:6:0:0:1
+2_:04:06:00:00:01
+_2:04:06:00:00:01
++2:04:06:00:00:01
+02-04-06-00-00-01
+bogus";
+
+fn l1_26(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    new_project(&s, "numbers.mar")?;
+    play(&s, "add machine m1")?;
+    let mut seen = serde_json::Map::new();
+    for text in OTHER_TEXTS.lines() {
+        let mut by = vec![];
+        for (command, field) in [
+            ("ifconfig-set m1 eth0", "ipv4-address"),
+            ("ifconfig-set m1 eth0", "ipv4-gateway"),
+            ("ifconfig-set m1 eth0", "mac-address"),
+            ("ifconfig-set m1 eth0", "mtu"),
+            ("defects-set m1 eth0 inward", "loss"),
+            ("defects-set m1 eth0 inward", "duplication"),
+            ("defects-set m1 eth0 inward", "flipped-bits"),
+            ("defects-set m1 eth0 inward", "minimum-delay-ms"),
+            ("defects-set m1 eth0 inward", "maximum-delay-ms"),
+            ("set m1", "memory"),
+            ("set m1", "console_no"),
+        ] {
+            let r = s.ctl(&format!("{command} {field} {text}"))?;
+            if r.ok() {
+                by.push(field);
+            } else {
+                let known = matches!(r.error(), Some("constraint_violated" | "bad_argument"));
+                ensure!(known, "{command} {field} {text}: {}", r.raw);
+            }
+        }
+        seen.insert(text.into(), json!(by.join(", ")));
+    }
+    ctx.golden("taken", &Value::Object(seen))?;
+    // what was written last, or put right by another column, is what is there
+    let rows =
+        |v: &str| -> Result<Value, Fault> { Ok(s.ok(v)?.json["rows"][0]["children"][0].clone()) };
+    let (mut card, defects) = (rows("ifconfig m1")?, rows("defects m1")?);
+    let memory = s.ok("get m1 memory")?.json["fields"]["memory"].clone();
+    ctx.golden(
+        "kept",
+        &json!({"card": card["fields"].take(), "defects": defects["children"][0]["fields"], "memory": memory}),
+    )
 }

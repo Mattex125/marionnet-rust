@@ -297,6 +297,10 @@ mod tests {
         assert!(!is_valid_ipv4_config("300.1.1.1/24"));
         assert!(!is_valid_ipv4("bogus"));
         assert!(is_valid_ipv4("1.2.3.4 trailing"));
+        assert_eq!(
+            ipv4_config_of_string("1.2.3.4 /24"),
+            Some(((1, 2, 3, 4), 24))
+        );
         assert!(ipv4_import_is_config("192.168.1.254/24"));
     }
 
@@ -310,6 +314,8 @@ mod tests {
             "fd00::1/64"
         );
         assert!(nat_is_valid_ipv6_address("fd00:1::1/64"));
+        assert!(nat_is_valid_ipv6_address("fd00:1::1 /64"));
+        assert!(is_valid_ipv6("1_50::") && !is_valid_ipv6("1_500::"));
         assert!(!nat_is_valid_ipv6_address("nonsense"));
         assert_eq!(
             nat_ipv6_of_network_address("192.168.150.0").unwrap(),

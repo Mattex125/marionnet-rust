@@ -742,8 +742,8 @@ impl Ui {
                 self.connect_switch(&r, key);
                 Editor::Switch(r)
             }
-            FieldType::Int { min, max } => {
-                let r = adw::SpinRow::with_range(min as f64, max as f64, 1.0);
+            FieldType::Int { min, max, step } => {
+                let r = adw::SpinRow::with_range(min as f64, max as f64, step as f64);
                 r.set_title(&f.label);
                 r.set_tooltip_text(Some(&f.help));
                 r.set_value(value.parse().unwrap_or(min as f64));
