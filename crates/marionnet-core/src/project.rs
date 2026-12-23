@@ -106,6 +106,14 @@ impl State {
         }
     }
 
+    /// Look again at what is installed.
+    pub fn look_again(&mut self) {
+        if let Some(inv) = self.inv.again() {
+            self.inv = Arc::new(inv);
+            self.net.inv = self.inv.clone();
+        }
+    }
+
     pub fn active(&self) -> bool {
         self.filename.is_some()
     }
@@ -157,6 +165,7 @@ impl State {
         self.root_basename = None;
         if let Some(w) = self.working_dir.take() {
             // `reset_and_remove_the_project_working_directory`
+            crate::uml::reopen(&w);
             crate::uml::system(&format!(
                 "rm -rf {}",
                 crate::uml::quote(&w.display().to_string())
@@ -208,6 +217,12 @@ impl State {
                 &well_formed_body(filename),
                 vec![],
             );
+            return;
+        }
+        if let Err(e) = mar::only_its_own(&pwd) {
+            self.close();
+            self.notes
+                .push("error", "Failed loading the project", &e.0, vec![]);
             return;
         }
         let entries: Vec<String> = std::fs::read_dir(&pwd)
@@ -403,53 +418,55 @@ impl State {
     /// then goes back to its own name and root directory; whether it counts as saved does
     /// not change (the copy is not the project).
     pub fn copy_project_to(&mut self, filename: &Path) -> Result<(), SaveError> {
-        if !self.active() {
+        let (Some(own), Some(root)) = (self.filename.clone(), self.root_basename.clone()) else {
             return Ok(());
-        }
-        let (old_file, old_root, dirty) = (
-            self.filename.clone(),
-            self.root_basename.clone(),
-            self.dirty,
-        );
+        };
+        let dirty = self.dirty;
         let r = self.save_project(Some(filename));
-        if let (Some(f), Some(rb)) = (old_file, old_root) {
-            let copy_root = self.root_pathname();
-            self.filename = Some(f);
-            self.root_basename = Some(rb);
-            if let (Some(a), Some(b)) = (copy_root, self.root_pathname()) {
-                if a != b {
-                    let _ = std::fs::rename(&a, &b);
-                }
-            }
-            self.point_network_at_root();
+        if self.filename.as_ref() != Some(&own) {
+            let _ = self.take_name(own, root);
         }
         self.dirty = dirty;
         r
     }
 
-    /// `save` (and, with a new file name, `save-as`: the root directory is renamed after it).
-    pub fn save_project(&mut self, new_filename: Option<&Path>) -> Result<(), SaveError> {
-        if !self.active() {
-            return Ok(());
-        }
-        if let Some(f) = new_filename {
-            let old_root = self.root_pathname();
-            self.filename = Some(f.to_path_buf());
-            self.root_basename = Some(mar::root_basename_of(f));
-            let new_root = self.root_pathname();
-            if let (Some(a), Some(b)) = (old_root, new_root) {
-                if a != b {
-                    std::fs::rename(&a, &b).map_err(|e| {
-                        SaveError(format!(
-                            "Unix.Unix_error(Unix.{}, \"rename\", {})",
-                            errno_name(&e),
-                            ocaml::q(&a.display().to_string())
-                        ))
-                    })?;
-                }
+    /// `change_filename_and_root_basename`.
+    fn take_name(&mut self, filename: PathBuf, root_basename: String) -> Result<(), SaveError> {
+        if let (Some(a), Some(w)) = (self.root_pathname(), &self.working_dir) {
+            let b = w.join(&root_basename);
+            if a != b {
+                std::fs::rename(&a, &b).map_err(|e| {
+                    SaveError(format!(
+                        "Unix.Unix_error(Unix.{}, \"rename\", {})",
+                        errno_name(&e),
+                        ocaml::q(&a.display().to_string())
+                    ))
+                })?;
             }
-            self.point_network_at_root();
         }
+        self.filename = Some(filename);
+        self.root_basename = Some(root_basename);
+        self.point_network_at_root();
+        Ok(())
+    }
+
+    /// `save` (and, with a new file name, `save-as`: the root directory is renamed after it).
+    /// After a failure the project is as it was, its name too.
+    pub fn save_project(&mut self, new_filename: Option<&Path>) -> Result<(), SaveError> {
+        let (Some(own), Some(root)) = (self.filename.clone(), self.root_basename.clone()) else {
+            return Ok(());
+        };
+        if let Some(f) = new_filename {
+            self.take_name(f.to_path_buf(), mar::root_basename_of(f))?;
+        }
+        let r = self.write_project();
+        if r.is_err() && new_filename.is_some() {
+            let _ = self.take_name(own, root);
+        }
+        r
+    }
+
+    fn write_project(&mut self) -> Result<(), SaveError> {
         let (Some(pwd), Some(root), Some(filename)) = (
             self.working_dir.clone(),
             self.root_basename.clone(),
@@ -500,15 +517,23 @@ impl State {
             std::fs::write(paths.version_file(), "v3")?;
             Ok(())
         })();
-        r.map_err(|e| SaveError(e.to_string()))?;
+        r.map_err(|e| SaveError(format!("{} cannot be written ({e})", pwd.display())))?;
         for f in paths.legacy_data_files() {
             if f.exists() {
                 let _ = std::fs::remove_file(&f);
             }
         }
-        // `tar` failures are ignored by the oracle too (`Log.system_or_ignore`).
+        // what a guest's root closed in its shared folder would be left out
+        crate::uml::reopen(&paths.root.join("hostfs"));
+        // the oracle ignores a failure of `tar` (`Log.system_or_ignore`): with a full disk it
+        // says that the project is saved, and closing it then loses it
         let excluded = self.net.history_files_not_saved();
-        let _ = mar::create(&filename, &pwd, &root, &excluded);
+        let left_out = mar::create(&filename, &pwd, &root, &excluded);
+        if let Some(files) = left_out.map_err(|e| SaveError(e.to_string()))? {
+            let body = format!("They could not be read:\n{files}");
+            let title = "Some files are not in the saved project";
+            self.notes.push("warning", title, &body, vec![]);
+        }
         self.dirty = false;
         Ok(())
     }

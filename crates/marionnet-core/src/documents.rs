@@ -15,6 +15,7 @@
 
 use crate::project::State;
 use crate::treeview::Item;
+use crate::uml::guest_file;
 use std::path::{Path, PathBuf};
 
 /// `file_to_format`: the formats the documents treeview knows, by file name.
@@ -241,11 +242,11 @@ pub fn import_exam_documents(st: &mut State, name: &str) {
     let hostfs = st.net.hostfs_of(name);
     let wd = st.net.working_dir.clone();
     let report = hostfs.join("report.md");
-    if report.exists() {
+    if guest_file(&report).is_some() {
         import(st, &report, false, format!("Report on {name}"), "Report");
     }
     let history = hostfs.join("bash_history.text");
-    if history.exists() {
+    if guest_file(&history).is_some() {
         import(st, &history, false, format!("History of {name}"), "History");
     }
     let console = wd.join(format!("{name}-console.log"));

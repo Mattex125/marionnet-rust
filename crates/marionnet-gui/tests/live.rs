@@ -253,6 +253,29 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
     .map_err(|e| format!("{e}: {:?}", leds(&ui)))?;
     eprintln!("live: a defect shows amber");
 
+    // an address changed on the running m1, with "Restart Now": the new one answers
+    ui.canvas.select(&["m1"]);
+    until("m1 inspected", 10, || ui.inspector_ready("m1")).await?;
+    ui.set_answer(Some("restart"));
+    ui.inspector_edit("ifconfig:eth0:ipv4-address", "10.0.0.9/24")
+        .await;
+    ui.set_answer(None);
+    let t0 = Instant::now();
+    loop {
+        let r = ui
+            .link
+            .request("exec m2 ping -c 1 -W 2 10.0.0.9 --timeout=20");
+        let r = r.await;
+        if r["ok"] == true && r["status"] == 0 {
+            break;
+        }
+        if t0.elapsed() > Duration::from_secs(300) {
+            return Err(format!("the new address of m1 never answered: {r}"));
+        }
+        glib::timeout_future(Duration::from_secs(2)).await;
+    }
+    eprintln!("live: restarted with another address");
+
     // stop all: red
     ui.set_answer(Some("ok"));
     act(&ui, "win.stop-all", None);

@@ -717,6 +717,12 @@ impl Network {
             .set_field(&id, crate::treeview::HIGHLIGHT, Item::Check(true));
     }
 
+    /// `has_left_traces`: has this component run, in this session or in an earlier one that the
+    /// project remembers?
+    pub fn has_run(&self, n: &Node) -> bool {
+        n.ever_started || self.history_states_named(&n.name) > 1
+    }
+
     /// History rows of a component (every level).
     pub fn history_row_ids_of(&self, name: &str) -> Vec<String> {
         self.history
@@ -1702,8 +1708,8 @@ impl Network {
         out
     }
 
-    /// The file names the project gives (startup scripts, disk states) that are not plain
-    /// names of files of its own folder: a project naming `/home/…/x` or `../x` would make
+    /// The file names the project gives (startup scripts, disk states, documents) that are not
+    /// plain names of files of its own folder: a project naming `/home/…/x` or `../x` would make
     /// opening, saving or deleting a component read, write or delete that file.
     pub fn unsafe_file_names(&self) -> Vec<String> {
         let mut names: Vec<String> = vec![];
@@ -1714,6 +1720,8 @@ impl Network {
             names.extend(n.quagga.iter().map(|q| q.rc.file.clone()));
         }
         names.extend(self.history_file_names());
+        let documents = self.documents.all_rows();
+        names.extend(documents.iter().map(|r| r.str("FileName")));
         names.retain(|f| !f.is_empty() && !plain_file_name(f));
         names.sort();
         names.dedup();

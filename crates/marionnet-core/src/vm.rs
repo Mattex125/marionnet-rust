@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 /// The oracle reports a stopping guest as `on` for a while (its stop runs as a task with a
 /// progress dialog on the GTK thread), even when the guest dies at once; scripts — and the
 /// restart golden of L2-11 — see that state for about 1.5 s (2.5 s here, a margin for loaded hosts). Quirk Q-27.
-pub const STOP_MIN_SECONDS: f64 = 2.5;
+pub const STOP_MIN: Duration = Duration::from_millis(2500);
 
 const QUAGGA_PORTS: [(&str, &str, u16); 7] = [
     ("zebra", "zebra.conf", 2601),
@@ -102,10 +102,10 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
     let Some(cow) = st.net.history_add_state(name) else {
         return;
     };
-    let variant = n.variant.as_ref().and_then(|v| {
-        inst.path_of(&n.epithet)
-            .map(|p| std::path::PathBuf::from(format!("{}_variants", p.display())).join(v))
-    });
+    let variant = n
+        .variant
+        .as_ref()
+        .and_then(|v| inst.variant_realpath(&n.epithet, v));
     let source = st.net.history_cow_source(&cow, variant);
     let fs = inst.get(&n.epithet).cloned().unwrap_or_default();
     let half = n.port_no as usize;
@@ -317,9 +317,10 @@ pub fn shutdown_locked(st: &mut State, name: &str, graceful: bool) {
     crate::life::destroy_node(st, name);
 }
 
-/// A task: stop (or power off) a guest WITHOUT holding the session lock while the guest
-/// shuts down (a guest may take up to the 75 s of the deferred kill).
-pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool) {
+/// Stop (or power off) a guest WITHOUT holding the session lock while the guest shuts down
+/// (it may take up to the 75 s of the deferred kill). When it is told to shut down it is seen
+/// `on` for `at_least` that long.
+pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool, at_least: Duration) {
     let t0 = Instant::now();
     let taken = {
         let mut st = crate::life::lock(sh);
@@ -339,10 +340,7 @@ pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool) {
         terminate(u, i, a, graceful);
     }
     if graceful {
-        let left = STOP_MIN_SECONDS - t0.elapsed().as_secs_f64();
-        if left > 0.0 {
-            std::thread::sleep(Duration::from_secs_f64(left));
-        }
+        std::thread::sleep(at_least.saturating_sub(t0.elapsed()));
     }
     let mut st = crate::life::lock(sh);
     tell_what_was_lost(&mut st, name);

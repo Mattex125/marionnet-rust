@@ -44,8 +44,17 @@ pub struct Component {
     pub state: String,
 }
 
+/// The characters of a toast that are seen in the narrowest window: GTK cuts the rest.
+const TOAST_LENGTH: usize = 60;
+
+const STOP_FIRST: &str = "Stop the running components before saving the project";
+
+fn escape(text: &str) -> String {
+    glib::markup_escape_text(text).to_string()
+}
+
 /// A dialog with a text to read (Pango markup): it scrolls, and can be copied.
-fn text_dialog(heading: &str, markup: &str) -> adw::AlertDialog {
+fn text_dialog(heading: Option<&str>, markup: &str) -> adw::AlertDialog {
     let label = gtk::Label::builder()
         .label(markup)
         .use_markup(true)
@@ -61,7 +70,7 @@ fn text_dialog(heading: &str, markup: &str) -> adw::AlertDialog {
         .max_content_height(360)
         .width_request(480)
         .build();
-    let d = adw::AlertDialog::new(Some(heading), None);
+    let d = adw::AlertDialog::new(heading, None);
     d.set_extra_child(Some(&sw));
     d.add_responses(&[("ok", "OK")]);
     d
@@ -89,6 +98,8 @@ pub struct Ui {
     /// Graphviz is placing components: one placement at a time.
     placing: Cell<bool>,
     toast_log: RefCell<Vec<String>>,
+    /// The answer to the last thing the user did.
+    last_toast: RefCell<Option<adw::Toast>>,
     refresh_pending: Cell<bool>,
     /// Something changed while a refresh was reading: read again once it is done.
     refresh_again: Cell<bool>,
@@ -493,6 +504,7 @@ impl Ui {
             scene: RefCell::default(),
             placing: Cell::new(false),
             toast_log: RefCell::default(),
+            last_toast: RefCell::default(),
             refresh_pending: Cell::new(false),
             refresh_again: Cell::new(false),
             answer: RefCell::default(),
@@ -874,8 +886,18 @@ impl Ui {
         });
     }
 
-    pub fn toast(&self, title: &str) {
-        self.toasts.add_toast(self.new_toast(title));
+    /// The answer to what the user has just done, in the place of the one before. What does
+    /// not fit in a toast is behind its button. (Not `ToastPriority::High`, which would jump the
+    /// queue: libadwaita 1.5 aborts when such toasts follow one another closely.)
+    pub fn toast(&self, text: &str) {
+        let t = self.new_toast(text);
+        if text.chars().count() > TOAST_LENGTH {
+            self.add_details(&t, None, escape(text));
+        }
+        if let Some(before) = self.last_toast.replace(Some(t.clone())) {
+            before.dismiss();
+        }
+        self.toasts.add_toast(t);
     }
 
     fn new_toast(&self, title: &str) -> adw::Toast {
@@ -889,7 +911,6 @@ impl Ui {
     /// the project just opened has lost something, a dialog says it at once: saving it now would
     /// lose it for good.
     fn notify(self: &Rc<Self>, n: &Notification) {
-        let escape = |t: &str| glib::markup_escape_text(t).to_string();
         let items: Vec<String> = n
             .items
             .iter()
@@ -905,38 +926,53 @@ impl Ui {
         } else {
             escape(body)
         };
-        if text.is_empty() {
-            return self.toast(&n.title);
-        }
-        let ui = Rc::downgrade(self);
-        let read = move |heading: &str| {
-            let Some(ui) = ui.upgrade() else { return };
-            let d = text_dialog(heading, &text);
+        if n.items.iter().any(|i| i.severity == "warning") {
+            let d = text_dialog(Some("Before you save this project"), &text);
+            let ui = self.clone();
             glib::spawn_future_local(async move {
                 let _ = ui.ask(d).await;
             });
-        };
-        if n.items.iter().any(|i| i.severity == "warning") {
-            read("Before you save this project");
-        } else {
-            let (t, title) = (self.new_toast(&n.title), n.title.clone());
-            t.set_button_label(Some("Details"));
-            t.connect_button_clicked(move |_| read(&title));
-            self.toasts.add_toast(t);
+            return;
         }
+        let t = self.new_toast(&n.title);
+        if !text.is_empty() {
+            self.add_details(&t, Some(n.title.clone()), text);
+        }
+        self.toasts.add_toast(t);
     }
 
-    /// The reply of a request: its `detail` as a toast when it is a refusal.
+    /// The button of a toast that opens what there is to read.
+    fn add_details(&self, t: &adw::Toast, heading: Option<String>, markup: String) {
+        t.set_button_label(Some("Details"));
+        let window = self.window.downgrade();
+        t.connect_button_clicked(move |_| {
+            text_dialog(heading.as_deref(), &markup).present(window.upgrade().as_ref());
+        });
+    }
+
+    /// The reply of a request: why, when it is a refusal.
     fn report(&self, reply: &Value) -> bool {
         let ok = reply["ok"] == true;
-        if !ok {
-            self.toast(
-                reply["detail"]
-                    .as_str()
-                    .unwrap_or("the request was refused"),
-            );
+        if reply["error"] == "components_running" {
+            self.toast(STOP_FIRST);
+        } else if !ok {
+            let detail = reply["detail"].as_str();
+            self.toast(detail.unwrap_or("the request was refused"));
         }
         ok
+    }
+
+    /// Nothing is running: asked before a file to save to is chosen (the core refuses it too).
+    fn can_save(&self) -> bool {
+        let model = self.canvas.model();
+        let running = model
+            .nodes
+            .iter()
+            .any(|n| n.state.can_gracefully_shutdown());
+        if running {
+            self.toast(STOP_FIRST);
+        }
+        !running
     }
 
     // ---- actions --------------------------------------------------------------------------
@@ -1002,6 +1038,9 @@ impl Ui {
         });
         add("save-as", None, true, |ui, _| {
             glib::spawn_future_local(async move {
+                if !ui.can_save() {
+                    return;
+                }
                 if let Some(p) = ui.choose_file(true, "Save Project As").await {
                     ui.save_as(&p).await;
                 }
@@ -1016,6 +1055,9 @@ impl Ui {
         });
         add("copy-to", None, true, |ui, _| {
             glib::spawn_future_local(async move {
+                if !ui.can_save() {
+                    return;
+                }
                 if let Some(p) = ui.choose_file(true, "Copy Project To").await {
                     ui.copy_to(&p).await;
                 }
@@ -1254,7 +1296,9 @@ impl Ui {
             Some(Ok(text)) => {
                 let text = format!("{text}Project: {}", out.display());
                 let text = glib::markup_escape_text(&text);
-                let _ = self.ask(text_dialog("Kathará lab imported", &text)).await;
+                let _ = self
+                    .ask(text_dialog(Some("Kathará lab imported"), &text))
+                    .await;
             }
             Some(Err(e)) => {
                 let d = adw::AlertDialog::new(Some("The lab was not imported"), Some(&e));
@@ -1279,12 +1323,10 @@ impl Ui {
         let p = path.to_path_buf();
         let r = self
             .link
-            .with_state(move |st| marionnet_core::api::copy_to(st, &p))
+            .with_server(move |s| s.copy_to(&p).to_value())
             .await;
-        match r {
-            Some(Ok(())) => self.toast(&format!("Project copied to {}", path.display())),
-            Some(Err(e)) => self.toast(&format!("Copying the project failed: {e}")),
-            None => {}
+        if r.is_some_and(|r| self.report(&r)) {
+            self.toast(&format!("Project copied to {}", path.display()));
         }
     }
 
@@ -1303,11 +1345,14 @@ impl Ui {
         let Some(policy) = self.leave_policy().await else {
             return false;
         };
+        if policy == " --no-save" {
+            // nothing will be kept: no wait for a clean shutdown
+            let _ = self.link.request("poweroff-all").await;
+        }
         if !self.close_current(policy).await {
             return false;
         }
         let _ = self.link.with_state(|st| st.close()).await;
-        marionnet_core::host::at_exit();
         self.app.quit();
         true
     }

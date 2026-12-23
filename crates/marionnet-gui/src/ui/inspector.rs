@@ -112,7 +112,7 @@ fn load_job(s: &Server, name: &str) -> Option<Loaded> {
         specs,
         ..Loaded::default()
     };
-    let inv = s.lock().inv.clone();
+    let inv = s.installed();
     let inst = if kind == "router" {
         &inv.router
     } else {
@@ -1081,7 +1081,8 @@ impl Ui {
             .await;
     }
 
-    /// A running component takes an interface's change at its next start: now, or later?
+    /// A running (or sleeping) component takes a change of its interfaces at its next start:
+    /// now, or later?
     pub(super) async fn restart_choice(&self, name: &str) -> &'static str {
         let d = adw::AlertDialog::new(
             Some(&format!("Restart {name}?")),
@@ -1102,7 +1103,7 @@ impl Ui {
             return;
         };
         let name = l.name.clone();
-        let on = l.state == "on";
+        let running = l.state == "on" || l.state == "sleeping";
         let spec = l.specs.iter().find(|f| f.key == key).cloned();
         if let Some(e) = spec
             .as_ref()
@@ -1111,7 +1112,7 @@ impl Ui {
             self.show_refusal(&key, e);
             return;
         }
-        let needs_choice = on
+        let needs_choice = running
             && (key.starts_with("ifconfig:") || (key.starts_with("defects:") && l.kind != "cable"));
         let restart = if needs_choice {
             self.restart_choice(&name).await

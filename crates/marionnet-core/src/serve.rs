@@ -17,9 +17,15 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 const MAX_SESSIONS: usize = 8;
+
+/// The path that fits in the address of a Unix socket (`sun_path`, less its final NUL).
+const LONGEST_PATH: usize = 107;
+
+/// The socket this process serves, to be removed when it leaves.
+static SOCKET: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// The `--control-socket` of a command line (`--control-socket P` or `--control-socket=P`).
 pub fn socket_path_of(args: &[String]) -> Option<PathBuf> {
@@ -33,6 +39,22 @@ pub fn socket_path_of(args: &[String]) -> Option<PathBuf> {
         }
     }
     socket.map(PathBuf::from)
+}
+
+/// Can this path name a control socket? Asked before anything else is done, as the oracle
+/// does: who drives a session gets its refusal at once.
+pub fn check_path(path: &Path) -> Result<(), String> {
+    let length = path.as_os_str().len();
+    if !path.is_absolute() {
+        Err(format!(
+            "an absolute path is required (got {})",
+            ocaml::q(&path.display().to_string())
+        ))
+    } else if length > LONGEST_PATH {
+        Err(format!("the path is {length} bytes long, more than the {LONGEST_PATH} bytes a unix socket address (sun_path) can hold"))
+    } else {
+        Ok(())
+    }
 }
 
 fn prepare(path: &Path) -> Result<(), String> {
@@ -164,7 +186,21 @@ pub fn bind(path: &Path) -> Result<UnixListener, String> {
     let listener = UnixListener::bind(path)
         .map_err(|e| format!("cannot serve {}: bind failed: {e}", path.display()))?;
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    *socket() = Some(path.to_path_buf());
     Ok(listener)
+}
+
+fn socket() -> std::sync::MutexGuard<'static, Option<PathBuf>> {
+    SOCKET.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a process that ends by itself leaves tidy: the bridges (the `at_exit` of the two
+/// bridge hosts) and the socket file, whose absence says that the session is over.
+pub fn at_exit() {
+    crate::host::at_exit();
+    if let Some(path) = socket().take() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// A session slot, if one is free or frees itself within `grace`: a client that sends its
@@ -216,15 +252,16 @@ pub fn serve(server: Arc<Server>, listener: UnixListener) {
 /// A headless process serving `path`, in the oracle's order: options, start-up probes, the
 /// socket, the session (`prog` names the program in its error messages).
 pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
+    let refuse = |d: String| -> ! {
+        eprintln!("{prog}: --control-socket: {d}");
+        std::process::exit(1)
+    };
+    if let Err(d) = check_path(path) {
+        refuse(d);
+    }
     crate::config::set_options(crate::config::Options::from_args(args));
     startup_probes();
-    let listener = match bind(path) {
-        Ok(l) => l,
-        Err(d) => {
-            eprintln!("{prog}: --control-socket: {d}");
-            std::process::exit(1);
-        }
-    };
+    let listener = bind(path).unwrap_or_else(|d| refuse(d));
     let server = match new_server(args) {
         Ok(s) => s,
         Err(e) => {
@@ -236,14 +273,13 @@ pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
     std::process::exit(0)
 }
 
-/// `quit`: close the project (its components are powered off), give back what the close did
-/// not (the `at_exit` of the two bridge hosts), and leave.
+/// `quit`: close the project (its components are powered off) and leave.
 pub fn quit(server: &Server) -> ! {
     {
         let mut st = server.lock();
         st.close();
     }
-    crate::host::at_exit();
+    at_exit();
     std::process::exit(0)
 }
 
@@ -251,6 +287,16 @@ pub fn quit(server: &Server) -> ! {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_control_socket_has_an_absolute_path_that_fits_its_address() {
+        let of = |n: usize| PathBuf::from(format!("/{}", "s".repeat(n - 1)));
+        assert_eq!(check_path(&of(107)), Ok(()));
+        let e = check_path(&of(108)).unwrap_err();
+        assert!(e.contains("108 bytes long, more than the 107 bytes"), "{e}");
+        let e = check_path(Path::new("here.sock")).unwrap_err();
+        assert_eq!(e, "an absolute path is required (got \"here.sock\")");
+    }
 
     #[test]
     fn a_slot_given_back_soon_is_waited_for_a_ninth_session_is_refused() {

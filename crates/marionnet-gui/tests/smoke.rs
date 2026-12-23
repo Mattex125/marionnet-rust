@@ -10,8 +10,9 @@
 use adw::prelude::*;
 use gtk::glib;
 use marionnet_core::control::Server;
+use marionnet_core::events::Event;
 use marionnet_core::inventory::{Filesystem, Inventory};
-use marionnet_core::model::Kind;
+use marionnet_core::model::{DevState, Kind};
 use marionnet_core::project::State;
 use marionnet_gui::link::CoreLink;
 use marionnet_gui::ui::Ui;
@@ -58,6 +59,154 @@ fn project_with_a_machine(file: &Path) {
     st.net.new_node(Kind::Switch, "s1", None).unwrap();
     st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));
     st.close();
+}
+
+/// The screen, in `$MRN_SMOKE_SHOTS/<what>.png`, for somebody to look at.
+async fn shot(what: &str) {
+    if let Ok(dir) = std::env::var("MRN_SMOKE_SHOTS") {
+        glib::timeout_future(Duration::from_millis(900)).await;
+        let _ = std::process::Command::new("import")
+            .args(["-window", "root", &format!("{dir}/{what}.png")])
+            .status();
+    }
+}
+
+fn have(program: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).any(|d| d.join(program).is_file())
+}
+
+/// The first widget under `w` (itself included) that `is` says.
+fn find(w: &gtk::Widget, is: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+    if is(w) {
+        return Some(w.clone());
+    }
+    let children = std::iter::successors(w.first_child(), |c| c.next_sibling());
+    children.into_iter().find_map(|c| find(&c, is))
+}
+
+fn says(w: &gtk::Widget, text: &str) -> bool {
+    let label = w.downcast_ref::<gtk::Label>();
+    label.is_some_and(|l| l.is_mapped() && l.text().contains(text))
+}
+
+/// The button of the toast on the screen that says `text`.
+fn button_of_toast(ui: &Ui, text: &str) -> Option<gtk::Button> {
+    let toast = find(ui.window.upcast_ref(), &|w| {
+        w.type_().name() == "AdwToastWidget" && find(w, &|l| says(l, text)).is_some()
+    })?;
+    let button = |w: &gtk::Widget| {
+        let b = w.downcast_ref::<gtk::Button>();
+        b.is_some_and(|b| b.is_mapped() && b.label().as_deref() == Some("Details"))
+    };
+    find(&toast, &button)?.downcast().ok()
+}
+
+/// What the window does about a running component.
+async fn while_running(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
+    let r = ui.link.request("start s1").await;
+    if r["ok"] != true {
+        return Err(format!("start: {r}"));
+    }
+    let running = |yes: bool| {
+        let model = ui.canvas.model();
+        let node = model.node("s1");
+        node.is_some_and(|n| n.state.can_gracefully_shutdown() == yes)
+    };
+    until("s1 on", || running(true)).await?;
+    not_saved(ui, file).await?;
+
+    // a change that waits for the next start: "Restart Now" is a restart (off at once, on again
+    // a few seconds later)
+    ui.canvas.select(&["s1"]);
+    until("the inspector of s1", || ui.inspector_ready("s1")).await?;
+    for (answer, loss) in [("later", "5"), ("restart", "6")] {
+        let events = ui.link.events();
+        ui.set_answer(Some(answer));
+        ui.inspector_edit("defects:port1:inward:loss", loss).await;
+        ui.set_answer(None);
+        let went_off = std::cell::Cell::new(false);
+        let was_off = || {
+            while let Ok(e) = events.try_recv() {
+                if matches!(e, Event::NodeState { name, state: DevState::Off } if name == "s1") {
+                    went_off.set(true);
+                }
+            }
+            went_off.get()
+        };
+        if answer == "restart" {
+            until("s1 off, to restart", was_off).await?;
+            until("s1 on again", || running(true)).await?;
+        } else {
+            glib::timeout_future(Duration::from_secs(1)).await;
+            if was_off() {
+                return Err("s1 was restarted, and \"Later\" was chosen".into());
+            }
+        }
+        let r = ui.link.request("defects s1").await;
+        if !r.to_string().contains(&format!("\"Loss %\":\"{loss}\"")) {
+            return Err(format!("{answer}: the loss is not {loss}: {r}"));
+        }
+    }
+
+    let _ = ui.link.request("poweroff s1").await;
+    until("s1 off", || running(false)).await
+}
+
+/// Nothing is saved, nor copied elsewhere, and the window says what to do; before a file is
+/// chosen too.
+async fn not_saved(ui: &Ui, file: &Path) -> Result<(), String> {
+    for (action, file) in [
+        ("win.save", None),
+        ("win.save-as", None),
+        ("win.save-as-at", Some(file)),
+        ("win.copy-to", None),
+        ("win.copy-to-at", Some(file)),
+    ] {
+        let before = ui.toasts_shown().len();
+        activate(ui, action, file);
+        until("a refusal", || ui.toasts_shown().len() > before).await?;
+        let told = ui.toasts_shown().pop().unwrap_or_default();
+        if !told.starts_with("Stop the running components") {
+            return Err(format!("{action} while s1 runs: {told}"));
+        }
+        if file.is_some_and(Path::exists) || ui.project().saved {
+            return Err(format!("{action} wrote the project while s1 runs"));
+        }
+    }
+    Ok(())
+}
+
+/// The file cannot be written: why is more than a toast shows, and its button opens it all.
+async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
+    activate(ui, "win.save-as-at", Some(file));
+    let why = format!("{} cannot be written", file.display());
+    let start: String = why.chars().take(30).collect();
+    until("the refusal and its button", || {
+        button_of_toast(ui, &start).is_some()
+    })
+    .await?;
+    shot("refusal").await;
+    if let Some(b) = button_of_toast(ui, &start) {
+        b.emit_clicked();
+    }
+    until("the whole refusal", || {
+        let dialog = ui.window.visible_dialog();
+        dialog.is_some_and(|d| find(d.upcast_ref(), &|l| says(l, &why)).is_some())
+    })
+    .await?;
+    shot("refusal-whole").await;
+    if ui.project().saved {
+        return Err("a project that could not be written is shown as saved".into());
+    }
+    until("the dialog closed", || match ui.window.visible_dialog() {
+        Some(d) => {
+            d.close();
+            false
+        }
+        None => true,
+    })
+    .await
 }
 
 async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
@@ -157,12 +306,7 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
         names(&ui) == ["s1"]
     })
     .await?;
-    if let Ok(out) = std::env::var("MRN_SMOKE_SHOT") {
-        glib::timeout_future(Duration::from_millis(900)).await;
-        let _ = std::process::Command::new("import")
-            .args(["-window", "root", &out])
-            .status();
-    }
+    shot("lost").await;
     // (libadwaita 1.5 ignores a close while the dialog is still appearing)
     until("the dialog closed", || match ui.window.visible_dialog() {
         Some(d) => {
@@ -203,6 +347,13 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
     if ui.project().file.as_deref() != Some(&p2) || names(&ui).len() != 2 {
         return Err("cancel did not keep the project".into());
     }
+
+    if have("vde_switch") {
+        while_running(&ui, &dir.join("four.mar")).await?;
+    } else {
+        eprintln!("smoke: no vde_switch here: nothing can run, and that part is left out");
+    }
+    not_saved_and_why(&ui, &dir.join("no/such/folder/five.mar")).await?;
 
     // the application's dialogs build and show
     let app = ui.window.application().ok_or("no application")?;

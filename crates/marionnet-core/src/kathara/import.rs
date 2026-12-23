@@ -215,7 +215,13 @@ fn guest_for(image: &str, inv: &Inventory, opts: &Options) -> Option<Guest> {
     let full = images::full_reference(image.split('@').next().unwrap_or(image));
     let repository = images::repository(&full);
     let name = images::short_name(repository);
-    if let Some((_, e)) = opts.images.iter().find(|(i, _)| *i == name) {
+    // short or whole ("docker.io/..."), and with a version for that one alone
+    let named = |entry: &str| {
+        let theirs = images::full_reference(entry);
+        let any_version = images::repository(entry) == entry;
+        theirs == full || any_version && images::repository(&theirs) == repository
+    };
+    if let Some((_, e)) = opts.images.iter().find(|(i, _)| named(i)) {
         return m.exists(e).then(|| Guest::For(e.clone()));
     }
     let (containers, filesystems): (Vec<_>, Vec<_>) = m
@@ -1102,14 +1108,21 @@ mod tests {
         assert_eq!(found("kathara/core", &inv), stands("kathara-base"));
         assert_eq!(found("kathara/bind:9.11.5", &inv), stands("kathara-base"));
         assert_eq!(found("debian:13", &inv), None);
-        let mine = Options {
-            images: vec![("kathara/core".into(), "kathara-frr".into())],
-            ..Default::default()
+        let mine = |entry: &str, image: &str| {
+            let opts = Options {
+                images: vec![(entry.into(), "kathara-frr".into())],
+                ..Default::default()
+            };
+            guest_for(image, &inv, &opts) == stands("kathara-frr")
         };
-        assert_eq!(
-            guest_for("kathara/core", &inv, &mine),
-            stands("kathara-frr")
-        );
+        for entry in ["kathara/core", "docker.io/kathara/core"] {
+            for image in ["kathara/core", "kathara/core:2", "docker.io/kathara/core"] {
+                assert!(mine(entry, image), "{entry} for {image}");
+            }
+        }
+        assert!(mine("kathara/core:2", "docker.io/kathara/core:2"));
+        assert!(!mine("kathara/core:2", "kathara/core"));
+        assert!(!mine("ghcr.io/kathara/core", "kathara/core"));
     }
 
     #[test]

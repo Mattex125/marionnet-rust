@@ -40,15 +40,17 @@ pub enum Version {
 /// The name of the root directory of an archive, derived from its file name as the oracle
 /// does: basename, last extension removed, then every run of characters outside
 /// `[a-zA-Z0-9]` replaced by one `_` (measured: `My Lab (v1).é.mar` → `My_Lab_v1_`,
-/// `dots.in.name.mar` → `dots_in_name`, `a__b` → `a_b`).
+/// `dots.in.name.mar` → `dots_in_name`, `a__b` → `a_b`). But for `tmp`, which [`create`] would
+/// leave out: the oracle loses a project of that name.
 pub fn root_basename_of(filename: &Path) -> String {
     let base = filename
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     let name = match base.rfind('.') {
-        Some(i) => base[..i].to_string(),
-        None => base,
+        // (`.mar` has no extension: it is all name)
+        Some(i) if base[..i].contains(|c| c != '.') => base[..i].to_string(),
+        _ => base,
     };
     let mut out = String::with_capacity(name.len());
     let mut in_run = false;
@@ -60,6 +62,9 @@ pub fn root_basename_of(filename: &Path) -> String {
             out.push('_');
             in_run = true;
         }
+    }
+    if out == "tmp" {
+        out.push('_');
     }
     out
 }
@@ -321,23 +326,49 @@ impl Documents {
     }
 }
 
-fn run_tar(args: &[String]) -> Result<()> {
+/// `tar`, and what it complains of when it fails.
+fn tar(args: &[String]) -> std::result::Result<(), String> {
     let st = Command::new("tar")
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
-        .map_err(|e| Error(format!("tar: {e}")))?;
+        .map_err(|e| format!("tar: {e}"))?;
     if st.status.success() {
         Ok(())
     } else {
-        fail(format!(
-            "`tar {}` failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&st.stderr).trim()
-        ))
+        Err(String::from_utf8_lossy(&st.stderr).trim().to_string())
     }
+}
+
+fn run_tar(args: &[String]) -> Result<()> {
+    tar(args).map_err(|e| Error(format!("`tar {}` failed: {e}", args.join(" "))))
+}
+
+/// A project just unpacked in `working_dir` is made of files and folders of its own, down to
+/// the folder each machine shares. A link there would be followed: a machine of a project that
+/// someone else made would share a folder of this computer, and a save would write over a file
+/// of it; a pipe would be read for ever. Below, what a guest's root left is the guest's
+/// (`uml::guest_file`).
+pub fn only_its_own(working_dir: &Path) -> Result<()> {
+    fn look(dir: &Path, depth: u32) -> Result<()> {
+        for e in fs::read_dir(dir).map_err(|e| io_error(dir, e))?.flatten() {
+            let p = e.path();
+            let t = e.file_type().map_err(|e| io_error(&p, e))?;
+            if t.is_dir() && depth > 0 {
+                look(&p, depth - 1)?;
+            } else if !t.is_dir() && !t.is_file() {
+                return fail(
+                    "The project has a link, or a special file, in the place of a file or a folder \
+                     of its own. Marionnet never makes one, and it could lead to other files of \
+                     this computer.",
+                );
+            }
+        }
+        Ok(())
+    }
+    look(working_dir, 2)
 }
 
 /// Unpack `archive` into `working_dir` and return the root directory's name, refusing an
@@ -349,6 +380,7 @@ pub fn extract(archive: &Path, working_dir: &Path) -> Result<String> {
         "-C".into(),
         working_dir.display().to_string(),
     ])?;
+    only_its_own(working_dir)?;
     let entries: Vec<String> = fs::read_dir(working_dir)
         .map_err(|e| io_error(working_dir, e))?
         .flatten()
@@ -370,13 +402,15 @@ pub fn extract(archive: &Path, working_dir: &Path) -> Result<String> {
 }
 
 /// (Re)write `archive` from `<working_dir>/<root>`, leaving out `tmp` and the given disk
-/// states of `states/` (those the history does not keep).
+/// states of `states/` (those the history does not keep). `Some`: it is whole, but for some
+/// files that could not be read, with `tar`'s words. When it cannot be written (a full disk, a
+/// quota, a folder that is not there), what it was before the save is what it is.
 pub fn create(
     archive: &Path,
     working_dir: &Path,
     root: &str,
     excluded_states: &[String],
-) -> Result<()> {
+) -> Result<Option<String>> {
     let mut args = vec![
         "-cSvzf".to_string(),
         archive.display().to_string(),
@@ -390,7 +424,59 @@ pub fn create(
         args.push(format!("states/{s}"));
     }
     args.push(root.to_string());
-    run_tar(&args)
+    let write = || match tar(&args) {
+        Ok(()) => Ok(None),
+        // (a truncated archive cannot be listed to its end)
+        Err(e) if tar(&["-tzf".into(), archive.display().to_string()]).is_ok() => Ok(Some(e)),
+        // the first line is the cause, the others its consequences (and the archive is known)
+        Err(e) => {
+            let cause = e.lines().next().unwrap_or("tar failed");
+            let of_the_archive = format!(": {}: ", archive.display());
+            let why = cause.split_once(&of_the_archive).map(|(_, why)| why);
+            Err(why.unwrap_or(cause).to_string())
+        }
+    };
+    // the file itself, where the name is a link to it
+    let file = fs::canonicalize(archive).unwrap_or_else(|_| archive.to_path_buf());
+    let written = if file.is_file() {
+        write_beside(&file, write).or_else(|e| write_over(&file, working_dir, write, e))
+    } else if file.exists() {
+        write()
+    } else {
+        write().inspect_err(|_| drop(fs::remove_file(&file)))
+    };
+    written.map_err(|e| Error(format!("{} cannot be written ({e})", archive.display())))
+}
+
+/// An archive written: `tar`'s words on what it left out, or why it is not there.
+type Written = std::result::Result<Option<String>, String>;
+
+/// Write `file` anew; what it was waits beside it, and comes back if that fails.
+fn write_beside(file: &Path, write: impl Fn() -> Written) -> Written {
+    let mut aside = file.to_path_buf().into_os_string();
+    aside.push(format!(".before-{}", std::process::id()));
+    let mode = fs::metadata(file).map(|m| m.permissions());
+    fs::rename(file, &aside).map_err(|e| e.to_string())?;
+    let written = write();
+    if written.is_ok() {
+        let _ = mode.and_then(|m| fs::set_permissions(file, m));
+        let _ = fs::remove_file(&aside);
+    } else {
+        let _ = fs::rename(&aside, file);
+    }
+    written
+}
+
+/// The same without room for the two of them there (`why`: a full disk, a quota): what the
+/// file was waits in the project's temporary folder.
+fn write_over(file: &Path, dir: &Path, write: impl Fn() -> Written, why: String) -> Written {
+    let copy = dir.join("previous.mar");
+    let written = match fs::copy(file, &copy) {
+        Ok(_) => write().inspect_err(|_| drop(fs::copy(&copy, file))),
+        Err(_) => Err(why),
+    };
+    let _ = fs::remove_file(&copy);
+    written
 }
 
 #[cfg(test)]
@@ -407,6 +493,9 @@ mod tests {
             ("dots.in.name.mar", "dots_in_name"),
             ("noext", "noext"),
             ("a__b-c.mar", "a_b_c"),
+            (".mar", "_mar"),
+            ("a..mar", "a_"),
+            ("tmp.mar", "tmp_"),
         ] {
             assert_eq!(root_basename_of(Path::new(f)), r, "{f}");
         }

@@ -22,8 +22,10 @@ use crate::sim::{self, Defects, Process, Spawner};
 use crate::treeview::{Row, Treeview};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The session state, shared by the control threads, the task runner and the death monitor.
 pub type Shared = std::sync::Arc<std::sync::Mutex<State>>;
@@ -43,6 +45,54 @@ pub fn task(f: impl FnOnce(&mut State) + Send + 'static) -> Task {
         let mut st = lock(sh);
         f(&mut st)
     })
+}
+
+/// The way to the task runner, which runs one task at a time, in order (the oracle's
+/// `Task_runner`).
+#[derive(Clone)]
+pub struct Runner {
+    tx: Sender<Task>,
+    /// The tasks given and not finished.
+    pending: Arc<AtomicUsize>,
+}
+
+/// The other end: the runner's thread.
+pub struct Tasks {
+    rx: Receiver<Task>,
+    pending: Arc<AtomicUsize>,
+}
+
+impl Runner {
+    pub fn new() -> (Runner, Tasks) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let pending = Arc::<AtomicUsize>::default();
+        let tasks = Tasks {
+            rx,
+            pending: pending.clone(),
+        };
+        (Runner { tx, pending }, tasks)
+    }
+
+    fn give(&self, t: Task) {
+        self.pending.fetch_add(1, Ordering::SeqCst);
+        if self.tx.send(t).is_err() {
+            self.pending.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.pending.load(Ordering::SeqCst) == 0
+    }
+}
+
+impl Tasks {
+    /// A task that fails does not take the next ones with it, nor leave anyone waiting for it.
+    pub fn run(self, sh: &Shared) {
+        while let Ok(t) = self.rx.recv() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t(sh)));
+            self.pending.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 /// The task of `start` (and of `start-all`, `history-start`, the start half of `restart`).
@@ -74,33 +124,57 @@ pub fn start_unlocked(sh: &Shared, name: &str) {
         crate::vm::begin_spawn(&mut st, name)
     };
     let Some((mut uml, sp)) = begun else { return };
-    let _ = uml.spawn(&sp);
+    let spawned = uml.spawn(&sp);
+    let kernel = file_name_of(&uml.kernel.display().to_string());
     let mut st = lock(sh);
-    if crate::vm::finish_spawn(&mut st, name, uml) {
-        if let Some(i) = st.net.node_index(name) {
-            st.net.nodes[i].state = DevState::On;
-            st.net.nodes[i].ever_started = true;
+    if !crate::vm::finish_spawn(&mut st, name, uml) {
+        return;
+    }
+    if let Some(i) = st.net.node_index(name) {
+        st.net.nodes[i].state = DevState::On;
+        st.net.nodes[i].ever_started = true;
+    }
+    // a guest that ended at once did so while its device was not there yet, and the death
+    // monitor found nobody to tell
+    match spawned {
+        Ok(p) if !p.is_alive() => on_death(&mut st, p.pid),
+        Ok(_) => {}
+        Err(e) => {
+            let what = format!("could not be started ({e})");
+            unexpected_end(&mut st, name, &kernel, &what)
         }
     }
 }
 
-/// The task of `stop` / `poweroff` (and of `shutdown-all`, `poweroff-all`).
+/// The task of `stop` / `poweroff`. A guest told to shut down is seen `on` for a while.
 pub fn stop_task(name: &str, graceful: bool) -> Task {
     let name = name.to_string();
+    Box::new(move |sh: &Shared| stop_unlocked(sh, &name, graceful, crate::vm::STOP_MIN))
+}
+
+/// The task of `shutdown-all` / `poweroff-all`: all of them at once, as the oracle
+/// (`schedule_parallel`). A guest told to shut down is seen `on` for `at_least` that long.
+pub fn stop_all_task(names: Vec<String>, graceful: bool, at_least: Duration) -> Task {
     Box::new(move |sh: &Shared| {
-        let guest = {
-            let st = lock(sh);
-            st.net
-                .node_index(&name)
-                .map(|i| st.net.nodes[i].kind.is_vm())
-                .unwrap_or(false)
-        };
-        if guest {
-            crate::vm::shutdown_unlocked(sh, &name, graceful);
-        } else {
-            shutdown_node(&mut lock(sh), &name);
-        }
+        std::thread::scope(|s| {
+            for name in &names {
+                s.spawn(move || stop_unlocked(sh, name, graceful, at_least));
+            }
+        });
     })
+}
+
+fn stop_unlocked(sh: &Shared, name: &str, graceful: bool, at_least: Duration) {
+    let guest = {
+        let st = lock(sh);
+        let i = st.net.node_index(name);
+        i.is_some_and(|i| st.net.nodes[i].kind.is_vm())
+    };
+    if guest {
+        crate::vm::shutdown_unlocked(sh, name, graceful, at_least);
+    } else {
+        shutdown_node(&mut lock(sh), name);
+    }
 }
 
 #[derive(Default)]
@@ -126,7 +200,7 @@ pub struct SimState {
     pub blinker: sim::Blinker,
     pub nodes: HashMap<String, NodeDevice>,
     pub cables: HashMap<String, Process>,
-    pub runner: Sender<Task>,
+    pub runner: Runner,
 }
 
 /// The kinds whose simulation is ported: all of them.
@@ -739,21 +813,10 @@ pub fn destroy_everything(st: &mut State) {
     }
 }
 
-/// Enqueue a task on the runner (the oracle's task runner: one task at a time, in order).
+/// Enqueue a task on the runner.
 pub fn enqueue(st: &State, t: Task) {
     if let Some(s) = &st.sim {
-        let _ = s.runner.send(t);
-    }
-}
-
-/// Enqueue after a delay (the 7 s of a graceful restart).
-pub fn enqueue_after(st: &State, seconds: f64, t: Task) {
-    if let Some(s) = &st.sim {
-        let tx = s.runner.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
-            let _ = tx.send(t);
-        });
+        s.runner.give(t);
     }
 }
 
@@ -765,7 +828,7 @@ pub fn gracefully_restart(st: &State, name: &str) {
     enqueue(
         st,
         Box::new(move |sh: &Shared| {
-            std::thread::sleep(std::time::Duration::from_secs(7));
+            std::thread::sleep(Duration::from_secs(7));
             start_unlocked(sh, &b);
         }),
     );
@@ -800,19 +863,28 @@ pub fn on_death(st: &mut State, pid: u32) {
             .map(|p| (name.clone(), p.program.clone()))
     });
     let Some((name, program)) = owner else { return };
+    let process = format!("{} with pid {pid}", file_name_of(&program));
+    unexpected_end(st, &name, &process, "died unexpectedly");
+}
+
+fn file_name_of(program: &str) -> String {
+    program.rsplit('/').next().unwrap_or(program).to_string()
+}
+
+/// A process that `name` needs is not there any more: stop the component, and say it.
+fn unexpected_end(st: &mut State, name: &str, process: &str, what: &str) {
     let kind = st
         .net
-        .node_index(&name)
+        .node_index(name)
         .map(|i| st.net.nodes[i].kind)
         .unwrap_or(Kind::Switch);
     // a container machine says why (a UML kernel has only its console)
-    let reason = crate::container::error_of(&st.net.working_dir, &name)
+    let reason = crate::container::error_of(&st.net.working_dir, name)
         .map(|r| format!(" The reason: {r}."))
         .unwrap_or_default();
-    destroy_node(st, &name);
-    let base = program.rsplit('/').next().unwrap_or(&program).to_string();
+    destroy_node(st, name);
     let body = format!(
-        "The process {base} with pid {pid} allowing the simulation of {} {name} died unexpectedly. It was necessary to stop \"{name}\" to maintain a consistent state.{reason}",
+        "The process {process} allowing the simulation of {} {name} {what}. It was necessary to stop \"{name}\" to maintain a consistent state.{reason}",
         device_type(kind)
     );
     st.notes
@@ -826,4 +898,52 @@ pub fn management_socket(st: &State, name: &str) -> Option<PathBuf> {
         return None;
     }
     st.sim.as_ref()?.nodes.get(name)?.mgmt_socket.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn whoever_waits_for_the_tasks_waits_for_all_of_them_and_never_forever() {
+        let inventory = Arc::new(crate::inventory::Inventory::default());
+        let sh: Shared = Arc::new(Mutex::new(State::new(inventory)));
+        let (runner, tasks) = Runner::new();
+        assert!(runner.is_idle());
+        let done = Arc::<Mutex<Vec<&str>>>::default();
+        let note = |what: &'static str| {
+            let done = done.clone();
+            Box::new(move |_: &Shared| {
+                std::thread::sleep(Duration::from_millis(50));
+                done.lock().unwrap().push(what);
+            })
+        };
+        runner.give(note("the first"));
+        // a defect, with the session locked
+        runner.give(task(|_| {
+            panic!("a task that fails (it is part of this test)")
+        }));
+        runner.give(note("the last"));
+        assert!(!runner.is_idle());
+
+        let of_the_session = sh.clone();
+        let thread = std::thread::spawn(move || tasks.run(&of_the_session));
+        let t0 = std::time::Instant::now();
+        while !runner.is_idle() {
+            assert!(t0.elapsed() < Duration::from_secs(20), "waiting forever");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(*done.lock().unwrap(), ["the first", "the last"]);
+        assert!(!lock(&sh).active(), "the session can still be used");
+
+        // the program is ending, and nobody does the tasks any more
+        let (ended, tasks) = Runner::new();
+        drop(tasks);
+        ended.give(note("given to nobody"));
+        assert!(ended.is_idle());
+        drop(runner);
+        thread.join().unwrap();
+        assert_eq!(done.lock().unwrap().len(), 2);
+    }
 }

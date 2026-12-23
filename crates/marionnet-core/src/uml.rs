@@ -12,7 +12,7 @@
 use crate::ocaml::Rng;
 use crate::sim::{Process, Spawner};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -525,7 +525,7 @@ impl Uml {
     }
 
     /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel.
-    pub fn spawn(&mut self, sp: &Spawner) -> std::io::Result<()> {
+    pub fn spawn(&mut self, sp: &Spawner) -> std::io::Result<Process> {
         if let Some((src, dst)) = &self.cow_copy {
             system(&format!(
                 "cp --sparse=always {} {}",
@@ -571,8 +571,8 @@ impl Uml {
         {
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.process = Some(p);
-        Ok(())
+        self.process = Some(p.clone());
+        Ok(p)
     }
 
     /// What follows `xterm … -e` for a terminal on a daemon of the guest (Quagga's).
@@ -687,42 +687,87 @@ impl Uml {
     }
 }
 
+/// A file of a guest's hostfs directory, to be read. The guest's root can put there what it
+/// likes, and a link would be followed on this side: only a file of its own will do, not a link
+/// to one of this computer, nor a pipe (whose reader would wait for ever).
+pub(crate) fn guest_file(path: &Path) -> Option<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()
+        .filter(|f| f.metadata().is_ok_and(|m| m.is_file()))
+}
+
+/// A new file there, with its content, in the place of what the guest had: never through a
+/// link that its root left, or puts back meanwhile (a file of this computer would be written
+/// over).
+pub(crate) fn new_guest_file(
+    path: &Path,
+    content: impl AsRef<[u8]>,
+    mode: u32,
+) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(path);
+    let new = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path);
+    new?.write_all(content.as_ref())
+}
+
+/// Give this user back what a guest's root took away: without its permissions, a hostfs could
+/// be neither written for the next boot, nor archived with the project, nor removed. `false`:
+/// something there belongs to someone else.
+pub(crate) fn reopen(path: &Path) -> bool {
+    let Ok(m) = path.symlink_metadata() else {
+        return true;
+    };
+    let mut mine = m.uid() == unsafe { libc::geteuid() };
+    let (mode, needed) = (m.mode() & 0o7777, if m.is_dir() { 0o700 } else { 0o400 });
+    if mine && !m.is_symlink() && mode & needed != needed {
+        let _ = std::fs::set_permissions(path, PermissionsExt::from_mode(mode | needed));
+    }
+    if m.is_dir() {
+        for e in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            mine &= reopen(&e.path());
+        }
+    }
+    mine
+}
+
 /// The hostfs directory of a guest, written when its device is created.
 fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
     let h = &g.hostfs;
     let _ = std::fs::create_dir_all(h);
-    // new files at every boot: the guest's root writes here too, and may have left a link to
-    // a file of this computer in the place of one
-    let new_file = |name: &std::ffi::OsStr| {
-        let p = h.join(name);
-        let _ = std::fs::remove_file(&p);
-        p
+    reopen(h);
+    let write = |name: &std::ffi::OsStr, content: &[u8], mode: u32| {
+        let _ = new_guest_file(&h.join(name), content, mode);
     };
-    let write = |name: &str, content: &[u8]| {
-        let _ = std::fs::write(new_file(name.as_ref()), content);
-    };
-    if let Some(r) = &g.relay_script {
-        if let Some(b) = r.file_name() {
-            let _ = std::fs::copy(r, new_file(b));
+    if let Some((r, name)) = g
+        .relay_script
+        .as_ref()
+        .and_then(|r| Some((r, r.file_name()?)))
+    {
+        if let (Ok(b), Ok(m)) = (std::fs::read(r), std::fs::metadata(r)) {
+            write(name, &b, m.mode() & 0o777);
         }
     }
     let rc = g
         .rcfile_content
         .clone()
         .unwrap_or_else(|| "# Nothing to do this time\n".into());
-    write("marionnet-relay.rcfile", &crate::ocaml::bytes_of_str(&rc));
-    for (b, c) in [
-        ("marionnet-relay.00-journal", RELAY_00),
-        ("marionnet-relay.zz-journal", RELAY_ZZ),
-        ("marionnet-report", REPORT),
-        ("marionnet-watch", WATCH),
+    let deadline = format!("{GUEST_REPORT_DEADLINE}\n");
+    for (name, content) in [
+        ("marionnet-relay.rcfile", &*crate::ocaml::bytes_of_str(&rc)),
+        ("marionnet-relay.00-journal", RELAY_00.as_bytes()),
+        ("marionnet-relay.zz-journal", RELAY_ZZ.as_bytes()),
+        ("marionnet-report", REPORT.as_bytes()),
+        ("marionnet-watch", WATCH.as_bytes()),
+        ("report_deadline", deadline.as_bytes()),
     ] {
-        write(b, c.as_bytes());
+        write(name.as_ref(), content, 0o666);
     }
-    write(
-        "report_deadline",
-        format!("{GUEST_REPORT_DEADLINE}\n").as_bytes(),
-    );
     let mut bp = vec![("x11_display_number".to_string(), guest_display_dot_screen())];
     bp.push(("ethernet_interfaces_no".into(), g.ifaces.len().to_string()));
     for (i, f) in g.ifaces.iter().enumerate() {
@@ -739,15 +784,8 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
         bp.push(("host_display_ip".into(), "172.23.0.254".into()));
     }
     let text: String = bp.iter().map(|(k, v)| format!("{k}='{v}'\n")).collect();
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o777)
-        .open(new_file("boot_parameters".as_ref()))
-    {
-        let _ = f.write_all(&crate::ocaml::bytes_of_str(&text));
-    }
+    let text = crate::ocaml::bytes_of_str(&text);
+    write("boot_parameters".as_ref(), &text, 0o777);
 }
 
 // ---- processes ---------------------------------------------------------------------------
@@ -916,6 +954,51 @@ pub fn mconsole_retry(umid: &str, cmd: &str, tries: u32, delay: f64, timeout: f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_of_the_guest_itself_is_read_or_written() {
+        let d = tempfile::tempdir().unwrap();
+        let [file, link, pipe] = ["f", "l", "p"].map(|n| d.path().join(n));
+        std::fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let name = std::ffi::CString::new(pipe.display().to_string()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(guest_file(&file).is_some());
+        for no in [&link, &pipe, &d.path().join("absent")] {
+            assert!(guest_file(no).is_none(), "{}", no.display());
+        }
+        new_guest_file(&link, "y", 0o666).unwrap();
+        let read = |p| std::fs::read_to_string(p).unwrap();
+        assert_eq!((read(&file), read(&link)), ("x".into(), "y".into()));
+    }
+
+    #[test]
+    fn a_guest_s_folder_that_its_root_closed_is_written_again() {
+        let d = tempfile::tempdir().unwrap();
+        let theirs = d.path().join("theirs");
+        std::fs::write(&theirs, "x").unwrap();
+        let hostfs = d.path().join("m1");
+        let secret = hostfs.join("a/b/secret");
+        std::fs::create_dir_all(secret.parent().unwrap()).unwrap();
+        std::fs::write(&secret, "s").unwrap();
+        std::os::unix::fs::symlink(&theirs, hostfs.join("boot_parameters")).unwrap();
+        let mode = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, PermissionsExt::from_mode(m)).unwrap();
+        };
+        mode(&theirs, 0o444);
+        mode(&secret, 0);
+        mode(secret.parent().unwrap(), 0);
+        mode(&hostfs, 0o555);
+        assert!(reopen(&hostfs));
+        // what the link leads to is left as it is
+        let of = |p: &Path| p.metadata().unwrap().mode() & 0o777;
+        assert_eq!(
+            (of(&hostfs), of(&secret), of(&theirs)),
+            (0o755, 0o400, 0o444)
+        );
+        new_guest_file(&hostfs.join("boot_parameters"), "y", 0o777).unwrap();
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "x");
+    }
 
     #[test]
     fn ip42_is_the_oracles_then_scales() {
