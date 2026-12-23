@@ -32,7 +32,7 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -217,24 +217,61 @@ const NO_PODMAN: &str = "podman is not installed: it is what runs the machines o
 
 /// `podman ARGS`: its output, or the reason it gives.
 pub(crate) fn podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, String> {
-    let out = Command::new("podman")
+    let out = run_podman(args)?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Err(reason(&out))
+    }
+}
+
+/// `podman ARGS`, however it ends.
+fn run_podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<Output, String> {
+    Command::new("podman")
         .args(args)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => NO_PODMAN.to_string(),
             _ => format!("podman: {e}"),
-        })?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
-    }
+        })
+}
+
+/// What Podman complains of, in its own words: `Error: …`, or an error in the lines of its log
+/// (`time="…" level=error msg="…"`), whose warnings say nothing of the outcome.
+fn complaint(stderr: &str) -> Option<String> {
+    let lines = || stderr.lines().map(str::trim);
+    let logged = |l: &str| {
+        let (_, text) = l.split_once(" level=error msg=")?;
+        let quoted = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+        Some(quoted.map_or(text.into(), |t| t.replace("\\\"", "\"")))
+    };
+    lines()
+        .find_map(|l| l.strip_prefix("Error: ").map(str::to_string))
+        .or_else(|| lines().rev().find_map(logged))
+}
+
+/// Why it failed: what it complains of, or else its last word.
+fn reason(out: &Output) -> String {
     let err = String::from_utf8_lossy(&out.stderr);
-    let lines = || err.lines().map(str::trim).filter(|l| !l.is_empty());
-    Err(lines()
-        .find_map(|l| l.strip_prefix("Error: "))
-        .or(lines().next_back())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("podman: {}", out.status)))
+    complaint(&err)
+        .or_else(|| {
+            let mut said = err.lines().map(str::trim).filter(|l| !l.is_empty());
+            said.next_back().map(str::to_string)
+        })
+        .unwrap_or_else(|| format!("podman: {}", out.status))
+}
+
+/// Is the image on this computer? Podman's own troubles are not a no, even if it ends in the
+/// same way when it has some.
+pub(crate) fn has_image(reference: &str) -> Result<bool, String> {
+    let out = run_podman(&["image", "exists", reference])?;
+    let trouble = complaint(&String::from_utf8_lossy(&out.stderr));
+    match (out.status.code(), trouble) {
+        (Some(0), _) => Ok(true),
+        (Some(1), None) => Ok(false),
+        _ => Err(reason(&out)),
+    }
 }
 
 /// The time zone of a machine, for Podman: the one asked for, else this computer's. None (the
@@ -592,14 +629,14 @@ impl Machine {
         podman(&args).map_err(|e| {
             if e == NO_PODMAN {
                 e
-            } else if super::images::is_here(&self.image) {
-                format!("Podman cannot create the machine: {e}")
-            } else {
+            } else if has_image(&self.image) == Ok(false) {
                 format!(
                     "the image {0} is not on this computer: `marionnet images fetch {0}` \
                      downloads it",
                     super::images::short_name(&self.image)
                 )
+            } else {
+                format!("Podman cannot create the machine: {e}")
             }
         })?;
         let field = "{{.GraphDriver.Data.UpperDir}}";
@@ -1201,6 +1238,26 @@ mod tests {
         std::fs::write(root.join("etc/localtime"), "TZif").unwrap();
         assert_eq!(time_zone(None, root), Some("local"));
         assert_eq!(time_zone(Some("Mars/Olympus"), root), Some("local"));
+    }
+
+    #[test]
+    fn what_podman_complains_of() {
+        let warning =
+            r#"time="2026-12-23T21:37:15Z" level=warning msg="\"/\" is not a shared mount""#;
+        assert_eq!(complaint(""), None);
+        assert_eq!(complaint(warning), None);
+        let error = "Error: creating container storage: no space left on device";
+        let said = complaint(&format!("{warning}\n{error}\n"));
+        assert_eq!(said.as_deref(), Some(&error[7..]));
+        // all that it ran was killed, and it has not seen it: it ends as for an image it lacks
+        let lost = r#"time="2026-12-23T21:37:15Z" level=error msg="invalid internal status, try resetting the pause process with \"podman system migrate\": cannot re-exec process to join the existing user namespace""#;
+        assert_eq!(
+            complaint(&format!("{warning}\n{lost}\n")).as_deref(),
+            Some(
+                "invalid internal status, try resetting the pause process with \"podman system \
+                 migrate\": cannot re-exec process to join the existing user namespace"
+            )
+        );
     }
 
     #[test]

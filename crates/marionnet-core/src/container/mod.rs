@@ -23,7 +23,7 @@ pub mod images;
 mod machine;
 mod net;
 
-pub(crate) use machine::podman;
+pub(crate) use machine::{has_image, podman};
 use std::path::{Path, PathBuf};
 
 /// Can this processor run the guests of the original Marionnet?
