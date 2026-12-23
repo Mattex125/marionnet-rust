@@ -1,0 +1,17 @@
+{
+  "one_router": {
+    "end_to_end": true,
+    "routers_crossed": 1,
+    "r1_has_the_last_network": true
+  },
+  "ripng": {
+    "end_to_end": true,
+    "routers_crossed": 3,
+    "r1_has_the_last_network": true
+  },
+  "ospf6": {
+    "end_to_end": true,
+    "routers_crossed": 3,
+    "r1_has_the_last_network": true
+  }
+}

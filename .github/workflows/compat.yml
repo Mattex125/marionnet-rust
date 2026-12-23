@@ -302,6 +302,9 @@ jobs:
             sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" \
               MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh "$BACKEND" K2 || rc=1
           fi
+          # everything is there, but maybe a CPU that trixie can start on
+          expected=""; [[ $LEVEL != L3 ]] || ! grep -q ' amx_tile' /proc/cpuinfo || expected=L3-18
+          bash ci/no-silent-skip.sh $expected || rc=1
           exit $rc
       - name: The original's own differences, as a warning
         if: matrix.backend == 'oracle' && steps.suite.outcome == 'failure'
@@ -410,8 +413,11 @@ jobs:
           ran=$(jq -r '[.[-1][] | select(.outcome!="SKIP")] | length' results/*-rust-check.json 2>/dev/null || echo 0)
           if [[ $ran == 0 ]]; then
             echo "::warning title=$LEVELS did not run here::every case was skipped (for K4: a CPU with AMX); see the other tries"
-          elif [[ -n $TRY ]]; then
-            echo "$TRY=$ran" >> "$GITHUB_OUTPUT"
+          else
+            [[ -z $TRY ]] || echo "$TRY=$ran" >> "$GITHUB_OUTPUT"
+            # what is played nowhere (klive.rs: NO_REFERENCE), and what UML has not (NOT_ON_UML)
+            expected=""; [[ $FILTER != *K3-15* ]] || expected="K3-15 K3-16 K3-17"
+            bash ci/no-silent-skip.sh $expected || rc=1
           fi
           exit $rc
       - uses: actions/upload-artifact@v7
@@ -454,10 +460,9 @@ jobs:
         run: |
           if [[ -n $LEVELS_INPUT && ,$LEVELS_INPUT, != *,C,* ]]; then echo "not asked for"; exit 0; fi
           sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container
-          skipped=$(jq -r '[.[-1][] | select(.outcome=="SKIP") | .id] | join(" ")' results/*-containers-check.json)
           # C-08 wants the original's guests too, which an ARM computer cannot run
           expected=C-08; [[ $(uname -m) != x86_64 ]] || expected=""
-          [[ $skipped == "$expected" ]] || { echo "::error::skipped: ${skipped:-nothing}; expected: ${expected:-nothing}"; exit 1; }
+          bash ci/no-silent-skip.sh $expected
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -481,7 +486,7 @@ jobs:
           # (K3-15 and K3-16 are skipped everywhere: Kathará itself is not stable on them)
           - { part: 3, filter: "K3-13 K3-14 K3-17 K3-18" }
           - { part: 4, filter: "K4-01 K4-02 K4-03 K4-04 K4-05 K4-06" }
-          - { part: 5, filter: "K4-07 K4-08 K4-09 K4-10 K4-11 K4-12 K4-13" }
+          - { part: 5, filter: "K4-07 K4-08 K4-09 K4-10 K4-11 K4-12 K4-13 K4-14" }
     name: kathara-containers (${{ matrix.part }}/5)
     steps:
       - uses: actions/checkout@v7
@@ -506,8 +511,7 @@ jobs:
           sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" INSTALLED=yes MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" \
             MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh rust K3,K4 1 -- --guests container \
             $(printf -- '--filter %s ' $FILTER)
-          skipped=$(jq -r '[.[-1][] | select(.outcome=="SKIP") | .id] | join(" ")' results/*-containers-check.json)
-          [[ -z $skipped ]] || { echo "::error::skipped here, where nothing should be: $skipped"; exit 1; }
+          bash ci/no-silent-skip.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -14,6 +14,7 @@ use crate::env::Env;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -86,6 +87,11 @@ pub struct LaunchOpts {
     pub stubs: BTreeMap<String, PathBuf>,
     pub extra_args: Vec<String>,
     pub extra_env: Vec<(String, String)>,
+    /// The user's own configuration file, `~/.marionnet/marionnet.conf`.
+    pub user_conf: Option<String>,
+    /// Run the program in this network namespace (`ip netns add`): what it does to the network
+    /// of its computer stays in there.
+    pub netns: Option<String>,
     pub ready_timeout: Duration,
 }
 
@@ -98,12 +104,29 @@ impl Default for LaunchOpts {
             stubs: BTreeMap::new(),
             extra_args: vec![],
             extra_env: vec![],
+            user_conf: None,
+            netns: None,
             ready_timeout: Duration::from_secs(90),
         }
     }
 }
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
+
+/// Start a program in the network namespace NAME: from a thread that moves there, as only the
+/// thread that asks does.
+fn spawn_in(name: &str, cmd: &mut Command) -> std::io::Result<Child> {
+    let ns = fs::File::open(Path::new("/run/netns").join(name))?;
+    std::thread::scope(|threads| {
+        let there = threads.spawn(|| {
+            if unsafe { libc::setns(ns.as_raw_fd(), libc::CLONE_NEWNET) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            cmd.spawn()
+        });
+        there.join().expect("the thread that starts the program")
+    })
+}
 
 pub struct Session {
     pub id: String,
@@ -374,9 +397,16 @@ impl Session {
                 Ok(())
             });
         }
-        let child = cmd
-            .spawn()
-            .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
+        if let Some(conf) = &opts.user_conf {
+            let own = dir.join("home/.marionnet");
+            mkdir_owned(&own, env).map_err(|e| e.to_string())?;
+            fs::write(own.join("marionnet.conf"), conf).map_err(|e| e.to_string())?;
+        }
+        let child = match &opts.netns {
+            None => cmd.spawn(),
+            Some(name) => spawn_in(name, &mut cmd),
+        }
+        .map_err(|e| format!("cannot start {}: {e}", bin.display()))?;
         let pid = child.id();
         let client = Client::new(&socket);
         let mut s = Session {

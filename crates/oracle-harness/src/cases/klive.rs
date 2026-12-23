@@ -6,14 +6,17 @@
 // never the port. Each case starts one lab in Kathará (`lstart`) and the same lab imported in
 // the backend under test (`import-kathara`, `start-all`), waits for every device's /tmp/EOS,
 // and compares, device by device, what kathara/probe.sh sees:
-//  1. after boot: the lab's interfaces (IPv4 addresses, up or down, MTU), the routes that no
+//  1. after boot: the lab's interfaces (addresses, up or down, MTU), the routes that no
 //     routing daemon made, the sysctls Kathará sets and the device's own, /etc/hosts, the
 //     commands the startup scripts ran, the MD5 of every file of the device's folder and of
 //     shared/, the daemons running;
 //  2. after the routing converged (every table unchanged for CONVERGED_AFTER, or
 //     CONVERGED_AFTER_BGP where a BGP daemon runs, in both worlds):
-//     all the routes (destination, gateway, interface; metrics are the daemons' business), and
+//     all the routes (destination, gateway, interface; metrics are the daemons' business), the
+//     addresses that routers announced meanwhile (IPv6), and
 //     the reachability matrix: from every device, a ping to every address of the lab.
+// IPv4 and IPv6 alike. The addresses that IPv6 makes by itself come from the MAC address: a lab
+// with IPv6 must give those of its devices, or Kathará makes them up.
 // Marionnet's management interface (eth42) is not one of the lab's and is not compared.
 //
 // K3: labs whose devices all run kathara/quagga, which the import gives guignol (i386 UML: any
@@ -22,7 +25,7 @@
 // With `--guests container` the devices have the lab's own images in both worlds, on one
 // kernel: nothing is left out for what a UML guest lacks, and no difference is excused.
 
-use super::common::sh;
+use super::common::{kernel_has_ipv6, sh, NO_IPV6};
 use super::k1;
 use crate::session::{chown_tree, Backend, Session};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
@@ -39,8 +42,10 @@ const CONVERGED_AFTER: Duration = Duration::from_secs(40);
 const CONVERGED_AFTER_BGP: Duration = Duration::from_secs(130);
 /// ... or given up on after this long.
 const CONVERGE_LIMIT: Duration = Duration::from_secs(420);
-/// The routes a routing daemon makes (`proto` of `ip route`), left out of the state after boot.
+/// The routes a routing daemon makes, here or on the router that announced them (`proto` of
+/// `ip route`), left out of the state after boot.
 const DYNAMIC_PROTOS: &[&str] = &[
+    "ra",
     "zebra",
     "bgp",
     "ospf",
@@ -227,6 +232,43 @@ struct LabModel {
     files: BTreeMap<String, Vec<String>>,
 }
 
+/// Does this device ask for IPv6 (`pc1[ipv6]="True"`, read as Python's strtobool)? Without it,
+/// Kathará turns IPv6 off in the device.
+fn asks_for_ipv6(device: &Value) -> bool {
+    match &device["meta"]["ipv6"] {
+        Value::Bool(b) => *b,
+        Value::String(s) => {
+            ["y", "yes", "t", "true", "on", "1"].contains(&s.to_ascii_lowercase().as_str())
+        }
+        _ => false,
+    }
+}
+
+/// The sysctls Kathará sets in a device, but those the probe always reads: of each interface
+/// too. That IPv6 is off, where it is not asked for, can be seen only if this computer's kernel,
+/// which Kathará's containers use, has it.
+fn set_by_kathara(ifaces: &[String], ipv6: bool, kernel_has_ipv6: bool) -> Vec<String> {
+    let mut out: Vec<String> = ifaces
+        .iter()
+        .map(|i| format!("net.ipv4.conf.{i}.rp_filter"))
+        .collect();
+    let of_ipv6: &[&str] = match (ipv6, kernel_has_ipv6) {
+        (true, _) => &["forwarding", "accept_ra", "disable_ipv6"],
+        (false, true) => &["disable_ipv6"],
+        (false, false) => &[],
+    };
+    if ipv6 {
+        out.push("net.ipv6.icmp.ratelimit".into());
+    }
+    for i in ["all", "default"]
+        .into_iter()
+        .chain(ifaces.iter().map(String::as_str))
+    {
+        out.extend(of_ipv6.iter().map(|k| format!("net.ipv6.conf.{i}.{k}")));
+    }
+    out
+}
+
 fn lab_model(model: &Value, lab: &Path) -> Result<LabModel, Fault> {
     let mut m = LabModel {
         devices: vec![],
@@ -237,16 +279,17 @@ fn lab_model(model: &Value, lab: &Path) -> Result<LabModel, Fault> {
     let shared = files_under(&lab.join("shared"))?;
     for d in model["devices"].as_array().into_iter().flatten() {
         let name = d["name"].as_str().unwrap_or("").to_string();
-        let ifaces = d["interfaces"]
+        let ifaces: Vec<String> = d["interfaces"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|i| format!("eth{}", i["num"]))
             .collect();
-        let sysctls = d["meta"]["sysctls"]
+        let mut sysctls: BTreeSet<String> = d["meta"]["sysctls"]
             .as_object()
             .map(|o| o.keys().cloned().collect())
             .unwrap_or_default();
+        sysctls.extend(set_by_kathara(&ifaces, asks_for_ipv6(d), kernel_has_ipv6()));
         let mut files: Vec<String> = files_under(&lab.join(&name))?
             .into_iter()
             .map(|f| format!("/{f}"))
@@ -255,7 +298,8 @@ fn lab_model(model: &Value, lab: &Path) -> Result<LabModel, Fault> {
         files.retain(|f| !f.contains(|c: char| c.is_whitespace() || c == '\''));
         m.devices.push(name.clone());
         m.ifaces.insert(name.clone(), ifaces);
-        m.sysctls.insert(name.clone(), sysctls);
+        m.sysctls
+            .insert(name.clone(), sysctls.into_iter().collect());
         m.files.insert(name, files);
     }
     Ok(m)
@@ -342,10 +386,10 @@ fn nexthop_objects(lines: &[String]) -> BTreeMap<String, Vec<String>> {
 /// A route whose next hops are a nexthop object that could not be read.
 const UNREAD_GROUP: &str = "(nexthop group)";
 
-/// The routes of `ip -4 route show`, as compared: destination, then each next hop (gateway,
-/// interface; several for a multipath route, whose next hops follow on lines of their own, or
-/// come from its nexthop object); and whether a routing daemon made it. Metrics and the rest
-/// are left out.
+/// The routes of `ip -4 route show` or `ip -6 route show`, as compared: destination, then each
+/// next hop (gateway, interface; several for a multipath route, whose next hops follow on lines
+/// of their own, or come from its nexthop object); and whether a routing daemon made it, or a
+/// router announced it (then it expires). Metrics and the rest are left out.
 fn routes(
     lines: &[String],
     objects: &BTreeMap<String, Vec<String>>,
@@ -373,7 +417,8 @@ fn routes(
             }
             continue;
         }
-        let dynamic = after("proto").is_some_and(|p| DYNAMIC_PROTOS.contains(&p));
+        let dynamic =
+            after("proto").is_some_and(|p| DYNAMIC_PROTOS.contains(&p)) || t.contains(&"expires");
         let hops = match (hop, after("nhid")) {
             (Some(h), _) => vec![h],
             (None, Some(id)) => objects
@@ -387,19 +432,23 @@ fn routes(
     out
 }
 
-/// What the probe saw of `dev`, normalized; `all_routes`: with the daemons' routes too.
-fn normalize(text: &str, ifaces: &[String], all_routes: bool) -> Value {
+/// What the probe saw of `dev`, normalized; `all`: also what came from the network, by itself
+/// (the daemons' routes; the IPv6 routes and addresses that a router announces).
+fn normalize(text: &str, ifaces: &[String], all: bool) -> Value {
     let s = sections(text);
     let get = |k: &str| s.get(k).cloned().unwrap_or_default();
     let mut ifs = Map::new();
     for i in ifaces {
         ifs.insert(i.clone(), json!({"addrs": [], "up": false, "mtu": null}));
     }
-    for l in get("addr") {
+    for l in get("addr").into_iter().chain(get("addr6")) {
         let Some(i) = iface_of(&l) else { continue };
         if let Some(e) = ifs.get_mut(&i) {
             let t: Vec<&str> = l.split_whitespace().collect();
-            if let Some(p) = t.iter().position(|x| *x == "inet") {
+            if !all && t.contains(&"dynamic") {
+                continue;
+            }
+            if let Some(p) = t.iter().position(|x| ["inet", "inet6"].contains(x)) {
                 if let Some(a) = t.get(p + 1) {
                     e["addrs"].as_array_mut().unwrap().push(json!(a));
                 }
@@ -427,10 +476,18 @@ fn normalize(text: &str, ifaces: &[String], all_routes: bool) -> Value {
         }
     }
     let objects = nexthop_objects(&get("nexthop"));
+    let v6 = routes(&get("route6"), &objects)
+        .into_iter()
+        // `default` is IPv4's
+        .map(|(dst, hops, dynamic)| match dst.as_str() {
+            "default" => ("::/0".to_string(), hops, dynamic),
+            _ => (dst, hops, dynamic),
+        });
     let routes: BTreeSet<String> = routes(&get("route"), &objects)
         .into_iter()
+        .chain(v6)
         .filter(|(_, hops, dynamic)| {
-            (all_routes || !dynamic)
+            (all || !dynamic)
                 && hops.iter().any(|h| {
                     h == UNREAD_GROUP
                         || ifaces
@@ -459,6 +516,7 @@ fn normalize(text: &str, ifaces: &[String], all_routes: bool) -> Value {
         .filter_map(|l| l.split_once(' '))
         .map(|(h, f)| (f.to_string(), h.to_string()))
         .collect();
+    let raw_routes = [get("route"), get("route6")].concat();
     json!({
         "hostname": get("hostname").join(""),
         "interfaces": ifs,
@@ -470,12 +528,12 @@ fn normalize(text: &str, ifaces: &[String], all_routes: bool) -> Value {
         "daemons": get("daemons"),
         "complete": s.contains_key("end"),
         // `ip route` as printed, for the report when the routes differ (never compared)
-        "raw_routes": get("route"),
+        "raw_routes": raw_routes,
     })
 }
 
 /// The probe on every device of the lab.
-fn probe_all(w: &World, m: &LabModel, all_routes: bool) -> Result<BTreeMap<String, Value>, Fault> {
+fn probe_all(w: &World, m: &LabModel, all: bool) -> Result<BTreeMap<String, Value>, Fault> {
     let mut out = BTreeMap::new();
     for d in &m.devices {
         let mut args = vec![{
@@ -488,7 +546,7 @@ fn probe_all(w: &World, m: &LabModel, all_routes: bool) -> Result<BTreeMap<Strin
         }];
         args.extend(m.files[d].iter().cloned());
         let text = w.exec(d, &probe_line(&args)?)?;
-        let v = normalize(&text, &m.ifaces[d], all_routes);
+        let v = normalize(&text, &m.ifaces[d], all);
         if v["complete"] != Value::Bool(true) {
             return fail(format!(
                 "{}: the probe of {d} did not complete:\n{text}",
@@ -500,7 +558,8 @@ fn probe_all(w: &World, m: &LabModel, all_routes: bool) -> Result<BTreeMap<Strin
     Ok(out)
 }
 
-/// Every device's routes, until none changed for `quiet` (or CONVERGE_LIMIT passed).
+/// Every device's routes and addresses, until none changed for `quiet` (or CONVERGE_LIMIT
+/// passed).
 fn converge(
     w: &World,
     m: &LabModel,
@@ -512,10 +571,12 @@ fn converge(
     loop {
         std::thread::sleep(Duration::from_secs(5));
         let now = probe_all(w, m, true)?;
-        let routes = |p: &BTreeMap<String, Value>| -> Vec<Value> {
-            p.values().map(|v| v["routes"].clone()).collect()
+        let state = |p: &BTreeMap<String, Value>| -> Vec<Value> {
+            p.values()
+                .map(|v| json!([v["routes"], v["interfaces"]]))
+                .collect()
         };
-        if routes(&now) != routes(&last) {
+        if state(&now) != state(&last) {
             since = Instant::now();
         }
         last = now;
@@ -544,8 +605,11 @@ fn reachability(w: &World, m: &LabModel, addrs: &[String]) -> Result<BTreeSet<St
     let mut out = BTreeSet::new();
     let list = addrs.join(" ");
     for d in &m.devices {
+        // an old ping knows IPv4 only, and has a ping6 beside it
         let cmd = format!(
-            "for a in {list}; do (ping -c2 -W2 $a >/dev/null 2>&1 && echo \"$a 1\" || echo \"$a 0\") & done; wait"
+            "six=ping6; command -v ping6 >/dev/null || six='ping -6'; for a in {list}; do \
+             case $a in *:*) p=$six;; *) p=ping;; esac; \
+             ($p -c2 -W2 $a >/dev/null 2>&1 && echo \"$a 1\" || echo \"$a 0\") & done; wait"
         );
         let text = w.exec(d, &cmd)?;
         for l in text.lines() {
@@ -586,10 +650,11 @@ fn differences(
 
 // ---- the cases ---------------------------------------------------------------------------------
 
-/// A lab of a K3/K4 case: a folder of Kathara-Labs (relative to MRN_KATHARA_LABS), or one of
-/// ours, written by `own_lab`.
+/// A lab of a K3/K4 case: a folder of Kathara-Labs (relative to MRN_KATHARA_LABS), the same
+/// without one of its devices, or a lab of ours, written by `own_lab`.
 enum Source {
     Corpus(&'static str),
+    Without(&'static str, &'static str),
     Own(&'static str),
 }
 
@@ -622,7 +687,7 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     }
     let base = k1::scratch(ctx, "live")?;
     let lab_src = match src {
-        Source::Corpus(rel) => {
+        Source::Corpus(rel) | Source::Without(_, rel) => {
             let Some(root) = std::env::var("MRN_KATHARA_LABS")
                 .ok()
                 .filter(|s| !s.is_empty())
@@ -634,7 +699,19 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
             if let Some((_, why)) = NO_REFERENCE.iter().chain(not_here).find(|(l, _)| l == rel) {
                 return skip(format!("{rel}: {why}"));
             }
-            PathBuf::from(root).join(rel)
+            let lab = PathBuf::from(root).join(rel);
+            if let Source::Without(device, _) = src {
+                let copy = base.join("without");
+                std::fs::create_dir_all(&copy)?;
+                sh(&format!(
+                    "cp -a '{0}/.' '{1}/' && sed -i '/^{device}\\[/d' '{1}/lab.conf'",
+                    lab.display(),
+                    copy.display()
+                ))?;
+                copy
+            } else {
+                lab
+            }
         }
         Source::Own(name) => {
             let d = base.join("own");
@@ -649,6 +726,10 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     let model = &models[0];
     if model["ok"] != Value::Bool(true) {
         return fail(format!("Kathará refuses the lab: {}", model["error"]));
+    }
+    let six = model["devices"].as_array().into_iter().flatten();
+    if !kernel_has_ipv6() && six.clone().any(asks_for_ipv6) {
+        return skip(NO_IPV6);
     }
     let m = lab_model(model, &lab_src)?;
 
@@ -670,7 +751,7 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
         wait_eos(&w, &m.devices, Duration::from_secs(300))?;
         let boot = probe_all(&w, &m, false)?;
         let (conv, t) = converge(&w, &m, quiet_for(&boot))?;
-        let reach = reachability(&w, &m, &addresses(&boot))?;
+        let reach = reachability(&w, &m, &addresses(&conv))?;
         runs.push((boot, conv, reach, t));
     }
     let (k_boot, k_conv, k_reach, k_time) = runs.remove(0);
@@ -728,10 +809,18 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     wait_eos(&w, &m.devices, Duration::from_secs(600))?;
     let m_boot = probe_all(&w, &m, false)?;
     let (m_conv, m_time) = converge(&w, &m, quiet_for(&k_boot))?;
-    let m_reach = reachability(&w, &m, &addresses(&k_boot))?;
+    let m_reach = reachability(&w, &m, &addresses(&k_conv))?;
     let _ = s.ctl("poweroff-all");
 
     let mut problems = differences("after boot", &k_boot, &m_boot);
+    // the addresses by now, where both starts of Kathará agree
+    let given = |p: &BTreeMap<String, Value>| -> BTreeMap<String, Value> {
+        p.iter()
+            .filter(|(d, _)| k_conv[*d]["interfaces"] == c2[*d]["interfaces"])
+            .map(|(d, v)| (d.clone(), json!({ "interfaces": v["interfaces"] })))
+            .collect()
+    };
+    problems.extend(differences("converged", &given(&k_conv), &given(&m_conv)));
     let mut behaviour: Vec<(&str, String)> = vec![];
     let settled = |p: &BTreeMap<String, Value>| routes_without(p, &undetermined);
     let (k_set, m_set) = (settled(&k_conv), settled(&m_conv));
@@ -791,10 +880,10 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
         ));
     }
     // what the guest's routing daemons decide may differ where declared (divergences.toml)
-    for obs in crate::contract::WAIVABLE {
+    for obs in ["converged", "reachability"] {
         let here: Vec<String> = behaviour
             .iter()
-            .filter(|(o, _)| o == obs)
+            .filter(|(o, _)| *o == obs)
             .map(|(_, d)| d.clone())
             .collect();
         if here.is_empty() {
@@ -912,7 +1001,8 @@ fn reach_key(line: &str) -> &str {
     line.rsplit_once(' ').map_or(line, |(k, _)| k)
 }
 
-/// Every IPv4 address of the lab's interfaces (without the prefix).
+/// Every address of the lab's interfaces (without the prefix), but those of IPv6 that are
+/// valid on their link only.
 fn addresses(p: &BTreeMap<String, Value>) -> Vec<String> {
     let mut out = BTreeSet::new();
     for v in p.values() {
@@ -924,7 +1014,9 @@ fn addresses(p: &BTreeMap<String, Value>) -> Vec<String> {
         {
             for a in i["addrs"].as_array().into_iter().flatten() {
                 if let Some(a) = a.as_str().and_then(|a| a.split('/').next()) {
-                    out.insert(a.to_string());
+                    if !a.starts_with("fe80:") {
+                        out.insert(a.to_string());
+                    }
                 }
             }
         }
@@ -1031,6 +1123,8 @@ cases! {
     "K4-11", K4, "FRR, BGP, multi-homed", Source::Corpus("main-labs/interdomain-routing/frr/bgp-multi-homed/kathara-lab_bgp-multi-homed");
     "K4-12", K4, "web server", Source::Corpus("main-labs/application-level/web-server/kathara-lab_web-server");
     "K4-13", K4, "traffic control, fixed delay", Source::Corpus("tutorials/traffic-control/fixed-delay/lab");
+    // (its wireshark device is no part of the network: a program to look at it from a browser)
+    "K4-14", K4, "IPv6, addresses announced by the routers", Source::Without("wireshark", "main-labs/basic-topics/basic-ipv6/kathara-lab_basic-ipv6");
 }
 
 #[cfg(test)]
@@ -1062,6 +1156,74 @@ mod tests {
             normalize(kathara, &two, true)["routes"],
             json!(["10.0.1.0/24 via 10.0.0.2 dev eth0 + via 10.0.2.2 dev eth1"])
         );
+    }
+
+    #[test]
+    fn what_a_router_announces_is_no_part_of_the_state_after_boot() {
+        let text = "### addr6\n\
+                    2: eth0    inet6 2001:0:0:1:200:ff:fe00:1/64 scope global dynamic mngtmpaddr \\       valid_lft 86399sec preferred_lft 14399sec\n\
+                    2: eth0    inet6 fe80::200:ff:fe00:1/64 scope link \\       valid_lft forever preferred_lft forever\n\
+                    ### link\n2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue\n\
+                    ### route6\n2001:0:0:1::/64 dev eth0 proto kernel metric 256 expires 86399sec pref medium\n\
+                    2001:0:0:9::/64 via fe80::2 dev eth0 metric 1024 pref medium\n\
+                    fe80::/64 dev eth0 proto kernel metric 256 pref medium\n\
+                    fe80::/64 dev eth42 proto kernel metric 256 pref medium\n\
+                    default via fe80::200:ff:fe00:a1 dev eth0 proto ra metric 1024 expires 27sec hoplimit 64 pref medium\n\
+                    ### end\n";
+        let one = vec!["eth0".to_string()];
+        let boot = normalize(text, &one, false);
+        assert_eq!(
+            boot["interfaces"]["eth0"]["addrs"],
+            json!(["fe80::200:ff:fe00:1/64"])
+        );
+        assert_eq!(
+            boot["routes"],
+            json!(["2001:0:0:9::/64 via fe80::2 dev eth0", "fe80::/64 dev eth0"])
+        );
+        let later = normalize(text, &one, true);
+        assert_eq!(
+            later["routes"],
+            json!([
+                "2001:0:0:1::/64 dev eth0",
+                "2001:0:0:9::/64 via fe80::2 dev eth0",
+                "::/0 via fe80::200:ff:fe00:a1 dev eth0",
+                "fe80::/64 dev eth0"
+            ])
+        );
+        // and the addresses to ping are those that other links can reach
+        let all = BTreeMap::from([("pc1".to_string(), later)]);
+        assert_eq!(addresses(&all), ["2001:0:0:1:200:ff:fe00:1"]);
+    }
+
+    #[test]
+    fn ipv6_is_asked_for_as_kathara_reads_it() {
+        for (v, yes) in [
+            (json!("True"), true),
+            (json!("on"), true),
+            (json!(true), true),
+            (json!("False"), false),
+            (json!(null), false),
+        ] {
+            assert_eq!(asks_for_ipv6(&json!({"meta": {"ipv6": v}})), yes, "{v}");
+        }
+    }
+
+    #[test]
+    fn of_each_interface_what_kathara_sets_is_compared() {
+        let ifaces = ["eth0".to_string(), "eth1".to_string()];
+        let of = |ipv6, kernel| set_by_kathara(&ifaces, ipv6, kernel);
+        // without IPv6 in this computer's kernel Kathará's containers cannot show it is off
+        assert_eq!(
+            of(false, false),
+            [
+                "net.ipv4.conf.eth0.rp_filter",
+                "net.ipv4.conf.eth1.rp_filter"
+            ]
+        );
+        assert!(of(false, true).contains(&"net.ipv6.conf.eth1.disable_ipv6".to_string()));
+        assert_eq!(of(false, true).len(), 2 + 4);
+        assert!(of(true, true).contains(&"net.ipv6.conf.eth0.accept_ra".to_string()));
+        assert_eq!(of(true, true).len(), 2 + 1 + 4 * 3);
     }
 
     #[test]

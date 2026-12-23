@@ -108,6 +108,13 @@ pub fn rand_u32() -> u32 {
     u32::from_ne_bytes(b)
 }
 
+/// Has the kernel of this computer IPv6? A container has that kernel, and so has whatever is
+/// asked of the network of this computer.
+pub fn kernel_has_ipv6() -> bool {
+    std::path::Path::new("/proc/net/if_inet6").exists()
+}
+pub const NO_IPV6: &str = "the kernel of this computer has no IPv6 (ipv6.disable=1)";
+
 pub fn sh(cmd: &str) -> Result<String, Fault> {
     let out = Command::new("bash").arg("-c").arg(cmd).output()?;
     if !out.status.success() {

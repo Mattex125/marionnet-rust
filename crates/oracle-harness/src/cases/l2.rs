@@ -11,7 +11,7 @@
 
 use super::common::*;
 use crate::ensure;
-use crate::session::{Kernels, LaunchOpts, Session};
+use crate::session::{Backend, Kernels, LaunchOpts, Session};
 use crate::spy::{self, Call};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
@@ -573,17 +573,24 @@ fn l2_10(ctx: &mut Ctx) -> R {
         .collect();
     let mut steps = vec![];
     let can_s1 = s.ok("can s1")?.json;
+    // the state changes when the signal is sent; on a loaded computer it is received a bit later
+    let becomes = |stopped: bool| {
+        wait_until(Duration::from_secs(5), || {
+            (proc_state(uml_pid) == 'T') == stopped
+        })
+    };
     s.ok("suspend m1")?;
     wait_state(&s, "m1", "sleeping", 30)?;
-    let st_susp = proc_state(uml_pid);
+    let suspended = becomes(true);
     s.ok("resume m1")?;
     wait_state(&s, "m1", "on", 30)?;
-    let st_res = proc_state(uml_pid);
+    let resumed = becomes(false);
     ensure!(
-        st_susp == 'T' && st_res != 'T',
-        "kernel process state: suspended={st_susp} resumed={st_res}"
+        suspended && resumed,
+        "the kernel's process: suspended={suspended} resumed={resumed}, now {}",
+        proc_state(uml_pid)
     );
-    steps.push(json!({"machine": {"suspended": st_susp.to_string(), "resumed": "running"}}));
+    steps.push(json!({"machine": {"suspended": "T", "resumed": "running"}}));
     let t = mark(&s);
     s.ok("suspend c1")?;
     settle();
@@ -2051,6 +2058,53 @@ fn l2_30(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L2-31 — a NAT bridge asked for IPv6 on a computer that has none: in a network of its own, with
+// not even a way out. It starts with IPv4 only. The original leaves that in its log; the port
+// tells the user, once for each start.
+fn l2_31(ctx: &mut Ctx) -> R {
+    let home = format!("mrnalone{}", rand_u32() % 10000);
+    sh(&format!(
+        "ip netns add {home} && ip -n {home} link set lo up"
+    ))?;
+    let res = (|| -> R {
+        let mut o = l2_opts();
+        o.netns = Some(home.clone());
+        let s = ctx.launch(&o)?;
+        new_project(&s, "alone.mar")?;
+        play(
+            &s,
+            "add nat_bridge nb1\nset nb1 network_address 192.168.215.0\nset nb1 ipv6_enabled true",
+        )?;
+        let mut obs = serde_json::Map::new();
+        for round in ["first", "again"] {
+            s.ok("notifications --clear")?;
+            let t = mark(&s);
+            start(&s, "nb1")?;
+            settle();
+            let privileged: Vec<Value> = trace_since(&s, t, &[])
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| c[0] == "sudo")
+                .cloned()
+                .collect();
+            let told = s.ok("notifications")?.json["notifications"].clone();
+            if !matches!(ctx.backend, Backend::Oracle) {
+                ensure!(
+                    told.as_array().is_some_and(|a| a.len() == 1)
+                        && told[0]["title"] == "NAT bridge \"nb1\": no IPv6",
+                    "the bridge has no IPv6, and this is what was said: {told}"
+                );
+            }
+            stop(&s, "nb1")?;
+            obs.insert(round.into(), Value::Array(privileged));
+        }
+        ctx.golden("privileged", &Value::Object(obs))
+    })();
+    let _ = sh(&format!("ip netns del {home}"));
+    res
+}
+
 pub static CASES: &[Case] = &[
     Case {
         id: "L2-01",
@@ -2291,6 +2345,14 @@ pub static CASES: &[Case] = &[
         needs: &[],
         timeout: Duration::from_secs(300),
         run: l2_30,
+    },
+    Case {
+        id: "L2-31",
+        level: Level::L2,
+        title: "NAT bridge asked for IPv6 where there is none: IPv4 only, and it is said",
+        needs: &[Need::NetAdmin],
+        timeout: Duration::from_secs(300),
+        run: l2_31,
     },
 ];
 
