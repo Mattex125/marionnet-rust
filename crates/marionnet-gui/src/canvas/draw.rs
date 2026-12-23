@@ -5,7 +5,7 @@
 //! Vector drawings only: every kind of component has its own glyph, drawn here, so the
 //! canvas needs no image file and follows the light and dark styles.
 
-use super::model::{Guide, Led, Model, VNode, HALF};
+use super::model::{place_near, Guide, Led, Model, Rect, VNode, HALF};
 use crate::scene::SceneCable;
 use gtk::cairo;
 use marionnet_core::model::{DevState, Kind};
@@ -340,23 +340,125 @@ fn text_at(
     pangocairo::functions::show_layout(cr, &l);
 }
 
-/// A label on a small rounded background, centred on `(x, y)`.
-fn tag(cr: &cairo::Context, p: &Palette, s: &str, x: f64, y: f64, c: Rgb) {
-    let l = text_layout(cr, s, 9.0, false);
-    let (w, h, _) = metrics(&l);
-    set_a(cr, p.background, 0.9);
-    rounded(
-        cr,
-        x - w / 2.0 - 3.0,
-        y - h / 2.0 - 1.0,
-        w + 6.0,
-        h + 2.0,
-        3.0,
-    );
-    cr.fill().ok();
-    set(cr, c);
-    cr.move_to(x - w / 2.0, y - h / 2.0);
-    pangocairo::functions::show_layout(cr, &l);
+/// What a label along a cable says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Says {
+    Port,
+    Name,
+    Addresses,
+}
+
+/// A label along a cable: some lines on a small rounded background, `rect`.
+pub struct Tag {
+    pub says: Says,
+    pub text: String,
+    pub rect: Rect,
+    lines: pango::Layout,
+    color: Rgb,
+}
+
+impl Tag {
+    /// Centred on `(x, y)`.
+    fn new(cr: &cairo::Context, says: Says, text: String, (x, y): (f64, f64), color: Rgb) -> Tag {
+        let lines = text_layout(cr, &text, 9.0, false);
+        lines.set_alignment(pango::Alignment::Center);
+        let (w, h, _) = metrics(&lines);
+        let (w, h) = (w / 2.0 + 3.0, h / 2.0 + 1.0);
+        Tag {
+            says,
+            text,
+            rect: (x - w, y - h, x + w, y + h),
+            lines,
+            color,
+        }
+    }
+
+    /// What the letters take: the rectangle without its empty border.
+    pub fn letters(&self) -> Rect {
+        let (l, t, r, b) = self.rect;
+        (l + 3.0, t + 3.0, r - 3.0, b - 3.0)
+    }
+
+    fn draw(&self, cr: &cairo::Context, p: &Palette) {
+        let (l, t, r, b) = self.rect;
+        set_a(cr, p.background, 0.9);
+        rounded(cr, l, t, r - l, b - t, 3.0);
+        cr.fill().ok();
+        set(cr, self.color);
+        cr.move_to(l + 3.0, t + 1.0);
+        pangocairo::functions::show_layout(cr, &self.lines);
+    }
+}
+
+/// The unit vector from `a` to `b`, if they are apart.
+fn direction(a: (f64, f64), b: (f64, f64)) -> Option<(f64, f64)> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l = (dx * dx + dy * dy).sqrt();
+    (l >= 1.0).then(|| (dx / l, dy / l))
+}
+
+/// The labels of the cables: the port near each end and the name in the middle, on the cable;
+/// the addresses of a port near it, where they cover nothing else.
+pub fn cable_labels(cr: &cairo::Context, m: &Model, p: &Palette) -> Vec<Tag> {
+    let mut tags = vec![];
+    let mut taken: Vec<Rect> = vec![];
+    let mut addressed = vec![];
+    for c in &m.cables {
+        let Some((a, b)) = m.cable_ends(c) else {
+            continue;
+        };
+        let Some((ux, uy)) = direction(a, b) else {
+            continue;
+        };
+        for (o, s, end) in [(a, 1.0, &c.left), (b, -1.0, &c.right)] {
+            let along = |d: f64| (o.0 + s * ux * (HALF + d), o.1 + s * uy * (HALF + d));
+            let (led, at) = (along(9.0), along(26.0));
+            taken.push((led.0 - 5.0, led.1 - 5.0, led.0 + 5.0, led.1 + 5.0));
+            let mut near = (at.0, at.1, at.0, at.1);
+            if m.labels.ports {
+                let t = Tag::new(cr, Says::Port, end.1.clone(), at, p.dim);
+                near = t.rect;
+                tags.push(t);
+            }
+            if m.labels.ip {
+                addressed.extend(m.addresses.get(end).map(|l| (near, l.join("\n"))));
+            }
+        }
+        if m.zoom >= 0.6 || !m.labels.ports {
+            let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            let name = if c.label.is_empty() {
+                c.name.clone()
+            } else {
+                format!("{} {}", c.name, c.label)
+            };
+            let color = if c.correct { p.dim } else { p.off };
+            tags.push(Tag::new(cr, Says::Name, name, mid, color));
+        }
+    }
+    if addressed.is_empty() {
+        return tags;
+    }
+    taken.extend(tags.iter().map(Tag::letters));
+    for n in m.nodes.iter().filter(|n| n.placed) {
+        let ((x, y), below) = (n.pos, n.pos.1 + HALF);
+        taken.push((x - HALF, y - HALF, x + HALF, below));
+        for (s, font, bottom) in [
+            (&n.name, (11.0, true), 18.0),
+            (&n.label, (9.5, false), 31.0),
+        ] {
+            if !s.is_empty() {
+                let w = metrics(&text_layout(cr, s, font.0, font.1)).0 / 2.0 + 3.0;
+                taken.push((x - w, below, x + w, below + bottom));
+            }
+        }
+    }
+    for (near, addresses) in addressed {
+        let mut t = Tag::new(cr, Says::Addresses, addresses, (0.0, 0.0), p.accent);
+        t.rect = place_near(near, (t.rect.2 - t.rect.0, t.rect.3 - t.rect.1), &taken);
+        taken.push(t.letters());
+        tags.push(t);
+    }
+    tags
 }
 
 fn cable_color(p: &Palette, c: &SceneCable) -> Rgb {
@@ -380,12 +482,9 @@ fn draw_cable(cr: &cairo::Context, m: &Model, p: &Palette, c: &SceneCable, inter
         cr.line_to(b.0, b.1);
         cr.stroke().ok();
     }
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let l = (dx * dx + dy * dy).sqrt();
-    if l < 1.0 {
+    let Some((ux, uy)) = direction(a, b) else {
         return;
-    }
-    let (ux, uy) = (dx / l, dy / l);
+    };
     let color = cable_color(p, c);
     let (la, lb) = m.leds(c);
     let defects = la == Led::Amber || lb == Led::Amber;
@@ -421,39 +520,6 @@ fn draw_cable(cr: &cairo::Context, m: &Model, p: &Palette, c: &SceneCable, inter
         set(cr, fill.unwrap_or(color));
         cr.set_line_width(1.2);
         cr.stroke().ok();
-    }
-    // labels: ports and addresses near the ends, the name in the middle
-    let ends = [(a, 1.0, &c.left), (b, -1.0, &c.right)];
-    for (o, s, (node, port)) in ends {
-        let at = (o.0 + s * ux * (HALF + 26.0), o.1 + s * uy * (HALF + 26.0));
-        let mut row = 0.0;
-        if m.labels.ports {
-            tag(cr, p, port, at.0, at.1, p.dim);
-            row += 13.0;
-        }
-        if m.labels.ip {
-            let addresses = m.addresses.get(&(node.clone(), port.clone()));
-            for address in addresses.into_iter().flatten() {
-                tag(cr, p, address, at.0, at.1 + row, p.accent);
-                row += 13.0;
-            }
-        }
-    }
-    if m.zoom >= 0.6 || !m.labels.ports {
-        let mid = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-        let name = if c.label.is_empty() {
-            c.name.clone()
-        } else {
-            format!("{} {}", c.name, c.label)
-        };
-        tag(
-            cr,
-            p,
-            &name,
-            mid.0,
-            mid.1,
-            if c.correct { p.dim } else { p.off },
-        );
     }
 }
 
@@ -531,6 +597,9 @@ pub fn draw(cr: &cairo::Context, m: &Model, p: &Palette, o: &Overlay, width: f64
     for c in &m.cables {
         draw_cable(cr, m, p, c, o.interactive);
     }
+    for t in cable_labels(cr, m, p) {
+        t.draw(cr, p);
+    }
     for n in m.nodes.iter().filter(|n| n.placed) {
         draw_node(cr, p, n, o.interactive && m.selection.contains(&n.name));
     }
@@ -578,22 +647,26 @@ pub fn draw(cr: &cairo::Context, m: &Model, p: &Palette, o: &Overlay, width: f64
 
 /// The drawing of everything, scaled by `scale`, for an export: the size of the picture and
 /// the model positioned in it.
-pub fn export_frame(m: &Model, scale: f64) -> (Model, f64, f64) {
+pub fn export_frame(m: &Model, p: &Palette, scale: f64) -> Result<(Model, f64, f64), cairo::Error> {
     let mut e = m.clone();
-    let (l, t, r, b) = m.placed_bounds().unwrap_or((0.0, 0.0, 100.0, 100.0));
-    let margin = 40.0;
     e.zoom = scale;
-    e.pan = ((margin - l) * scale, (margin - t) * scale);
-    (
-        e,
-        ((r - l) + 2.0 * margin) * scale,
-        ((b - t) + 2.0 * margin) * scale,
-    )
+    let margin = |r: Rect, by: f64| (r.0 - by, r.1 - by, r.2 + by, r.3 + by);
+    let nodes = m.placed_bounds().unwrap_or((0.0, 0.0, 100.0, 100.0));
+    let surface = cairo::ImageSurface::create(cairo::Format::A8, 1, 1)?;
+    let labels = cable_labels(&cairo::Context::new(&surface)?, &e, p);
+    let (l, t, r, b) = labels
+        .iter()
+        .map(|t| margin(t.rect, 10.0))
+        .fold(margin(nodes, 40.0), |a, b| {
+            (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+        });
+    e.pan = (-l * scale, -t * scale);
+    Ok((e, (r - l) * scale, (b - t) * scale))
 }
 
 /// Write the drawing as a PNG (at twice the size) or an SVG.
 pub fn export(m: &Model, p: &Palette, path: &std::path::Path, svg: bool) -> Result<(), String> {
-    let (e, w, h) = export_frame(m, if svg { 1.0 } else { 2.0 });
+    let (e, w, h) = export_frame(m, p, if svg { 1.0 } else { 2.0 }).map_err(|e| e.to_string())?;
     let o = Overlay::default();
     if svg {
         let surface = cairo::SvgSurface::new(w, h, Some(path)).map_err(|e| e.to_string())?;
