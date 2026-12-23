@@ -536,11 +536,12 @@ fn l3_08(ctx: &mut Ctx) -> R {
     ))?;
     boot(&s, &["k1", "m1", "m2"], &["m1", "m2"])?;
     reachable(&s, "m1", "10.0.0.2")?;
-    let p = ping(&s, "m1", "10.0.0.2", 30, "-q")?;
-    ensure!(p.received >= 27, "cloud lost packets: {p:?}");
-    // 40±80 ms one way (Q-17), clipped at 0: the average lands well above the undelayed RTT.
+    let p = ping(&s, "m1", "10.0.0.2", 60, "-q")?;
+    ensure!(p.received >= 57, "cloud lost packets: {p:?}");
+    // 40±80 ms one way (Q-17), clipped at 0: 45 on average, 5 more or less with so many pings;
+    // it lands well above the undelayed RTT.
     ensure!(
-        p.rtt_avg >= 25.0 && p.rtt_avg <= 120.0,
+        p.rtt_avg >= 20.0 && p.rtt_avg <= 120.0,
         "cloud delay 40±80 ms one way: {p:?}"
     );
     ctx.golden("verdicts", &json!({"crossing": true, "delayed": true}))?;

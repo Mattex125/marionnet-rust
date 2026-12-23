@@ -387,13 +387,26 @@ fn c_02(ctx: &mut Ctx) -> R {
         both(&s, "ip link add vx0 type vxlan id 5 dev eth0 remote 10.0.0.PEER dstport 4789 && ip addr add 10.30.0.ME/24 dev vx0 && ip link set vx0 up")
             .and_then(|_| ping("10.30.0.2")),
     );
+    // the shortest of a few round trips, with the delay and without: on a slow computer the
+    // average has the computer in it
+    let shortest = || -> Result<f64, String> {
+        let out = m1("ping -c5 -i0.2 -W2 10.0.0.2 | grep ^rtt")?;
+        let (_, times) = out.split_once("= ").ok_or(&out)?;
+        let first = times.split('/').next().and_then(|t| t.parse().ok());
+        first.ok_or(out)
+    };
+    let without = shortest();
     f.holds_with(
         "sch_netem",
         "tc netem: 50 ms of delay, measured",
         m2("tc qdisc add dev eth0 root netem delay 50ms").and_then(|_| {
-            let a = m1("ping -c5 -i0.2 -W2 10.0.0.2 | awk -F/ '/^rtt/ {print; exit !($5 > 45 && $5 < 75)}'");
+            let with = shortest();
             m2("tc qdisc del dev eth0 root")?;
-            a
+            let (without, with) = (without?, with?);
+            that(
+                with >= 45.0 && with - without > 25.0,
+                format!("{with} ms, and {without} without it"),
+            )
         }),
     );
     f.holds_with(
