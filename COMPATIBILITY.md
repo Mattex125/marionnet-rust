@@ -21,8 +21,8 @@ difference is declared, so none happens by accident.
 A difference in one of these cases fails the CI, and it cannot be declared away: the suite
 refuses a declared divergence on a contract case, but for single observations named one by one in
 its code (`WAIVABLE`, in `crates/oracle-harness/src/contract.rs`): what the routing daemons of a
-Kathará lab decide, and an interface that has only an IPv6 address
-([below](#divergences-declared-so-far)).
+Kathará lab decide, an interface that has only an IPv6 address, and what stays of the machines
+of a Marionnet that was killed ([below](#divergences-declared-so-far)).
 
 ## Outside the contract: free, when declared
 
