@@ -28,15 +28,15 @@ jobs:
           name: bin
           path: bin/
           retention-days: 3
-  # the cases of the newer Debian only, as many times as it takes to find a CPU that it starts on
-  trixie:
+  # Kathará's labs on the newer Debian, in pieces, on every CPU that it starts on
+  k4:
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        backend: [oracle, rust, gui]
+        filter: ["K4-14", "K4-01 K4-02 K4-03", "K4-04 K4-05 K4-06 K4-07", "K4-08 K4-09 K4-10", "K4-11 K4-12 K4-13"]
         try: [1, 2, 3]
-    name: trixie (${{ matrix.backend }}, try ${{ matrix.try }})
+    name: k4 (${{ matrix.filter }}, try ${{ matrix.try }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -63,7 +63,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/images.tar.zst
           key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
-      - name: The original, its gates and the run user
+      - name: The images, the gates and the run user
         if: steps.cpu.outputs.ok == 'yes'
         run: |
           bash ci/ensure-tarball.sh oracle
@@ -72,19 +72,16 @@ jobs:
           zstd -dc "$RUNNER_TEMP/images.tar.zst" | sudo tar -C / -xf -
           sudo bash ci/setup-oracle.sh > setup.log 2>&1 || { tail -80 setup.log; exit 1; }
           chmod +x bin/*
-      - name: The trial
+      - name: Against Kathará
         if: steps.cpu.outputs.ok == 'yes'
         env:
-          BACKEND: ${{ matrix.backend }}
+          FILTER: ${{ matrix.filter }}
         run: |
-          rc=0
-          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" bash ci/suite.sh "$BACKEND" L3 2 -- --filter L3-18 --filter L3-22 || rc=1
-          for r in results/*-check.json; do
-            for i in $(jq -r '.[-1] | keys[]' "$r"); do
-              m=$(jq -r ".[-1][$i] | \"\(.id) \(.outcome) \(.seconds)s \(.detail // \"\")\"" "$r")
-              m=${m//'%'/'%25'}; m=${m//$'\r'/}; m=${m//$'\n'/'%0A'}
-              # an annotation has its limits: in pieces
-              n=0; while [[ -n $m ]]; do n=$((n+1)); echo "::notice title=$BACKEND $n::${m:0:3500}"; m=${m:3500}; done
-            done
-          done
-          exit $rc
+          kvars=$(bash ci/fetch-kathara.sh "$RUNNER_TEMP/kcache")
+          eval "$(sed 's/^/export /' <<<"$kvars")"
+          sudo env "PATH=$PATH" BIN_DIR="$PWD/bin" MRN_KATHARA_PYTHON="$MRN_KATHARA_PYTHON" \
+            MRN_KATHARA_LABS="$MRN_KATHARA_LABS" bash ci/suite.sh rust K4 1 -- $(printf -- '--filter %s ' $FILTER)
+      - if: always() && steps.cpu.outputs.ok == 'yes'
+        run: |
+          jq -r '[.[][] | "\(.id) \(.outcome) \(.seconds)s"] | join("; ")' results/*-check.json | sed 's/^/::notice title=Outcomes::/'
+          bash ci/say-failures.sh
