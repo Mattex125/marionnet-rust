@@ -39,10 +39,9 @@ fi
 
 # the runners' /usr/local/bin can be written by everybody, which marionnet-sudoers.sh refuses
 chmod go-w /usr/local /usr/local/bin
-"$here/ci/retry.sh" 3 apt-get -qq -o Acquire::Retries=5 update
 # the package brings its own dependencies; where the machines can also be UML guests, those of
 # the containers are only suggested. The rest is the suite's
-"$here/ci/retry.sh" 3 apt-get -qq -o Acquire::Retries=5 install -y "$package" \
+"$here/ci/apt-install.sh" "$package" \
   podman uidmap crun catatonit dbus-user-session xvfb xauth xdotool >/dev/null
 marionnet --version
 

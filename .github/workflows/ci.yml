@@ -31,7 +31,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4 and libadwaita (the GUI crate is part of the workspace)
-        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -66,7 +66,7 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: Session dependencies
-        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends xvfb
+        run: sudo ci/apt-install.sh --no-install-recommends xvfb
       - name: "Build (headless: no GTK needed)"
         run: cargo build --release -p marionnet-core -p oracle-harness
       - name: Image skeleton (names and configuration files of the published images)
@@ -95,7 +95,7 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: GTK 4, libadwaita, Xvfb, Graphviz, VDE
-        run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb fonts-cantarell graphviz vde2
+        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb fonts-cantarell graphviz vde2
       - name: Build
         run: cargo build --release
       - name: Image skeleton (names and configuration files of the published images)
