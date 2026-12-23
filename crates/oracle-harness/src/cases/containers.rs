@@ -1052,6 +1052,82 @@ fn c_10(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+/// In place of `podman`: with the trouble that the file `trouble` beside it says, when a machine
+/// is to be created.
+const TROUBLED_PODMAN: &str = r#"#!/bin/bash
+real=$(PATH=${PATH#*:} command -v podman)
+case "$(cat "${0%/*}/trouble") $1 $2" in
+    "lost create "* | "lost image exists")
+        echo 'time="2026-12-23T21:37:15Z" level=warning msg="\"/\" is not a shared mount"' >&2
+        echo 'time="2026-12-23T21:37:15Z" level=error msg="invalid internal status, try resetting the pause process with \"podman system migrate\": cannot re-exec process to join the existing user namespace"' >&2
+        exit 1 ;;
+    "full create "*) echo "Error: creating container storage: no space left on device" >&2; exit 125 ;;
+    "gone create "*) echo "Error: docker.io/kathara/base:latest: image not known" >&2; exit 125 ;;
+    "gone image exists") exit 1 ;;
+esac
+exec "$real" "$@"
+"#;
+
+// C-11 — a machine that Podman does not create: the user is told why in Podman's words, and
+// that the image is not on the computer only when it is not. With the trouble gone, it starts.
+fn c_11(ctx: &mut Ctx) -> R {
+    let programs = ctx.env.scratch.join("troubled-podman");
+    std::fs::create_dir_all(&programs)?;
+    let podman = programs.join("podman");
+    std::fs::write(&podman, TROUBLED_PODMAN)?;
+    sh(&format!("chmod 755 '{}'", podman.display()))?;
+    let mut path = vec![programs.clone()];
+    path.extend(ctx.env.oracle_path.iter().cloned());
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let mut o = LaunchOpts::default();
+    let path = std::env::join_paths(path)?.to_string_lossy().into_owned();
+    o.extra_env.push(("PATH".into(), path));
+    let s = ctx.launch(&o)?;
+    let mut f = Facts::default();
+    new_project(&s, "troubled.mar")?;
+    play(&s, &format!("add machine m1 {BASE}"))?;
+    let missing = "is not on this computer: `marionnet images fetch kathara/base`";
+    for (trouble, what, reason) in [
+        (
+            "lost",
+            "a Podman that has lost its processes",
+            "cannot create the machine: invalid internal status, try resetting the pause process \
+             with \"podman system migrate\"",
+        ),
+        (
+            "full",
+            "a disk that is full",
+            "cannot create the machine: creating container storage: no space left on device",
+        ),
+        ("gone", "an image that is not there", missing),
+    ] {
+        std::fs::write(programs.join("trouble"), trouble)?;
+        let before = s.ok("notifications")?.json["notifications"].clone();
+        let before = before.as_array().map_or(0, |a| a.len());
+        s.ok("start m1")?;
+        f.holds(
+            &format!("{what}: the reason is told"),
+            soon(60, || {
+                let all = s.ok("notifications")?.json["notifications"].clone();
+                let new = all.as_array().and_then(|a| a.get(before)).cloned();
+                let told = new.ok_or("nothing is told")?["body"].clone();
+                let told = told.as_str().unwrap_or_default();
+                that(told.contains(reason), told)
+            }),
+        );
+        s.ok("wait m1 --state=off --timeout=60")?;
+    }
+    std::fs::write(programs.join("trouble"), "none")?;
+    s.ok("start m1")?;
+    f.holds(
+        "the trouble gone, the machine starts",
+        soon(60, || inside(&s, "m1", "true")),
+    );
+    f.tell(ctx)
+}
+
 const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
 
 const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
@@ -1115,5 +1191,10 @@ pub static CASES: &[Case] = &[
         "C-10",
         "a very slow computer: the network cards, and the machine, take their time",
         c_10,
+    ),
+    case(
+        "C-11",
+        "why Podman does not create a machine is told in its words",
+        c_11,
     ),
 ];

@@ -530,12 +530,13 @@ pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
     // one question for all: does Podman work, may this user make namespaces, with how many ids?
     match crate::container::podman(&["unshare", "cat", "/proc/self/uid_map"]) {
         _ if root => out.push(Check::ok(title, "Podman, as root")),
-        Err(e) => out.push(Check::bad(
-            level,
-            title,
-            format!("Podman cannot make one for you: {e}"),
-            None,
-        )),
+        Err(e) => {
+            // it names the remedy itself, when all that it ran was killed behind its back
+            let remedy = "podman system migrate";
+            let fix = e.contains(remedy).then(|| remedy.to_string());
+            let what = format!("Podman cannot make one for you: {e}");
+            out.push(Check::bad(level, title, what, fix))
+        }
         Ok(map) if crate::container::ids_of(&map) < 65536 => {
             let user = std::env::var("USER").unwrap_or_else(|_| "$USER".into());
             let given = ["/etc/subuid", "/etc/subgid"]
@@ -622,6 +623,7 @@ fn check_container_images(inv: &Inventory, needed: bool) -> Vec<Check> {
     ));
     let mut names = vec![];
     let mut gone = vec![];
+    let mut trouble = None;
     for (kind, i) in [("machines", &inv.machine), ("routers", &inv.router)] {
         let here: Vec<&crate::inventory::Filesystem> = i
             .filesystems
@@ -634,10 +636,14 @@ fn check_container_images(inv: &Inventory, needed: bool) -> Vec<Check> {
         let list: Vec<String> = here.iter().map(|f| f.epithet.clone()).collect();
         names.push(format!("{kind} {}", list.join(", ")));
         for f in here {
-            match crate::container::image_of_file(&f.path) {
-                Some(image) if crate::container::images::is_here(&image) => {}
-                Some(image) => gone.push(crate::container::images::short_name(&image)),
-                None => gone.push(f.path.display().to_string()),
+            let Some(image) = crate::container::image_of_file(&f.path) else {
+                gone.push(f.path.display().to_string());
+                continue;
+            };
+            match crate::container::has_image(&image) {
+                Ok(true) => {}
+                Ok(false) => gone.push(crate::container::images::short_name(&image)),
+                Err(e) => trouble = Some(e),
             }
         }
     }
@@ -653,7 +659,10 @@ fn check_container_images(inv: &Inventory, needed: bool) -> Vec<Check> {
         ));
         return out;
     }
-    if gone.is_empty() {
+    if let Some(e) = trouble {
+        let what = format!("Podman cannot tell whether they are here: {e}");
+        out.push(Check::bad(level, title, what, None));
+    } else if gone.is_empty() {
         out.push(Check::ok(title, names.join("; ")));
     } else {
         out.push(Check::bad(

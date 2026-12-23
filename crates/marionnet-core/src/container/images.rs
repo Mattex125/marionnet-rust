@@ -16,7 +16,7 @@
 //! tested with. Should a registry no longer have that very version, the current one of the
 //! same name is taken: an old release of this program still finds its machines.
 
-use super::podman;
+use super::{has_image, podman};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -125,11 +125,6 @@ fn known(image: &str) -> Option<&'static Known> {
     CATALOGUE.iter().find(|k| full_reference(k.image) == full)
 }
 
-/// Is the image on this computer?
-pub fn is_here(reference: &str) -> bool {
-    podman(&["image", "exists", reference]).is_ok()
-}
-
 /// `podman pull`, its progress shown, a few tries: a registry that says "too many requests" or
 /// a network that drops are no reason to start again by hand. `once`: a single one.
 fn pull(reference: &str, once: bool) -> bool {
@@ -152,10 +147,10 @@ fn pull(reference: &str, once: bool) -> bool {
 fn obtain(image: &str) -> Result<(), String> {
     let full = full_reference(image);
     // some version of it: `podman load` brought it, on a computer without a network
-    let here = is_here(&full);
+    let here = has_image(&full)?;
     if let Some(k) = known(image) {
         let tested = format!("{}@{}", repository(&full), k.digest);
-        if is_here(&tested) || pull(&tested, here) {
+        if has_image(&tested)? || pull(&tested, here) {
             return podman(&["tag", &tested, &full]).map(|_| ());
         }
         println!(
@@ -232,10 +227,12 @@ pub fn list() -> String {
     for k in &CATALOGUE {
         let state = if !k.kinds.iter().all(|kind| installed(kind, k.image)) {
             "not installed"
-        } else if is_here(&full_reference(k.image)) {
-            "installed"
         } else {
-            "installed, but no longer on this computer: fetch it again"
+            match has_image(&full_reference(k.image)) {
+                Ok(true) => "installed",
+                Ok(false) => "installed, but no longer on this computer: fetch it again",
+                Err(_) => "installed, but Podman does not work: `marionnet doctor` says more",
+            }
         };
         out.push_str(&format!("  {:<16} {} ({state})\n", k.image, k.what));
     }
