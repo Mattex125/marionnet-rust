@@ -223,3 +223,41 @@ fn what_was_left_halfway_is_recognized() {
     // what the mirror does not have is not touched
     assert!(own.exists());
 }
+
+/// A Podman that never answers: the commands that look at its images say so, and end.
+#[test]
+fn a_podman_that_does_not_answer_is_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["podman", "newuidmap"] {
+        let program = dir.path().join(name);
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 1000\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut path = vec![dir.path().to_path_buf()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let path = std::env::join_paths(path).unwrap();
+    let (home, path) = (dir.path().join("home"), &path);
+    let installed = home.join(".local/share/marionnet/containers");
+    std::fs::create_dir_all(&installed).unwrap();
+    let image = "docker.io/kathara/base\n";
+    std::fs::write(installed.join("machine-kathara-base"), image).unwrap();
+    std::thread::scope(|both| {
+        for (args, words) in [
+            (&["doctor"][..], "Containers: Podman does not answer"),
+            (&["images", "list"], "Podman does not work"),
+        ] {
+            let home = home.clone();
+            both.spawn(move || {
+                let mut c = Command::new("timeout");
+                c.args(["90", env!("CARGO_BIN_EXE_marionnet")]).args(args);
+                c.env("PATH", path)
+                    .env("HOME", home)
+                    .env_remove("XDG_DATA_HOME");
+                let o = c.stdin(Stdio::null()).output().unwrap();
+                let said = text(&o);
+                assert!(said.contains(words), "{args:?}: {said}");
+            });
+        }
+    });
+}

@@ -312,7 +312,7 @@ fn split_terminal(spec: &str) -> Option<(String, String, String)> {
 /// sessions may be reading it: it is put in place whole.
 fn deposit(dir: &Path, name: &str, content: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    let elsewhere = || folders_of_kernels().find(|f| makes_and_runs_programs(f));
+    let elsewhere = || folders_of_kernels().find(|f| made(f) && runs_programs(f));
     let dir = Some(dir.to_path_buf()).filter(|d| runs_programs(d));
     let p = dir.or_else(elsewhere)?.join(name);
     let new = p.with_extension(std::process::id().to_string());
@@ -985,10 +985,9 @@ fn runs_programs(folder: &Path) -> bool {
     }
 }
 
-/// The same, of a folder that is made if it is not there.
-fn makes_and_runs_programs(folder: &Path) -> bool {
-    let _ = std::fs::create_dir_all(folder);
-    runs_programs(folder)
+/// The folder is there, or is made now.
+fn made(folder: &Path) -> bool {
+    std::fs::create_dir_all(folder).is_ok()
 }
 
 /// The folder where a UML kernel makes the file of its guest's memory, if left to itself
@@ -1008,13 +1007,20 @@ fn memory_folder_of_kernels() -> PathBuf {
 /// it keeps it is mounted `noexec`, as /dev/shm is in Docker and on hardened computers. The
 /// folder to give it instead of its own, if that one will not do; an error if none does.
 pub fn memory_folder() -> Result<Option<PathBuf>, String> {
-    let own = memory_folder_of_kernels();
-    if runs_programs(&own) {
+    let common = ["/dev/shm", "/tmp", "/var/tmp"].map(PathBuf::from);
+    let others = common.into_iter().chain(folders_of_kernels());
+    memory_folder_instead_of(&memory_folder_of_kernels(), others, runs_programs)
+}
+
+fn memory_folder_instead_of(
+    own: &Path,
+    mut others: impl Iterator<Item = PathBuf>,
+    will_do: impl Fn(&Path) -> bool,
+) -> Result<Option<PathBuf>, String> {
+    if will_do(own) {
         return Ok(None);
     }
-    let common = ["/dev/shm", "/tmp", "/var/tmp"].map(PathBuf::from);
-    let mut others = common.into_iter().chain(folders_of_kernels());
-    let found = others.find(|f| makes_and_runs_programs(f));
+    let found = others.find(|f| made(f) && will_do(f));
     found.map(Some).ok_or_else(|| {
         format!(
             "{} is mounted noexec, and so is every other temporary folder: the kernel cannot \
@@ -1125,6 +1131,32 @@ fn mconsole(socket: &Path, cmd: &str, timeout: f64) -> Result<String, McError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_memory_of_a_guest_is_kept_where_programs_run() {
+        let d = tempfile::tempdir().unwrap();
+        let [first, second] = ["1", "2"].map(|n| d.path().join(n));
+        let others = || [&first, &second].map(PathBuf::from).into_iter();
+        let its_own = d.path().join("own");
+        let choose = |will_do: &Path| {
+            memory_folder_instead_of(&its_own, others(), |f| f.starts_with(will_do))
+        };
+        assert_eq!(choose(d.path()), Ok(None));
+        assert_eq!(choose(&second), Ok(Some(second.clone())));
+        let none = choose(Path::new("/nowhere"));
+        assert!(none.is_err_and(|e| e.contains("mounted noexec")));
+        // (the folder of this test, which runs; and what this computer has mounted so)
+        let here = std::env::current_exe().unwrap();
+        assert!(runs_programs(here.parent().unwrap()));
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap();
+        let mounts = mounts.lines().map(|m| m.split(' ').skip(1));
+        let mounts = mounts.filter_map(|mut m| Some((m.next()?, m.nth(1)?)));
+        // (of two on the same folder the last is what is seen)
+        let seen: std::collections::BTreeMap<&str, &str> = mounts.collect();
+        for (folder, _) in seen.iter().filter(|(_, how)| how.contains("noexec")) {
+            assert!(!runs_programs(Path::new(folder)), "{folder}");
+        }
+    }
 
     #[test]
     fn only_a_file_of_the_guest_itself_is_read_or_written() {

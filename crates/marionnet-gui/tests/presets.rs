@@ -86,6 +86,58 @@ async fn settings(ui: &Ui, node: &str) -> Result<Value, String> {
     Ok(json!({"fields": f, "scripts": scripts(ui, node, &["rc_config"]).await?, "ports": ports}))
 }
 
+/// The first `T` under `w` (itself included) that `is` says.
+fn find<T: IsA<gtk::Widget>>(w: &gtk::Widget, is: &dyn Fn(&T) -> bool) -> Option<T> {
+    if let Some(it) = w.downcast_ref::<T>().filter(|t| is(t)) {
+        return Some(it.clone());
+    }
+    let children = std::iter::successors(w.first_child(), |c| c.next_sibling());
+    children.into_iter().find_map(|c| find(&c, is))
+}
+
+/// In the editor of a script Ctrl+Z takes back what the menu of the snippets has added, and then
+/// what was written before.
+async fn a_snippet_is_taken_back(ui: &Rc<Ui>) -> R {
+    inspect(ui, "m1").await?;
+    let script = |r: &adw::ActionRow| r.title() == "Startup configuration";
+    let row = find(ui.window.upcast_ref(), &script).ok_or("no row of the startup script")?;
+    ActionRowExt::activate(&row);
+    until("the editor", || ui.window.visible_dialog().is_some()).await?;
+    let editor = ui.window.visible_dialog().ok_or("no editor")?;
+    let view = find(editor.upcast_ref(), &|_: &gtk::TextView| true).ok_or("nowhere to write")?;
+    let buffer = view.buffer();
+    let now = || {
+        let all = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+        all.to_string()
+    };
+    let before = now();
+    buffer.begin_user_action();
+    buffer.insert(&mut buffer.end_iter(), "echo mine\n");
+    buffer.end_user_action();
+    let mine = now();
+    let snippet = marionnet_gui::snippets::by_id("start-apache").ok_or("no snippet")?;
+    let entry = |b: &gtk::Button| b.label().is_some_and(|l| l == snippet.title);
+    let entry = find(editor.upcast_ref(), &entry).ok_or("not in the menu")?;
+    entry.emit_clicked();
+    if !now().starts_with(&mine) || !now().contains(snippet.text.trim()) {
+        return Err(format!("after the snippet: {}", now()));
+    }
+    for expected in [mine, before] {
+        buffer.undo();
+        if now() != expected {
+            return Err(format!("taken back to {:?}, not {expected:?}", now()));
+        }
+    }
+    until("the editor closed", || match ui.window.visible_dialog() {
+        Some(d) => {
+            d.close();
+            false
+        }
+        None => true,
+    })
+    .await
+}
+
 async fn snippets_reach_the_project(ui: Rc<Ui>, dir: PathBuf) -> Result<(PathBuf, Value), String> {
     let p = dir.join("scripts.mar");
     ok(&ui, &format!("new {}", p.display())).await?;
@@ -136,6 +188,7 @@ async fn snippets_reach_the_project(ui: Rc<Ui>, dir: PathBuf) -> Result<(PathBuf
         "r1": scripts(&ui, "r1", &["rc_config_unix", "quagga_rip", "quagga_zebra"]).await?,
         "s1": scripts(&ui, "s1", &["rc_config"]).await?,
     });
+    a_snippet_is_taken_back(&ui).await?;
     ok(&ui, "close --no-save").await?;
     eprintln!("presets: snippets inserted in the editors reach the scripts");
     Ok((p, mine))

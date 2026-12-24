@@ -103,6 +103,61 @@ fn button_of_toast(ui: &Ui, text: &str) -> Option<gtk::Button> {
     find(&toast, &button)?.downcast().ok()
 }
 
+/// The path of a project is not the words of a command: two spaces are two, and what looks like
+/// an option is a name. (`back` is open, and saved, before and after.)
+async fn odd_names(ui: &Ui, dir: &Path, back: &Path) -> Result<(), String> {
+    let [odd, copy, new] = [
+        "two  spaces --timeout=1 --save",
+        "a  copy --x",
+        "a  new --exam",
+    ]
+    .map(|n| dir.join(format!("{n}.mar")));
+    ui.set_answer(Some("discard"));
+    for (action, file) in [
+        ("win.save-as-at", odd.as_path()),
+        ("win.copy-to-at", &copy),
+        ("win.open-at", back),
+        ("win.open-at", &odd),
+        ("win.new-at", &new),
+        ("win.open-at", &copy),
+        ("win.open-at", back),
+    ] {
+        activate(ui, action, Some(file));
+        until(&format!("{action} {}", file.display()), || match action {
+            "win.copy-to-at" => file.exists(),
+            _ => ui.project().file.as_deref() == Some(file),
+        })
+        .await?;
+    }
+    ui.set_answer(None);
+    until("s1 listed again", || names(ui) == ["s1"]).await
+}
+
+/// The lock of an exam is shown to whoever sits it, and is not theirs to lift.
+async fn the_lock_of_an_exam(ui: &Rc<Ui>) -> Result<(), String> {
+    let preferences = marionnet_gui::app::preferences_dialog(ui);
+    preferences.present(Some(&ui.window));
+    until("the preferences", || ui.window.visible_dialog().is_some()).await?;
+    let lock = find(preferences.upcast_ref(), &|w| {
+        let row = w.downcast_ref::<adw::SwitchRow>();
+        row.is_some_and(|r| r.title().starts_with("Forbid removing"))
+    });
+    let theirs = lock.map(|l| l.is_sensitive());
+    until("the preferences closed", || {
+        ui.window.visible_dialog().is_none_or(|d| {
+            d.close();
+            false
+        })
+    })
+    .await?;
+    match theirs {
+        Some(false) => Ok(()),
+        _ => Err(format!(
+            "the lock of the exam, if it can be lifted: {theirs:?}"
+        )),
+    }
+}
+
 /// Who leaves a project with changes is told what goes with them. Who sits an exam is not asked,
 /// and loses nothing. (`file` is open, with a hub that is not saved, before and after.)
 async fn leaving(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
@@ -129,6 +184,7 @@ async fn leaving(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
         return Err("closed, by whoever changed their mind".into());
     }
     marionnet_core::config::update_options(|o| o.exam = true);
+    the_lock_of_an_exam(ui).await?;
     activate(ui, "win.close-project", None);
     let closed = until("an exam, closed without a question", || {
         !ui.project().active
@@ -247,6 +303,13 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
     })
     .await?;
     shot("refusal-whole").await;
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .and_downcast::<adw::AlertDialog>();
+    if dialog.and_then(|d| d.default_response()).as_deref() != Some("ok") {
+        return Err("Enter does not close a text that was read".into());
+    }
     if ui.project().saved {
         return Err("a project that could not be written is shown as saved".into());
     }
@@ -414,6 +477,7 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
     if ui.project().file.as_deref() != Some(&p2) {
         return Err("copy-to changed the project's name".into());
     }
+    odd_names(&ui, &dir, &p2).await?;
 
     // a name written without its extension: asked before the file it becomes is replaced
     let one = p1.with_extension("");

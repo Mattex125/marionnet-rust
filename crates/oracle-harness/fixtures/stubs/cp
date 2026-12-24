@@ -1,0 +1,9 @@
+#!/bin/bash
+# cp — the real one; while the file $MRN_DISK_FULL is there, one that finds the disk full: what
+# there was room for stays behind, as the real one leaves it.
+if [[ -n $MRN_DISK_FULL && -e $MRN_DISK_FULL ]]; then
+  head -c 100 "${@: -2:1}" > "${@: -1}"
+  echo "cp: error writing '${*: -1}': No space left on device" >&2
+  exit 1
+fi
+exec "$MRN_SPY_REAL" "$@"

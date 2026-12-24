@@ -601,16 +601,17 @@ pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
     let root = unsafe { libc::geteuid() } == 0;
     // one question for all: does Podman work, may this user make namespaces, with how many ids?
     match crate::container::ask_podman(&["unshare", "cat", "/proc/self/uid_map"]) {
+        Err(e) if e.starts_with(crate::container::NO_ANSWER) => {
+            let what = format!("{e}. Until it does, no machine that is a container starts");
+            out.push(Check::bad(level, title, what, None))
+        }
+        // (to root Podman refuses `unshare`: nothing is learnt from it)
         _ if root => out.push(Check::ok(title, "Podman, as root")),
         Err(e) => {
             // it names the remedy itself, when all that it ran was killed behind its back
             let remedy = "podman system migrate";
             let fix = e.contains(remedy).then(|| remedy.to_string());
-            let what = if e.starts_with(crate::container::NO_ANSWER) {
-                format!("{e}. Until it does, no machine that is a container starts")
-            } else {
-                format!("Podman cannot make one for you: {e}")
-            };
+            let what = format!("Podman cannot make one for you: {e}");
             out.push(Check::bad(level, title, what, fix))
         }
         Ok(map) if crate::container::ids_of(&map) < 65536 => {

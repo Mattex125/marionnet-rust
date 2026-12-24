@@ -2562,6 +2562,22 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(240),
         run: l2_43,
     },
+    Case {
+        id: "L2-44",
+        level: Level::L2,
+        title: "the disk of a machine cannot be copied: it does not start on half of it",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_44,
+    },
+    Case {
+        id: "L2-45",
+        level: Level::L2,
+        title: "opened where an image is missing: start-all does not save without its machines",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_45,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3137,5 +3153,93 @@ fn l2_43(ctx: &mut Ctx) -> R {
     settle();
     let rules = sh("iptables-save | grep 192.168.212 || true")?;
     ensure!(rules.is_empty(), "still there: {rules}");
+    Ok(())
+}
+
+// L2-44 — no room for the disk that a machine starts from: it does not start, the user is told,
+// and once there is room it starts from the state where it was left. (The original starts it on
+// what there is of the copy, with a warning: the rest of its files is lost.)
+fn l2_44(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let full = (ctx.env.scratch).join(format!("full-{}", std::process::id()));
+    let mut o = l2_opts();
+    o.stubs.insert("cp".into(), stub("cp"));
+    o.extra_env
+        .push(("MRN_DISK_FULL".into(), full.display().to_string()));
+    let s = ctx.launch(&o)?;
+    new_project(&s, "full.mar")?;
+    play(&s, "add machine m1")?;
+    start(&s, "m1")?;
+    stop(&s, "m1")?;
+    let disks = || {
+        sh(&format!(
+            "cd '{}'/tmp/*/*/states; ls *.cow",
+            s.dir.display()
+        ))
+    };
+    let left = (s.ok("history")?.json, disks()?);
+
+    std::fs::write(&full, "")?;
+    s.ok("start m1")?;
+    let title = "\"m1\" was not started";
+    let told = wait_until(Duration::from_secs(60), || {
+        let told = s
+            .ctl("notifications")
+            .map(|r| r.json["notifications"].clone());
+        told.is_ok_and(|t| (t.as_array().into_iter().flatten()).any(|n| n["title"] == title))
+    });
+    let off = s.ctl("wait m1 --state=off --timeout=30")?;
+    ensure!(told && off.ok(), "{}", s.ok("notifications")?.raw);
+    ensure!(
+        (s.ok("history")?.json, disks()?) == left,
+        "not as before: {} / {}",
+        s.ok("history")?.raw,
+        disks()?
+    );
+    std::fs::remove_file(&full)?;
+    start(&s, "m1")?;
+    let rows = s.ok("history")?.json["rows"].clone();
+    let last = &rows[0]["children"][0]["children"];
+    ensure!(last.as_array().map(Vec::len) == Some(1), "{rows}");
+    Ok(())
+}
+
+// L2-45 — a project opened where the image of its machine is not installed has lost the machine:
+// to save it then is the user's choice, not something that start-all does by itself (it saves a
+// network that never ran, as in the original: L2-28).
+fn l2_45(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let here = launch_l2(ctx)?;
+    let lab = new_project(&here, "lab.mar")?;
+    play(
+        &here,
+        "add machine m1\nadd switch s1\nconnect c1 m1:eth0 s1:port1\nsave",
+    )?;
+    let whole = std::fs::read(&lab)?;
+
+    let mut o = l2_opts();
+    let nowhere = here.dir.join("home").display().to_string();
+    o.extra_env
+        .push(("MARIONNET_FILESYSTEMS_PATH".into(), nowhere));
+    let s = ctx.launch(&o)?;
+    s.ok(&format!("open {}", lab.display()))?;
+    ensure!(component_names(&s)? == ["s1"], "{:?}", component_names(&s)?);
+    // something to save, or start-all has nothing to put away
+    play(&s, "add switch s2")?;
+    s.ok("start-all")?;
+    let on = s.ctl("wait-all --state=on --timeout=60")?;
+    ensure!(on.ok(), "{}", on.raw);
+    ensure!(std::fs::read(&lab)? == whole, "saved, without its machine");
+    s.ok("poweroff-all")?;
+    let off = s.ctl("wait-all --state=off --timeout=60")?;
+    ensure!(off.ok(), "{}", off.raw);
+    // what the user asks for is done
+    s.ok("save")?;
+    let saved = read_mar(&lab)?.text("netmodel/network.json");
+    ensure!(saved.is_some_and(|t| !t.contains("\"m1\"")), "not saved");
     Ok(())
 }
