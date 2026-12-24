@@ -155,6 +155,7 @@ fn start_once(sh: &Shared, id: u64) -> bool {
     let is_it = |n: &crate::model::Node| n.id == id && n.state == DevState::NoDevice;
     let changed = st.net.nodes.iter().any(is_it);
     if let Err(NotStarted::Disk(state, why)) = &spawned {
+        uml.terminate();
         without_its_disk(&mut st, &name, state, why);
         return changed;
     }
@@ -198,7 +199,7 @@ fn without_its_disk(st: &mut State, name: &str, state: &Path, why: &str) {
         "Its disk could not be copied for this start ({}). Nothing is lost: once there is room in \
          {}, it starts from the state where it was left.",
         crate::host::markup_escape(why),
-        crate::host::markup_escape(&crate::model::temporary_directory().display().to_string()),
+        st.net.temporary_folder(),
     );
     let title = format!("\"{name}\" was not started");
     st.notes.push("error", &title, &body, vec![]);

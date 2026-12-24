@@ -715,14 +715,12 @@ impl Uml {
         self.cleanup();
     }
 
-    /// `terminate` (poweroff).
+    /// `terminate` (poweroff). A guest whose kernel never started has only something to give back.
     pub fn terminate(&mut self) {
-        let Some(console) = self.console() else {
-            return;
-        };
-        let Some(p) = self.process.take() else { return };
-        p.stop_monitoring();
-        self.power_off(&console, &p);
+        if let (Some(console), Some(p)) = (self.console(), self.process.take()) {
+            p.stop_monitoring();
+            self.power_off(&console, &p);
+        }
         self.cleanup();
     }
 

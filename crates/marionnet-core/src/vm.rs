@@ -357,13 +357,12 @@ pub fn tell_of_little_room(st: &mut State) {
     if st.notes.list.iter().any(|n| n.title == title) {
         return;
     }
-    let folder = crate::model::temporary_directory();
     let body = format!(
         "{} MB in {}. When there is none, what the machines write is lost. To have more: delete \
          files of yours there, delete the old states of the disks (the Snapshots view), or save \
          the project, choose another temporary folder and open the project again.",
         left >> 20,
-        crate::host::markup_escape(&folder.display().to_string()),
+        st.net.temporary_folder(),
     );
     st.notes.push("warning", title, &body, vec![]);
 }

@@ -361,9 +361,8 @@ fn images(args: &[String]) -> i32 {
     let dry_run = iargs.iter().any(|a| a == "--dry-run");
     if args[0] == "list" {
         let code = installer.list();
-        if code == 0 {
-            print!("\n{}", container::images::list());
-        }
+        // (those of Podman do not depend on that site)
+        print!("\n{}", container::images::list());
         return code;
     }
     let code = installer.fetch(dry_run);

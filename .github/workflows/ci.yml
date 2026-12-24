@@ -37,7 +37,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Unit and property tests
-        run: cargo test --workspace --release
+        run: ci/cargo-test.sh --workspace --release
 
   # The dependencies against the RustSec advisories: a .mar is untrusted input, and its
   # parsers are crates (serde_json among them).
@@ -108,13 +108,13 @@ jobs:
           GTK_A11Y: none
         run: |
           export MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet"
-          xvfb-run -a cargo test --release -p marionnet-gui --test smoke
-          xvfb-run -a cargo test --release -p marionnet-gui --test canvas
-          xvfb-run -a cargo test --release -p marionnet-gui --test editing
-          xvfb-run -a cargo test --release -p marionnet-gui --test inspector
-          xvfb-run -a cargo test --release -p marionnet-gui --test tables
-          xvfb-run -a cargo test --release -p marionnet-gui --test presets
-          xvfb-run -a cargo test --release -p marionnet-gui --test a11y
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test smoke
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test canvas
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test editing
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test inspector
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test tables
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test presets
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test a11y
       - name: L1 on the GUI backend, twice
         run: |
           sudo env "PATH=$PATH" \

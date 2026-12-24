@@ -1,4 +1,4 @@
-// `marionnet images fetch` when the download does not reach its end.
+// `marionnet images` when the download does not reach its end, or somebody does not answer.
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -224,33 +224,67 @@ fn what_was_left_halfway_is_recognized() {
     assert!(own.exists());
 }
 
+/// A `PATH` where these programs come first: shell scripts, in `dir`.
+fn with_programs(dir: &Path, programs: &[(&str, String)]) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).unwrap();
+    for (name, script) in programs {
+        let program = dir.join(name);
+        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut path = vec![dir.to_path_buf()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    std::env::join_paths(path).unwrap()
+}
+
+/// A site that does not answer is not waited for as long as wget would, and Podman's images are
+/// listed all the same.
+#[test]
+fn a_site_that_says_nothing_is_not_waited_for() {
+    if !marionnet_core::container::UML_RUNS_HERE {
+        return;
+    }
+    let t = Trial::new();
+    let asked = t.dir.path().join("asked");
+    let wget = format!("echo \"$@\" >> '{}'\nexit 4", asked.display());
+    let path = with_programs(&t.dir.path().join("bin"), &[("wget", wget)]);
+    let site = "http://127.0.0.1:9/images";
+    let mut c = t.command(&["images", "list", "--from", site]);
+    let o = c.env("PATH", path).output().unwrap();
+    let said = text(&o);
+    assert_eq!(o.status.code(), Some(2), "{said}");
+    assert!(said.contains(&format!("cannot read the catalogue at {site}")));
+    assert!(said.contains("Container images"), "{said}");
+    let asked = std::fs::read_to_string(asked).unwrap();
+    let words = |file: &str| format!("-T 15 -t 2 -q -O - -- {site}/{file}\n");
+    assert_eq!(asked, words("SHA256SUMS") + &words(""));
+}
+
 /// A Podman that never answers: the commands that look at its images say so, and end.
 #[test]
 fn a_podman_that_does_not_answer_is_said() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    for name in ["podman", "newuidmap"] {
-        let program = dir.path().join(name);
-        std::fs::write(&program, "#!/bin/sh\nexec sleep 1000\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let mut path = vec![dir.path().to_path_buf()];
-    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let path = std::env::join_paths(path).unwrap();
-    let (home, path) = (dir.path().join("home"), &path);
-    let installed = home.join(".local/share/marionnet/containers");
+    let t = Trial::new();
+    let silent = ["podman", "newuidmap"].map(|name| (name, "exec sleep 1000".to_string()));
+    let path = &with_programs(&t.dir.path().join("bin"), &silent);
+    let installed = t.installed().join("containers");
     std::fs::create_dir_all(&installed).unwrap();
     let image = "docker.io/kathara/base\n";
     std::fs::write(installed.join("machine-kathara-base"), image).unwrap();
+    let home = &t.dir.path().join("home");
+    let mirror = t.mirror().display().to_string();
+    let mut list = vec!["images", "list"];
+    if marionnet_core::container::UML_RUNS_HERE {
+        list.extend(["--from", &mirror]);
+    }
     std::thread::scope(|both| {
         for (args, words) in [
-            (&["doctor"][..], "Containers: Podman does not answer"),
-            (&["images", "list"], "Podman does not work"),
+            (vec!["doctor"], "Containers: Podman does not answer"),
+            (list, "Podman does not work"),
         ] {
-            let home = home.clone();
             both.spawn(move || {
                 let mut c = Command::new("timeout");
-                c.args(["90", env!("CARGO_BIN_EXE_marionnet")]).args(args);
+                c.args(["90", env!("CARGO_BIN_EXE_marionnet")]).args(&args);
                 c.env("PATH", path)
                     .env("HOME", home)
                     .env_remove("XDG_DATA_HOME");

@@ -296,11 +296,20 @@ fn root_in(dir: &Path) -> Option<String> {
     roots.next().is_none().then_some(root)
 }
 
-/// Is there anything in this project?
+/// The network of the project in a working folder, if one was written there.
+fn network_in(dir: &Path, root: &str) -> Option<Result<xforest::Forest, String>> {
+    let text = match std::fs::read(mar::ProjectPaths::new(dir, root).network()) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        text => text.map_err(|e| e.to_string()),
+    };
+    Some(text.and_then(|t| xforest::of_text(&t).map_err(|e| e.0)))
+}
+
+/// Is there anything in this project? One that cannot be read (the computer went down while it
+/// was being written) may be all of somebody's work.
 fn has_components(dir: &Path, root: &str) -> bool {
-    let network = std::fs::read(mar::ProjectPaths::new(dir, root).network());
-    let network = network.ok().and_then(|b| xforest::of_text(&b).ok());
-    network.is_some_and(|f| f.iter().any(|tree| !tree.children.is_empty()))
+    let anything = |f: xforest::Forest| f.iter().any(|tree| !tree.children.is_empty());
+    network_in(dir, root).is_some_and(|network| network.map_or(true, anything))
 }
 
 /// When a file of the project was last written: a document, or the disk of a machine.
@@ -470,6 +479,8 @@ impl Leftover {
         let left_out: Vec<String> = states.filter(not_kept).collect();
         // what a guest's root closed in its shared folder could not be read
         crate::uml::reopen(&self.dir.join(&root).join("hostfs"));
+        let network = network_in(&self.dir, &root).and_then(Result::err);
+        let network = network.map(|e| format!("the network itself cannot be read: {e}"));
 
         let beside = self.project.parent().map(Path::to_path_buf);
         let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -477,7 +488,7 @@ impl Leftover {
         for folder in [beside, home].into_iter().flatten().filter(|d| d.is_dir()) {
             let file = self.free_name(&folder);
             match mar::create(&file, &self.dir, &root, &left_out) {
-                Ok(not_read) => return Ok(self.recovered(file, not_read)),
+                Ok(not_read) => return Ok(self.recovered(file, network, not_read)),
                 Err(e) => why = e.0,
             }
         }
@@ -500,10 +511,16 @@ impl Leftover {
     }
 
     /// It is in `file`, but for what could not be read, or for the disks that were lost.
-    fn recovered(self, file: PathBuf, not_read: Option<String>) -> Recovered {
+    fn recovered(
+        self,
+        file: PathBuf,
+        network: Option<String>,
+        not_read: Option<String>,
+    ) -> Recovered {
         let entries = std::fs::read_dir(&self.dir).into_iter().flatten().flatten();
         let lost = entries.filter_map(|e| crate::container::lost_in(&e.path()));
-        let missing: Vec<String> = not_read.into_iter().chain(lost).collect();
+        let missing = network.into_iter().chain(not_read).chain(lost);
+        let missing: Vec<String> = missing.collect();
         let missing = (!missing.is_empty()).then(|| missing.join("\n"));
         let left = (missing.is_some() || !self.marked).then(|| self.dir.clone());
         match &left {
@@ -761,7 +778,20 @@ mod tests {
         assert!(left(&dir).discard().is_ok() && !dir.exists());
         let mut st = session(&file);
         st.keep_recoverable();
-        assert!(!left(&dies(st, d.path())).unsaved);
+        let dir = dies(st, d.path());
+        assert!(!left(&dir).unsaved);
+        // but what cannot be read may be anything: it is not thrown away as if it were nothing
+        let root = root_in(&dir).unwrap();
+        let network = mar::ProjectPaths::new(&dir, &root).network();
+        std::fs::write(&network, "").unwrap();
+        assert!(left(&dir).unsaved);
+        let done = left(&dir).recover().unwrap();
+        let missing = done.missing.unwrap();
+        assert!(missing.starts_with("the network itself"), "{missing}");
+        assert!(done.file.is_file() && network.exists());
+        // (never written, there was nothing)
+        std::fs::remove_file(&network).unwrap();
+        assert!(!has_components(&dir, &root));
     }
 
     /// A folder of the original, or of a Marionnet before 0.3.0, has no mark: it is made a

@@ -392,6 +392,12 @@ impl Network {
         ]
     }
 
+    /// The temporary folder in which the project is unpacked, in words for the user.
+    pub(crate) fn temporary_folder(&self) -> String {
+        let folder = self.working_dir.parent().unwrap_or(Path::new("/tmp"));
+        crate::host::markup_escape(&folder.display().to_string())
+    }
+
     pub fn hostfs_of(&self, name: &str) -> PathBuf {
         self.root.join("hostfs").join(name)
     }

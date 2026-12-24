@@ -15,6 +15,7 @@ use crate::session::{Backend, Kernels, LaunchOpts, Session};
 use crate::spy::{self, Call};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -3180,6 +3181,18 @@ fn l2_44(ctx: &mut Ctx) -> R {
         ))
     };
     let left = (s.ok("history")?.json, disks()?);
+    // the network cards made on this computer for the machine, and not given back
+    let cards = || {
+        let mut held = BTreeSet::new();
+        for c in spy::read(&s.spy_log()) {
+            match &c.argv[..] {
+                [.., verb, card, _] if verb == "create-ghost" => held.insert(card.clone()),
+                [.., verb, card] if verb == "delete" => held.remove(card),
+                _ => continue,
+            };
+        }
+        held
+    };
 
     std::fs::write(&full, "")?;
     s.ok("start m1")?;
@@ -3198,8 +3211,10 @@ fn l2_44(ctx: &mut Ctx) -> R {
         s.ok("history")?.raw,
         disks()?
     );
+    ensure!(cards().is_empty(), "still there: {:?}", cards());
     std::fs::remove_file(&full)?;
     start(&s, "m1")?;
+    ensure!(cards().len() == 1, "{:?}", cards());
     let rows = s.ok("history")?.json["rows"].clone();
     let last = &rows[0]["children"][0]["children"];
     ensure!(last.as_array().map(Vec::len) == Some(1), "{rows}");

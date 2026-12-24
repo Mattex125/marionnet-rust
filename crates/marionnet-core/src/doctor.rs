@@ -879,18 +879,18 @@ fn check_shadowing() -> Option<Check> {
     ))
 }
 
-fn check_working_directory() -> Check {
+fn check_working_directory(folders: Vec<PathBuf>) -> Check {
     let title = "Working directory";
     let mut refused = vec![];
-    for tmp in crate::model::temporary_directories() {
+    for tmp in folders {
         let why = crate::model::why_not_temporary(&tmp).or_else(|| why_not_a_file(&tmp));
         match why {
             Some(why) => refused.push(format!("{}: {why}", tmp.display())),
             None if refused.is_empty() => return check_sparse_files(title, &tmp),
             None => {
-                let instead = format!("projects are unpacked in {} instead", tmp.display());
-                refused.push(instead);
-                let fix = "export MARIONNET_TMPDIR=/tmp".into();
+                let instead = tmp.display();
+                refused.push(format!("projects are unpacked in {instead} instead"));
+                let fix = format!("export MARIONNET_TMPDIR={instead}");
                 return Check::bad(Level::Warn, title, refused.join("; "), Some(fix));
             }
         }
@@ -957,7 +957,7 @@ fn check_sparse_files(title: &str, tmp: &Path) -> Check {
                  writes gigabytes instead of megabytes",
                 tmp.display()
             ),
-            Some("export MARIONNET_TMPDIR=/tmp   (a local disk)".into()),
+            Some("export MARIONNET_TMPDIR=FOLDER   (one on a local disk)".into()),
         )
     }
 }
@@ -1017,7 +1017,9 @@ pub fn run() -> Vec<Check> {
     out.push(check_tun(needed || containers));
     out.extend(check_gates());
     out.extend(check_shadowing());
-    out.push(check_working_directory());
+    out.push(check_working_directory(
+        crate::model::temporary_directories(),
+    ));
     out.extend(check_unsaved_work());
     if !needed {
         out.extend(check_memory_folder());
@@ -1111,6 +1113,22 @@ mod tests {
         let nothing = said(&d.path().join("empty"));
         assert_eq!(nothing.len(), 2);
         assert!(nothing[0].contains("no machine filesystem"));
+    }
+
+    /// The remedy names a folder that will do, not one of those that will not.
+    #[test]
+    fn the_folder_of_the_projects() {
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let (absent, good) = (d.path().join("absent"), d.path().to_path_buf());
+        let said = |folders: &[&PathBuf]| {
+            check_working_directory(folders.iter().map(|f| f.to_path_buf()).collect())
+        };
+        assert_eq!(said(&[&good, &absent]).level, Level::Ok);
+        let c = said(&[&absent, &good]);
+        let fix = format!("export MARIONNET_TMPDIR={}", good.display());
+        assert_eq!((c.level, c.fix), (Level::Warn, Some(fix)));
+        assert!(c.detail.contains("there is no such folder"), "{}", c.detail);
+        assert_eq!(said(&[&absent]).level, Level::Fail);
     }
 
     #[test]

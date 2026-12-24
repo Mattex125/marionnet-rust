@@ -19,6 +19,29 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 const SCRIPT: &str = include_str!("../../../host/marionnet-install.sh");
 
+/// What bash reads before the script. To a server that accepts and then says nothing, the script
+/// gives all the time that wget (15 minutes, 20 times) and curl (for ever) do, without a word.
+/// The list is short, and somebody waits for it; an image is long, and wget goes on with it from
+/// where it had got.
+const PATIENCE: &str = r#"
+if command -v wget > /dev/null; then
+  wget() {
+    case ${!#} in
+      */ | */SHA256SUMS) command wget -T 15 -t 2 "$@" ;;
+      *) command wget -T 30 -t 10 "$@" ;;
+    esac
+  }
+fi
+if command -v curl > /dev/null; then
+  curl() {
+    case ${!#} in
+      */ | */SHA256SUMS) command curl --connect-timeout 15 --speed-time 15 "$@" ;;
+      *) command curl --connect-timeout 30 --speed-time 60 "$@" ;;
+    esac
+  }
+fi
+"#;
+
 /// The signal by which we were told to end.
 static TOLD: AtomicI32 = AtomicI32::new(0);
 
@@ -37,8 +60,10 @@ impl Installer {
             .prefix("marionnet-images-")
             .tempdir()
             .map_err(|e| format!("no temporary directory: {e}"))?;
-        let script = dir.path().join("marionnet-install.sh");
-        std::fs::write(&script, SCRIPT).map_err(|e| format!("{}: {e}", script.display()))?;
+        for (name, text) in [("marionnet-install.sh", SCRIPT), ("patience.sh", PATIENCE)] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
         Ok(Installer {
             dir,
             args: args.to_vec(),
@@ -50,6 +75,7 @@ impl Installer {
         let mut c = Command::new("bash");
         c.arg(self.dir.path().join("marionnet-install.sh"))
             .args(&self.args)
+            .env("BASH_ENV", self.dir.path().join("patience.sh"))
             .env("TMPDIR", self.dir.path());
         c
     }
