@@ -44,6 +44,7 @@ pub mod project;
 pub mod recovery;
 pub mod registry;
 pub mod remains;
+pub mod screen;
 pub mod serve;
 pub mod sim;
 pub mod treeview;

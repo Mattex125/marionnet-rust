@@ -335,16 +335,6 @@ fn numeric_tz() -> String {
     }
 }
 
-/// `X.guest_display_dot_screen`, from `$DISPLAY`.
-pub fn guest_display_dot_screen() -> String {
-    let d = std::env::var("DISPLAY").unwrap_or_default();
-    let after = d.rsplit(':').next().unwrap_or("0");
-    let mut it = after.splitn(2, '.');
-    let display = it.next().filter(|s| !s.is_empty()).unwrap_or("0");
-    let screen = it.next().filter(|s| !s.is_empty()).unwrap_or("0");
-    format!("{display}.{screen}")
-}
-
 fn netmask_of_cidr(c: i64) -> String {
     let m: u32 = if c <= 0 {
         0
@@ -857,7 +847,12 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
     } else {
         let _ = std::fs::remove_file(h.join(relay_ipv6));
     }
-    let mut bp = vec![("x11_display_number".to_string(), guest_display_dot_screen())];
+    // (a container has no way to the screen)
+    let screen = match g.container {
+        true => "0.0".to_string(),
+        false => crate::screen::for_a_guest(),
+    };
+    let mut bp = vec![("x11_display_number".to_string(), screen)];
     bp.push(("ethernet_interfaces_no".into(), g.ifaces.len().to_string()));
     for (i, f) in g.ifaces.iter().enumerate() {
         bp.extend(iface_bindings(i, f));

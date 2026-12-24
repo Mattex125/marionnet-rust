@@ -20,6 +20,8 @@ sudo marionnet images fetch --system   # for every account (a computer lab)
 marionnet images list            # what is published, and what is installed
 ```
 
+A download that stops halfway goes on with the same command, which takes only what is missing.
+
 On an ARM computer the images are Kathará's, and each account has its own
 ([below](#machines-that-are-containers)).
 
@@ -54,6 +56,26 @@ Projects saved by older Marionnet versions (1.x) open too, with a warning: savin
 current format, which those versions cannot read, so save under another name to keep the
 original. Projects from Marionnet 0.90 must first be saved once by the original Marionnet.
 
+### If Marionnet stops halfway
+
+After a crash, a power cut or the end of your desktop session, the work that you had not saved is
+still in Marionnet's temporary folder, the disks of the machines included. The next time that it
+starts, Marionnet says what it found and offers to make a project of it: a new file beside the old
+one, `recovered-NAME.DATE.mar`, which never replaces yours. In a terminal:
+
+```bash
+marionnet recover --list      # what there is; without --list, a project of each
+```
+
+The temporary folder is `/tmp`, which on many systems does not outlive the computer: on Debian 13,
+Arch and Fedora it is in memory, on Ubuntu it is emptied at each start. There a crash of Marionnet
+loses nothing, a power cut does. To be safe from that too, keep the open projects in a folder that
+stays, with this line in the file `~/.marionnet/marionnet.conf` (make it, if it is not there):
+
+```bash
+MARIONNET_TMPDIR=/var/tmp
+```
+
 ## Drawing the network
 
 - **Add** a component from the dock on the left: click (it appears in view) or drag it onto the
@@ -84,8 +106,30 @@ Marionnet has none: its components are placed automatically the first time.
 - Each cable has a **light at each end**: green when the link works, amber when it has
   defects, red when it is down after having run, dark when nothing ran there yet. The lights
   flash when traffic passes.
+- **Disconnect**, in the menu of a cable, unplugs it while the network runs, to see what the
+  network does without it; **Reconnect** plugs it in again.
 - **Double-click** a running machine (or select it and press `Enter`) to open its console again;
   on a router it opens a Quagga terminal, on a switch its VDE terminal.
+
+### Graphical programs of the machines
+
+`wireshark`, `xterm`, `geany` and the other graphical programs of a Debian machine open on your
+screen: write the name in the machine's console (with `&` after it, to go on using the console).
+They come through the hidden card that joins each machine to your computer (`eth42`), so they need:
+
+- the [privileged helper](README.md#optional-the-guests-way-to-the-host-and-the-bridges), once;
+  `marionnet doctor` says whether it is there;
+- a firewall, if your computer has one, that lets in what comes from the network `172.23.0.0/16`
+  (with ufw: `sudo ufw allow from 172.23.0.0/16`);
+- on the older Debian wheezy image, `mount /dev/pts` in the machine before `xterm` or `ssh`, as in
+  the original Marionnet.
+
+On your screen they are like your own programs, which see each other's windows and keys: start
+only the projects of people you trust. No other computer can use your screen this way, nor the
+other users of this computer.
+
+The routers and the machines that are [containers](#machines-that-are-containers) have none: look
+at the traffic with `tcpdump`.
 
 ## The inspector
 
@@ -110,7 +154,8 @@ A value the network refuses is shown in red on its field, with the reason.
 ## The tables
 
 The views at the top (`Alt+1` to `Alt+5`) show the whole project at once: **Interfaces**,
-**Defects**, **Snapshots** and **Documents**, editable in place, with a filter by component.
+**Defects**, **Snapshots** and **Documents**, editable in place, the first three with a filter by
+component.
 **Snapshots** are the saved disk states of the machines and routers; their menu starts a
 component in a state, exports a state as a variant, or deletes states (each component always
 keeps its first one). **Documents** are files kept in the project: import, open, remove.
@@ -189,10 +234,11 @@ in any project. They live in `~/.local/share/marionnet/templates`.
 ## Exam mode
 
 With `--exam`, powering off and removing components that have run are disabled (a banner
-says so), and consoles and terminals are recorded into the project's documents.
+says so), and consoles and terminals are recorded into the project's documents. With
+`--exam-allow-delete` too, what has run can be removed.
 
 ## Preferences and shortcuts
 
-**Preferences** (`Ctrl+,`) holds the style (light, dark, or as the system), the debug mode,
-whether to keep every snapshot when saving, the exam lock on deletion, and where projects are
-unpacked while open. **Keyboard Shortcuts** (`Ctrl+?`) lists every key.
+**Preferences** (`Ctrl+,`) holds the style (light, dark, or as the system) and, until you quit, the
+debug mode, whether to keep every snapshot when saving, and where the next project is unpacked
+while open. **Keyboard Shortcuts** (`Ctrl+?`) lists every key.

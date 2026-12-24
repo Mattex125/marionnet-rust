@@ -8,8 +8,8 @@
 // never parallelizes L3): they share the host network, the eth42 address plan and NET_ADMIN.
 //
 // Guest images: the i386 images (debian-wheezy, guignol machine and router, kernel
-// linux-6.12.95-i386). The x86_64 trixie image is exercised by L3-18 and L3-22, which need a
-// host without AMX (see Need::Uml64). With `--guests container` the same cases are played with
+// linux-6.12.95-i386). The x86_64 trixie image is exercised by L3-18, L3-22 and L3-26, which need
+// a host without AMX (see Need::Uml64). With `--guests container` the same cases are played with
 // Kathará's images in their place (Session::for_its_guests), on any processor.
 
 use super::common::*;
@@ -1394,6 +1394,64 @@ fn l3_24(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L3-25 — a graphical program of a guest is on the user's screen, as long as it goes on.
+fn l3_25(ctx: &mut Ctx) -> R {
+    on_the_screen(ctx, WHEEZY)
+}
+
+// L3-26 — the same with the image of a new machine, trixie (needs a host without AMX).
+fn l3_26(ctx: &mut Ctx) -> R {
+    on_the_screen(ctx, "")
+}
+
+/// Two guests of this image, each with a clock on the screen of the session.
+fn on_the_screen(ctx: &mut Ctx, image: &str) -> R {
+    if ctx.env.containers.is_some() {
+        ctx.note("a container has no way to the screen");
+        return Ok(());
+    }
+    let original = matches!(ctx.backend, Backend::Oracle);
+    if original && !kernel_has_ipv6() {
+        return skip("without IPv6 the original gives its guests no way to the screen");
+    }
+    let s = l3_session(ctx)?;
+    let windows = || sh(&format!("xwininfo -display {} -root -tree", s.display));
+    windows()?;
+    let clocks = || -> Vec<&str> {
+        let windows = windows().unwrap_or_default();
+        let shown = |c: &&str| windows.contains(&format!("\"{c}\":"));
+        ["clock-m1", "clock-m2"].into_iter().filter(shown).collect()
+    };
+    let shown = |right: &[&str], after: &str| {
+        let right = || clocks() == right;
+        ensure!(
+            wait_until(Duration::from_secs(60), right),
+            "{after}, on the screen: {}",
+            windows()?
+        );
+        Ok(())
+    };
+    new_project(&s, "screen.mar")?;
+    play(
+        &s,
+        &format!("add machine m1 {image}\nadd machine m2 {image}"),
+    )?;
+    boot(&s, &["m1", "m2"], &["m1", "m2"])?;
+    for m in ["m1", "m2"] {
+        let clock = format!("DISPLAY=:0 setsid xclock -title clock-{m} > /dev/null 2>&1 &");
+        exec(&s, m, &clock, 60)?;
+    }
+    shown(&["clock-m1", "clock-m2"], "two programs begun")?;
+    exec(&s, "m1", "pkill xclock", 60)?;
+    shown(&["clock-m2"], "the one of m1 ended")?;
+    // (the original's relay does not know that the guest is no more)
+    if !original {
+        s.ok("poweroff m2")?;
+        shown(&[], "m2 gone at once")?;
+    }
+    Ok(())
+}
+
 const IMG: &[Need] = &[Need::Images, Need::I386, Need::NetAdmin];
 
 pub static CASES: &[Case] = &[
@@ -1588,6 +1646,22 @@ pub static CASES: &[Case] = &[
         needs: IMG,
         timeout: Duration::from_secs(900),
         run: l3_24,
+    },
+    Case {
+        id: "L3-25",
+        level: Level::L3,
+        title: "a graphical program of a guest is on the user's screen",
+        needs: IMG,
+        timeout: Duration::from_secs(900),
+        run: l3_25,
+    },
+    Case {
+        id: "L3-26",
+        level: Level::L3,
+        title: "a graphical program on the screen: the same with the image of a new machine",
+        needs: &[Need::Images, Need::NetAdmin, Need::Uml64],
+        timeout: Duration::from_secs(900),
+        run: l3_26,
     },
 ];
 

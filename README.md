@@ -54,7 +54,11 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
 - **Drawing**: drag components and cables on a canvas; each end of a cable says which card or
   port it is plugged into, and the addresses can be shown too; one click arranges everything.
 - **Running**: start, stop, suspend, power off; LEDs show each link's state and flash with the
-  traffic; every machine has its console, every switch and router its terminal.
+  traffic; every machine has its console, every switch and router its terminal; Wireshark and the
+  other graphical programs of the Debian machines
+  [open on your screen](USER-GUIDE.md#graphical-programs-of-the-machines).
+- **Losing nothing**: what you had not saved when Marionnet, or your session, ended abruptly is
+  offered back [the next time](USER-GUIDE.md#if-marionnet-stops-halfway).
 - **Configuring**: memory, distribution, cards, IPv4/IPv6 addresses and gateways, startup
   scripts with ready-made snippets (forwarding, routes, NAT, services, VLANs, routing daemons),
   templates of components to reuse across projects.
@@ -273,7 +277,9 @@ marionnet images fetch --from https://example.org/my-images/
 ```
 
 Then `marionnet doctor` lists what it finds, and the distribution and kernel choices of a
-machine offer the new image.
+machine offer the new image. New machines get the first image in alphabetical order; another one,
+with a line in `~/.marionnet/marionnet.conf` (for every account, `/etc/marionnet/marionnet.conf`):
+`MARIONNET_MACHINE_FILESYSTEM=mylab`, and `MARIONNET_ROUTER_FILESYSTEM` for the routers.
 
 ### Machines that are containers
 
@@ -304,10 +310,12 @@ Any container image that has `bash` can be a machine:
 marionnet images fetch kathara/bind debian:13
 ```
 
-A project moves freely between a PC and an ARM computer: a distribution that is not installed
-is replaced by the default one, with a notice. Only the saved disks stay behind: the other kind
-of machine cannot read them. The [user guide](USER-GUIDE.md#machines-that-are-containers) has
-the other differences, how to use an image of your own, and a classroom without Internet access.
+A project moves freely between a PC and an ARM computer: a distribution that is not installed is
+replaced by the default one, with a notice. Only the saved disks stay behind: the other kind of
+machine cannot read them. (The original Marionnet drops the machines whose disks it cannot read:
+keep a copy of a project that you will take back to it.) The [user
+guide](USER-GUIDE.md#machines-that-are-containers) has the other differences, how to use an
+image of your own, and a classroom without Internet access.
 
 ### For a computer lab
 
@@ -331,8 +339,9 @@ a local copy with `--from /path/to/copy`. (Containers are each account's own, an
 ### Optional: the guests' way to the host, and the bridges
 
 Machines, routers, switches, hubs, cables and the *world gateway* need no privilege. The
-guests' access to the host (`eth42`, which the containers do not have), the *NAT bridge* and
-the *LAN bridge* go through small privileged helpers of the original Marionnet, which an
+guests' access to the host (`eth42`, which the containers do not have) and what goes through it,
+the machines' graphical programs on your screen and the routers' Quagga terminals, the *NAT
+bridge* and the *LAN bridge* use small privileged helpers of the original Marionnet, which an
 administrator grants once (the bridges also need `jq`, `iptables` and `dnsmasq`: on Ubuntu and
 Debian they come with the package, on Arch `marionnet doctor` asks for them):
 
@@ -383,8 +392,9 @@ those versions cannot read, so save under another name to keep the original.
 **A project of somebody you do not know** can be opened: one made to reach other files of your
 computer is refused. Starting its machines is another matter, as running any program is. What is
 root in a User-Mode Linux guest (the default on a PC) can reach, through the folder that the
-guest shares with the computer, every file that you can: so it is in the original Marionnet too.
-A machine that is a [container](#machines-that-are-containers) sees that folder only.
+guest shares with the computer, every file that you can, and use your screen as your own programs
+do: so it is in the original Marionnet too. A machine that is a
+[container](#machines-that-are-containers) sees that folder only.
 
 The [user guide](USER-GUIDE.md) tells the rest: projects, snapshots, templates, exam mode,
 keyboard shortcuts, scripting the lab through its control socket.
@@ -423,8 +433,11 @@ import says which). A device's other images can be pointed at an installed distr
 `~/.config/marionnet/kathara-images.conf`, one `image = distribution` per line (for example
 `kathara/mytools = debian-trixie-16341`).
 
-The project is a normal `.mar`: it opens in the original Marionnet too. Scripts can import
-through the control socket (`import-kathara <lab> <project.mar>`).
+A device takes up to 1 MB of files, compressed (its folder and `shared/`): beyond, its network
+captures are left out, and if that is not enough the import says which files are too big. The
+project is a normal `.mar`: it opens in the original Marionnet too, unless its machines have run
+as containers, which the original does not have. Scripts can import through the control socket
+(`import-kathara <lab> <project.mar>`).
 
 How close it comes is measured, not promised: the CI reads every official lab with Kathará's
 own parser and ours (identical on all of them and on thousands of generated ones), then starts
