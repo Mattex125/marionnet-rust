@@ -32,11 +32,16 @@ corner case of the original is reproduced. There the port may improve on the ori
 
 - exact process command lines (for example the original gives `vde_switch` world-writable
   sockets with `-mod 777`);
-- waits and timings imitated from the original (a stop artificially lasting 2.5 s);
+- waits and timings imitated from the original (a stop artificially lasting 2.5 s). A guest that
+  does not shut down is ended after 75 s in both; in the original a power off asked meanwhile
+  waits for that end, here it acts at once, and after 20 s the port says what is happening;
 - bugs of the original, for example a cable's minimum/maximum delay applied as min ± max; a
   component that does not start when one of its defects is written `5%`, which the table takes,
   or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has given it
-  a network that is none, refuses every right one;
+  a network that is none, refuses every right one; a cable that loses its defects when it is
+  renamed; a machine that ends as soon as it starts where the folder of its memory (`/dev/shm`) is
+  mounted `noexec`; a project whose file could not be read, which still takes components, that
+  can then be neither started nor saved;
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
   was. What is not a file (a pipe, a device) is neither opened nor written. A project called

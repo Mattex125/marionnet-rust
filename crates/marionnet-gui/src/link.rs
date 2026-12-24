@@ -6,9 +6,10 @@
 //! so that validation and messages are the oracle's) and typed operations (`core::api`) run
 //! on worker threads: one ordered queue for everything that changes the session, one for the
 //! requests that wait by design (`exec`, `report`, `wait`, `wait-all`), so that they never
-//! hold up the others. Their results come back through channels, awaited on the main loop;
-//! the core's events arrive the same way. A remote session (another process's control
-//! socket) is a later variant of the same link (Phase 4, step 4.8).
+//! hold up the others, and one for what cannot wait for them: powering off a guest, while a
+//! project that is being closed waits for it to shut down. Their results come back through
+//! channels, awaited on the main loop; the core's events arrive the same way. A remote session
+//! (another process's control socket) is a later variant of the same link (Phase 4, step 4.8).
 
 use marionnet_core::control::Server;
 use marionnet_core::events::Event;
@@ -24,6 +25,7 @@ pub struct CoreLink {
     server: Arc<Server>,
     ordered: async_channel::Sender<Job>,
     long: async_channel::Sender<Job>,
+    urgent: async_channel::Sender<Job>,
     /// Verbs sent so far (tests: what is shown comes from events, not from polling).
     requests: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -41,24 +43,36 @@ fn worker(name: &str, server: Arc<Server>, rx: async_channel::Receiver<Job>) {
         });
 }
 
-/// The verbs whose answer waits on purpose: they get their own queue.
-fn is_long(line: &str) -> bool {
-    matches!(
-        line.split_whitespace().next(),
-        Some("exec" | "report" | "wait" | "wait-all")
-    )
+/// Where a request waits for its turn.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Queue {
+    Ordered,
+    Long,
+    Urgent,
+}
+
+fn queue_of(line: &str) -> Queue {
+    match line.split_whitespace().next() {
+        Some("exec" | "report" | "wait" | "wait-all") => Queue::Long,
+        // (`can`: the menu that offers the power off asks it first)
+        Some("poweroff" | "poweroff-all" | "can") => Queue::Urgent,
+        _ => Queue::Ordered,
+    }
 }
 
 impl CoreLink {
     pub fn new(server: Arc<Server>) -> CoreLink {
         let (ordered, orx) = async_channel::unbounded::<Job>();
         let (long, lrx) = async_channel::unbounded::<Job>();
+        let (urgent, urx) = async_channel::unbounded::<Job>();
         worker("core-requests", server.clone(), orx);
         worker("core-long-requests", server.clone(), lrx);
+        worker("core-urgent", server.clone(), urx);
         CoreLink {
             server,
             ordered,
             long,
+            urgent,
             requests: Arc::default(),
         }
     }
@@ -74,15 +88,19 @@ impl CoreLink {
 
     async fn run<T: Send + 'static>(
         &self,
-        long: bool,
+        queue: Queue,
         f: impl FnOnce(&Server) -> T + Send + 'static,
     ) -> Option<T> {
         let (tx, rx) = async_channel::bounded(1);
         let job: Job = Box::new(move |s| {
             let _ = tx.send_blocking(f(s));
         });
-        let q = if long { &self.long } else { &self.ordered };
-        q.send(job).await.ok()?;
+        let queue = match queue {
+            Queue::Ordered => &self.ordered,
+            Queue::Long => &self.long,
+            Queue::Urgent => &self.urgent,
+        };
+        queue.send(job).await.ok()?;
         rx.recv().await.ok()
     }
 
@@ -92,8 +110,7 @@ impl CoreLink {
         let line = line.into();
         self.requests
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let long = is_long(&line);
-        self.run(long, move |s| s.dispatch(&line).0.to_value())
+        self.run(queue_of(&line), move |s| s.dispatch(&line).0.to_value())
             .await
             .unwrap_or_else(|| serde_json::json!({"ok": false, "error": "internal", "detail": "the core is gone"}))
     }
@@ -102,7 +119,7 @@ impl CoreLink {
     /// counted with the requests, which a view refreshing on an event is not.
     pub async fn read_verb(&self, line: impl Into<String>) -> Value {
         let line = line.into();
-        self.run(false, move |s| s.dispatch(&line).0.to_value())
+        self.run(Queue::Ordered, move |s| s.dispatch(&line).0.to_value())
             .await
             .unwrap_or_else(|| serde_json::json!({"ok": false, "detail": "the core is gone"}))
     }
@@ -112,7 +129,7 @@ impl CoreLink {
         &self,
         f: impl FnOnce(&mut State) -> T + Send + 'static,
     ) -> Option<T> {
-        self.run(false, move |s| {
+        self.run(Queue::Ordered, move |s| {
             let mut g = s.lock();
             f(&mut g)
         })
@@ -125,7 +142,7 @@ impl CoreLink {
         &self,
         f: impl FnOnce(&Server) -> T + Send + 'static,
     ) -> Option<T> {
-        self.run(false, f).await
+        self.run(Queue::Ordered, f).await
     }
 
     /// A read of the state (a read-only guard: reading publishes no event, so a refresh
@@ -134,7 +151,7 @@ impl CoreLink {
         &self,
         f: impl FnOnce(&State) -> T + Send + 'static,
     ) -> Option<T> {
-        self.run(false, move |s| {
+        self.run(Queue::Ordered, move |s| {
             let g = s.lock();
             f(&g)
         })
@@ -195,9 +212,31 @@ mod tests {
 
     #[test]
     fn waiting_verbs_have_their_own_queue() {
-        assert!(is_long("exec m1 true --timeout=10"));
-        assert!(is_long("wait-all --state=on"));
-        assert!(!is_long("start m1"));
-        assert!(!is_long(""));
+        assert_eq!(queue_of("exec m1 true --timeout=10"), Queue::Long);
+        assert_eq!(queue_of("wait-all --state=on"), Queue::Long);
+        assert_eq!(queue_of("start m1"), Queue::Ordered);
+        assert_eq!(queue_of("stop m1"), Queue::Ordered);
+        assert_eq!(queue_of(""), Queue::Ordered);
+    }
+
+    /// While a project is being closed, and a guest does not want to shut down.
+    #[test]
+    fn a_power_off_does_not_wait_for_what_waits_for_the_guest() {
+        let inventory = marionnet_core::inventory::Inventory::default();
+        let server = Server::new(State::new(Arc::new(inventory))).unwrap();
+        let link = CoreLink::new(Arc::new(server));
+        let (go_on, closing) = std::sync::mpsc::channel::<()>();
+        let close: Job = Box::new(move |_| {
+            let _ = closing.recv_timeout(std::time::Duration::from_secs(20));
+        });
+        link.ordered.send_blocking(close).unwrap();
+        for request in ["can m1", "poweroff m1", "poweroff-all"] {
+            let t0 = std::time::Instant::now();
+            let answer = gtk::glib::MainContext::default().block_on(link.request(request));
+            assert!(answer["error"].is_string() || answer["ok"] == true);
+            let waited = t0.elapsed();
+            assert!(waited.as_secs() < 10, "`{request}` waited {waited:?}");
+        }
+        go_on.send(()).unwrap();
     }
 }

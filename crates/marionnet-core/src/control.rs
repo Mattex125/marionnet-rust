@@ -2231,7 +2231,10 @@ impl Server {
                 // `start_unlocked` checks again that the node can start
                 "start" => life::start_task(n.id),
                 "stop" => life::stop_task(name, true),
-                "poweroff" => life::stop_task(name, false),
+                "poweroff" => {
+                    life::hurry(&st, name);
+                    life::stop_task(name, false)
+                }
                 "suspend" => life::task_of(n.id, life::suspend_node),
                 "resume" => life::task_of(n.id, life::resume_node),
                 _ => {
@@ -2303,6 +2306,9 @@ impl Server {
             let on = running(&st);
             let n = on.len();
             let graceful = action == "shutdown-all";
+            if !graceful {
+                on.iter().for_each(|name| life::hurry(&st, name));
+            }
             life::enqueue(&st, life::stop_all_task(on, graceful, crate::vm::STOP_MIN));
             n
         };

@@ -2538,6 +2538,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(300),
         run: l2_40,
     },
+    Case {
+        id: "L2-41",
+        level: Level::L2,
+        title: "a guest that does not shut down: it is said, and a power off ends it",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l2_41,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -2966,6 +2974,73 @@ fn l2_40(ctx: &mut Ctx) -> R {
     start(&s, "m1")?;
     let told = s.ok("notifications")?.json["notifications"].clone();
     ensure!(told == json!([]), "{told}");
+    Ok(())
+}
+
+// L2-41 — a guest that is told to shut down and does not (a startup script that never ends):
+// after a while the session says so, and a power off ends it then and there. (The original waits
+// 75 s in silence, and a power off asked meanwhile waits for its turn: L2-11.)
+fn l2_41(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    o.extra_env
+        .push(("MRN_FAKE_UML_IGNORE".into(), "cad".into()));
+    let s = ctx.launch(&o)?;
+    new_project(&s, "stubborn.mar")?;
+    play(&s, "add machine m1\nadd router r1")?;
+    let said = || -> Result<Vec<String>, Fault> {
+        let r = s.ok("notifications")?.json;
+        let notes = r["notifications"].as_array().into_iter().flatten();
+        let titles = notes.filter_map(|n| n["title"].as_str().map(String::from));
+        Ok(titles.collect())
+    };
+    for (stop, end, at_once) in [
+        ("stop m1", "poweroff m1", true),
+        ("shutdown-all", "poweroff-all", false),
+    ] {
+        for g in ["m1", "r1"].iter().take(if at_once { 1 } else { 2 }) {
+            start(&s, g)?;
+        }
+        let from = mark(&s);
+        s.ok(stop)?;
+        std::thread::sleep(Duration::from_secs(1));
+        if !at_once {
+            wait_until(Duration::from_secs(60), || {
+                said().is_ok_and(|t| t.len() >= 2)
+            });
+            let mut told = said()?;
+            told.sort();
+            let all = ["\"m1\"", "\"r1\""].map(|g| format!("{g} is still shutting down"));
+            ensure!(told == all, "after a while: {told:?}");
+        }
+        let kernels = || {
+            let all = s.session_processes().into_iter();
+            all.filter(|(_, c)| c.contains("umid=")).count()
+        };
+        ensure!(kernels() > 0, "`{stop}`: it did shut down");
+        let asked = Instant::now();
+        s.ok(end)?;
+        s.ok("wait-all --state=off --timeout=60")?;
+        let after = asked.elapsed();
+        ensure!(
+            after < Duration::from_secs(10) && kernels() == 0,
+            "`{end}` after `{stop}`: off after {after:?}, {} kernels left",
+            kernels()
+        );
+        let calls = since(&s, from);
+        let asked_of_it: Vec<&str> = spy::of_tool(&calls, "mconsole")
+            .iter()
+            .filter_map(|c| c.str("command"))
+            .collect();
+        for one in ["cad", "sysrq e", "sysrq i", "halt"] {
+            let times = asked_of_it.iter().filter(|c| **c == one).count();
+            let guests = if at_once { 1 } else { 2 };
+            ensure!(times == guests, "{one}: {times} times ({asked_of_it:?})");
+        }
+    }
+    ensure!(said()?.len() == 2, "said: {:?}", said()?);
     Ok(())
 }
 

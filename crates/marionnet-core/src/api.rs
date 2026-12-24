@@ -193,7 +193,12 @@ pub fn open_console(server: &crate::control::Server, name: &str) -> Result<Strin
             .ask("config con0=xterm", 5.0)
             .map(|_| format!("the console of {name} is open"))
             .map_err(|e| {
-                format!("the console of {name} could not be opened ({e}): is it still open?")
+                // (a User-Mode Linux kernel does not notice that its terminal was closed by
+                // force, and never opens another one, in the original too)
+                if e.to_string().contains("already open") {
+                    return format!("the console of {name} is open already");
+                }
+                format!("the console of {name} could not be opened: {e}")
             }),
         Plan::Spawn(sp, args) => {
             let p = sp

@@ -16,6 +16,7 @@ pub use inspector::validate;
 mod sim;
 mod tables;
 
+use crate::canvas::model::VNode;
 use crate::canvas::Canvas;
 use crate::link::CoreLink;
 use crate::scene::Scene;
@@ -1170,6 +1171,15 @@ impl Ui {
     /// What to do with unsaved changes before leaving the project: `Some(Some(true))` to save
     /// them, `Some(Some(false))` to lose them, `Some(None)` (there are none), `None` (cancelled).
     async fn leave_policy(&self) -> Option<Option<bool>> {
+        let policy = self.ask_to_save().await;
+        let on = |n: &VNode| n.kind.is_vm() && n.state.can_gracefully_shutdown();
+        if policy.is_some() && self.canvas.model().nodes.iter().any(on) {
+            self.toast("The machines are shutting down…");
+        }
+        policy
+    }
+
+    async fn ask_to_save(&self) -> Option<Option<bool>> {
         let p = self.project();
         if !p.active || p.saved {
             return Some(None);

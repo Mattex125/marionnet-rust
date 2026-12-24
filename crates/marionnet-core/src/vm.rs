@@ -15,6 +15,9 @@ use crate::model::{DevState, Kind, QUAGGA};
 use crate::project::State;
 use crate::sim::{self, Defects, Process};
 use crate::uml::{Guest, Iface, Uml};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The oracle reports a stopping guest as `on` for a while (its stop runs as a task with a
@@ -266,13 +269,22 @@ pub fn finish_spawn(st: &mut State, name: &str, mut uml: Uml) -> bool {
     }
 }
 
-fn take_processes(st: &mut State, name: &str) -> Option<(Option<Uml>, Vec<Process>, Vec<Process>)> {
+/// What a guest runs, taken from its device to be ended.
+struct Running {
+    uml: Option<Uml>,
+    internals: Vec<Process>,
+    accessories: Vec<Process>,
+    hurried: Arc<AtomicBool>,
+}
+
+fn take_processes(st: &mut State, name: &str) -> Option<Running> {
     let d = st.sim.as_mut()?.nodes.get_mut(name)?;
-    Some((
-        d.uml.take(),
-        std::mem::take(&mut d.internals),
-        std::mem::take(&mut d.accessories),
-    ))
+    Some(Running {
+        uml: d.uml.take(),
+        internals: std::mem::take(&mut d.internals),
+        accessories: std::mem::take(&mut d.accessories),
+        hurried: d.hurried.clone(),
+    })
 }
 
 fn terminate_list(ps: Vec<Process>) {
@@ -286,19 +298,39 @@ fn terminate_list(ps: Vec<Process>) {
 }
 
 /// The processes of a guest, terminated: gracefully (mconsole `cad`, …) or not.
-fn terminate(uml: Option<Uml>, internals: Vec<Process>, accessories: Vec<Process>, graceful: bool) {
-    terminate_list(accessories);
+fn terminate(running: Running, graceful: bool) {
+    let Running { uml, hurried, .. } = running;
+    terminate_list(running.accessories);
     let h = std::thread::spawn(move || {
         if let Some(mut u) = uml {
             if graceful {
-                u.gracefully_terminate();
+                u.gracefully_terminate(&hurried);
             } else {
                 u.terminate();
             }
         }
     });
-    terminate_list(internals);
+    terminate_list(running.internals);
     let _ = h.join();
+}
+
+/// After how long it is worth saying that a guest is still shutting down: a healthy one takes
+/// a few seconds.
+const SLOW: Duration = Duration::from_secs(20);
+
+/// Why nothing happens, and what to do about it. (The original waits up to 75 s, in silence.)
+fn tell_that_it_waits(st: &mut State, name: &str) {
+    let what_now = match crate::config::options().poweroff_allowed() {
+        true => "Power Off ends it now; else it is ended in a minute, whatever it is doing.",
+        false => "It is ended in a minute, whatever it is doing.",
+    };
+    let body = format!(
+        "It was asked {} seconds ago: something in it does not want to stop, or its startup \
+         script never ends. {what_now}",
+        SLOW.as_secs(),
+    );
+    let title = format!("\"{name}\" is still shutting down");
+    st.notes.push("warning", &title, &body, vec![]);
 }
 
 /// How the title of the message ends.
@@ -338,8 +370,8 @@ pub fn tell_of_little_room(st: &mut State) {
 
 /// Stop (or power off) a guest, with the session locked all along (closing a project).
 pub fn shutdown_locked(st: &mut State, name: &str, graceful: bool) {
-    if let Some((u, i, a)) = take_processes(st, name) {
-        terminate(u, i, a, graceful);
+    if let Some(running) = take_processes(st, name) {
+        terminate(running, graceful);
     }
     tell_what_was_lost(st, name);
     if let Some(i) = st.net.node_index(name) {
@@ -370,8 +402,21 @@ pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool, at_least: Dura
         }
         take_processes(&mut st, name)
     };
-    if let Some((u, i, a)) = taken {
-        terminate(u, i, a, graceful);
+    if let Some(running) = taken {
+        let hurried = running.hurried.clone();
+        std::thread::scope(|s| {
+            let (ended, end) = std::sync::mpsc::channel::<()>();
+            if graceful {
+                s.spawn(move || {
+                    let waits = end.recv_timeout(SLOW) == Err(RecvTimeoutError::Timeout);
+                    if waits && !hurried.load(Ordering::SeqCst) {
+                        tell_that_it_waits(&mut crate::life::lock(sh), name);
+                    }
+                });
+            }
+            terminate(running, graceful);
+            drop(ended);
+        });
     }
     if graceful {
         std::thread::sleep(at_least.saturating_sub(t0.elapsed()));
@@ -423,8 +468,8 @@ pub fn owns_kernel(d: &NodeDevice, pid: u32) -> bool {
 
 /// Power off the guest of a device whose node is being destroyed (lock held).
 pub fn poweroff_in_place(st: &mut State, name: &str) {
-    if let Some((u, i, a)) = take_processes(st, name) {
-        terminate(u, i, a, false);
+    if let Some(running) = take_processes(st, name) {
+        terminate(running, false);
     }
 }
 

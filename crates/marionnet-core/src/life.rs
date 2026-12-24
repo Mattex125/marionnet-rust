@@ -23,7 +23,7 @@ use crate::treeview::{defect, Row, Treeview};
 use crate::uml::NotStarted;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::Duration;
@@ -222,6 +222,14 @@ pub fn stop_all_task(names: Vec<String>, graceful: bool, at_least: Duration) -> 
     })
 }
 
+/// `poweroff` is asked of a component: if it is shutting down, that ends at once (the task of
+/// the power off comes after that of the stop, and finds nothing to do).
+pub fn hurry(st: &State, name: &str) {
+    if let Some(d) = st.sim.as_ref().and_then(|s| s.nodes.get(name)) {
+        d.hurried.store(true, Ordering::SeqCst);
+    }
+}
+
 fn stop_unlocked(sh: &Shared, name: &str, graceful: bool, at_least: Duration) {
     let guest = {
         let st = lock(sh);
@@ -250,6 +258,8 @@ pub struct NodeDevice {
     pub mgmt_socket: Option<PathBuf>,
     pub internals: Vec<Process>,
     pub accessories: Vec<Process>,
+    /// It has been powered off, perhaps while it was shutting down: nobody waits for it.
+    pub hurried: Arc<AtomicBool>,
 }
 
 /// The processes of the simulation, by component name.

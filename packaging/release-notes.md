@@ -67,7 +67,9 @@ elsewhere while it runs, nor a running machine's disk exported, as in the origin
 would have been half written. Where an old Marionnet was installed, a new machine gets the
 newest kernel it can run on, no longer an old one that does not boot; and the kernels, images
 and variants you keep in `~/.marionnet` are seen. A loss written `5%`, with the sign, is a
-loss: it counted for nothing.
+loss: it counted for nothing. A machine that does not want to shut down kept you waiting for more
+than a minute, in silence, also when you closed the project: now you are told, and *Power Off*
+ends it at once.
 
 **An independent test** went through the whole program before this release. What it found, some
 fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionnets open at once

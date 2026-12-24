@@ -16,7 +16,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub const GUEST_REPORT_DEADLINE: i64 = 45;
@@ -675,8 +675,9 @@ impl Uml {
 
     /// `gracefully_terminate`: arm the deferred hierarchy kill (75 s), then `cad` (5 tries,
     /// 1 s apart), else `halt` (3 tries, 2 s apart), else kill; wait for the end; clean up.
-    /// Blocking: call it without holding the session lock.
-    pub fn gracefully_terminate(&mut self) {
+    /// `hurried`: it is powered off meanwhile, and the wait is over. (The original waits all the
+    /// same.) Blocking: call it without holding the session lock.
+    pub fn gracefully_terminate(&mut self, hurried: &AtomicBool) {
         let Some(console) = self.console() else {
             return;
         };
@@ -706,19 +707,28 @@ impl Uml {
             kill_descendants_then(pid);
         }
         while p.is_alive() {
+            if hurried.load(Ordering::SeqCst) {
+                self.power_off(&console, &p);
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
         self.cleanup();
     }
 
-    /// `terminate` (poweroff): `sysrq e`, `sysrq i`, `halt`, then signals.
+    /// `terminate` (poweroff).
     pub fn terminate(&mut self) {
         let Some(console) = self.console() else {
             return;
         };
         let Some(p) = self.process.take() else { return };
-        let pid = p.pid;
         p.stop_monitoring();
+        self.power_off(&console, &p);
+        self.cleanup();
+    }
+
+    /// `sysrq e`, `sysrq i`, `halt`, then signals, until it has ended.
+    fn power_off(&self, console: &Console, p: &Process) {
+        let pid = p.pid;
         let _ = console.ask_again("sysrq e", 1, 1.0, 2.0);
         let _ = console.ask_again("sysrq i", 1, 1.0, 2.0);
         if !console.ask_again("halt", 1, 1.0, 2.0) {
@@ -748,7 +758,6 @@ impl Uml {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        self.cleanup();
     }
 }
 

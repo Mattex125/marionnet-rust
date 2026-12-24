@@ -96,21 +96,27 @@ MARIONNET_TMPDIR=/var/tmp
   source.
 
 Positions are saved in the project (`netmodel/layout.json`). A project made by the original
-Marionnet has none, nor has a network that a [script](#scripting) builds while you watch: they
-are arranged for you, again at each change, until you move or change something by hand.
+Marionnet has none, nor has a network that a script builds while you watch
+([control socket](#starting)): they are arranged for you, again at each change, until you move or
+change something by hand.
 
 ## Running it
 
 - **Start All** (`F5`), **Stop All** (`Shift+F5`), **Power Off All** are in the bar at the
   bottom; **Suspend All** and **Resume All** in its menu. A component's own menu offers what
   can be done to it now.
+- **Stop** lets a machine shut down by itself, which takes a few seconds; **Power Off** cuts it
+  off. If a machine does not want to stop, for example because its startup script never ends, you
+  are told after 20 seconds, and it is ended a minute later. **Power Off** ends it at once, also
+  while the project is being closed.
 - Each cable has a **light at each end**: green when the link works, amber when it has
   defects, red when it is down after having run, dark when nothing ran there yet. The lights
   flash when traffic passes.
 - **Disconnect**, in the menu of a cable, unplugs it while the network runs, to see what the
   network does without it; **Reconnect** plugs it in again.
-- **Double-click** a running machine (or select it and press `Enter`) to open its console again;
-  on a router it opens a Quagga terminal, on a switch its VDE terminal.
+- **Double-click** a running router (or select it and press `Enter`) to open a Quagga terminal, a
+  switch its VDE terminal, a machine that is a [container](#machines-that-are-containers) its
+  console, if you closed it. The console of the other machines stays open as long as they run.
 
 ### Graphical programs of the machines
 
