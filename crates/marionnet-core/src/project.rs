@@ -73,8 +73,12 @@ pub struct State {
     pub notes: Notifications,
     pub inv: Arc<Inventory>,
     rng: Rng,
+    /// A counter that nobody uses any more, which every project has nevertheless.
+    obsolete_mac: i64,
     /// The processes of the simulation (absent in a state built without a runtime).
     pub sim: Option<crate::life::SimState>,
+    /// What makes its work recoverable should it die (see [`crate::recovery`]).
+    pub(crate) keeper: crate::recovery::Keeper,
     /// The subscribers of the session's events (see [`crate::events`]).
     pub events: Arc<crate::events::EventBus>,
     /// What was last published to them.
@@ -90,9 +94,17 @@ pub const NOT_LOADED: &str = "the project was not loaded";
 type Tables = [Vec<crate::treeview::Row>; 4];
 
 fn well_formed_body(filename: &Path) -> String {
+    let before = mar::before_its_last_save(filename).map(|before| {
+        format!(
+            "\n\nThe last time it was saved, the save did not end. The project as it was before is \
+             beside it:\n<tt><small>{}</small></tt>\nTo have it back, give it the name of the first.",
+            crate::host::markup_escape(&before.display().to_string())
+        )
+    });
     format!(
-        "<tt><small>{}</small></tt>\n\nPlease ensure that the file be well-formed.",
-        filename.display()
+        "<tt><small>{}</small></tt>\n\nPlease ensure that the file be well-formed.{}",
+        filename.display(),
+        before.unwrap_or_default()
     )
 }
 
@@ -102,6 +114,9 @@ fn nothing_to_save() -> SaveError {
 
 /// Why `tar` could not unpack a file, when it is not the fault of the file.
 fn why_not_unpacked(file: &Path, dir: &Path) -> Option<String> {
+    if !file.is_file() && file.exists() {
+        return Some(format!("{} is not a file.", file.display()));
+    }
     if let Err(e) = std::fs::File::open(file) {
         return Some(format!("{} cannot be read ({e}).", file.display()));
     }
@@ -112,6 +127,7 @@ fn why_not_unpacked(file: &Path, dir: &Path) -> Option<String> {
 
 impl State {
     pub fn new(inv: Arc<Inventory>) -> State {
+        let mut rng = Rng::new();
         State {
             net: Network::new(inv.clone()),
             filename: None,
@@ -121,8 +137,10 @@ impl State {
             registered: None,
             notes: Notifications::default(),
             inv,
-            rng: Rng::new(),
+            obsolete_mac: rng.int(256 * 256 * 256) as i64,
+            rng,
             sim: None,
+            keeper: Default::default(),
             events: Arc::default(),
             published: crate::events::Snapshot::default(),
             revision: 0,
@@ -188,6 +206,7 @@ impl State {
             };
             match made {
                 Ok(d) => {
+                    self.keeper.begin(&d);
                     self.tell_of_another_folder(&refused, &parent);
                     self.working_dir = Some(d.clone());
                     return Ok(d);
@@ -250,11 +269,13 @@ impl State {
     /// `reset_and_remove_the_project_working_directory`.
     fn remove_working_directory(&mut self) {
         if let Some(w) = self.working_dir.take() {
+            self.keeper.forget();
             crate::uml::reopen(&w);
             crate::uml::system(&format!(
                 "rm -rf {}",
                 crate::uml::quote(&w.display().to_string())
             ));
+            self.keeper.end();
         }
     }
 
@@ -272,6 +293,7 @@ impl State {
         self.root_basename = Some(base);
         self.point_network_at_root();
         self.dirty = true;
+        self.keep_recoverable();
         Ok(())
     }
 
@@ -292,15 +314,18 @@ impl State {
         self.filename = Some(filename.to_path_buf());
         self.dirty = true;
         // extraction
-        let untar = std::process::Command::new("tar")
-            .arg("-xSvzf")
-            .arg(filename)
-            .arg("-C")
-            .arg(&pwd)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if !matches!(untar, Ok(s) if s.success()) {
+        let untar = || {
+            std::process::Command::new("tar")
+                .arg("-xSvzf")
+                .arg(filename)
+                .arg("-C")
+                .arg(&pwd)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+        };
+        // (it would wait for ever for what may come out of a pipe)
+        if !filename.is_file() || !matches!(untar(), Ok(s) if s.success()) {
             let body = match why_not_unpacked(filename, &pwd) {
                 Some(why) => crate::host::markup_escape(&why),
                 None => well_formed_body(filename),
@@ -532,6 +557,7 @@ impl State {
             );
         }
         self.register();
+        self.keep_recoverable();
     }
 
     /// `copy_project_into` (the "Copy to" menu): the project is saved under another name,
@@ -600,48 +626,11 @@ impl State {
             "du -sk {}",
             crate::uml::quote(&pwd.display().to_string())
         ));
-        self.net.save_rc_files();
-        let write = |p: PathBuf, text: String| std::fs::write(p, ocaml_text_bytes(&text));
-        let _ = std::fs::create_dir_all(paths.root.join("netmodel"));
-        let _ = std::fs::create_dir_all(paths.root.join("states"));
-        let r: std::io::Result<()> = (|| {
-            write(paths.network(), xforest::to_text(&self.net.to_forest()))?;
-            // written only when changed: an untouched file stays byte for byte as it was
-            if let Some(l) = self.net.layout.as_mut().filter(|l| l.modified) {
-                std::fs::write(paths.layout(), l.to_json())?;
-                l.modified = false;
-            }
-            write(paths.dotoptions(), xforest::to_text(&self.net.dot_tree()))?;
-            write(
-                paths.ifconfig(),
-                ptv::to_text(&self.net.ifconfig.to_document()),
-            )?;
-            let c = counters::Counters {
-                obsolete_mac_address_as_int: self.rng.int(256 * 256 * 256) as i64,
-                next_ipv4_address_as_int: self.net.ifconfig.next_ipv4,
-                next_ipv6_address_as_int: self.net.ifconfig.next_ipv6,
-            };
-            write(paths.ifconfig_counters(), counters::to_text(&c))?;
-            write(
-                paths.states_forest(),
-                ptv::to_text(&self.net.history_for_saving().to_document()),
-            )?;
-            write(
-                paths.defects(),
-                ptv::to_text(&self.net.defects.to_document()),
-            )?;
-            write(
-                paths.texts(),
-                ptv::to_text(&self.net.documents.to_document()),
-            )?;
-            std::fs::write(paths.version_file(), "v3")?;
-            Ok(())
-        })();
-        r.map_err(|e| SaveError(format!("{} cannot be written ({e})", pwd.display())))?;
-        for f in paths.legacy_data_files() {
-            if f.exists() {
-                let _ = std::fs::remove_file(&f);
-            }
+        self.keeper.trust_nothing();
+        let written = self.write_documents();
+        written.map_err(|e| SaveError(format!("{} cannot be written ({e})", pwd.display())))?;
+        if let Some(l) = &mut self.net.layout {
+            l.modified = false;
         }
         // what a guest's root closed in its shared folder would be left out
         crate::uml::reopen(&paths.root.join("hostfs"));
@@ -658,12 +647,59 @@ impl State {
         self.register();
         Ok(())
     }
-}
 
-/// The documents are produced as Rust strings in which raw bytes ride as private-use
-/// characters: write them back as bytes.
-fn ocaml_text_bytes(text: &str) -> Vec<u8> {
-    ocaml::bytes_of_str(text)
+    /// The project as it is now, in the files of its working folder.
+    pub(crate) fn write_documents(&mut self) -> std::io::Result<()> {
+        let (Some(pwd), Some(root)) = (&self.working_dir, &self.root_basename) else {
+            return Ok(());
+        };
+        let paths = mar::ProjectPaths::new(pwd, root);
+        for d in ["netmodel", "states"] {
+            std::fs::create_dir_all(paths.root.join(d))?;
+        }
+        let states = paths.states_dir();
+        for (file, content) in self.net.rc_files() {
+            self.keeper.put_text(states.join(file), content)?;
+        }
+        self.net.remove_rc_files_of_nobody();
+        let network = xforest::to_text(&self.net.to_forest());
+        self.keeper.put_text(paths.network(), &network)?;
+        // written only when changed: an untouched file stays byte for byte as it was
+        if let Some(l) = self.net.layout.as_ref().filter(|l| l.modified) {
+            self.keeper.put_text(paths.layout(), &l.to_json())?;
+        }
+        let tables = [
+            (paths.ifconfig(), self.net.ifconfig.to_document()),
+            (
+                paths.states_forest(),
+                self.net.history_for_saving().to_document(),
+            ),
+            (paths.defects(), self.net.defects.to_document()),
+            (paths.texts(), self.net.documents.to_document()),
+        ];
+        for (file, table) in tables {
+            self.keeper.put(file, &table, || ptv::to_text(&table))?;
+        }
+        let c = counters::Counters {
+            obsolete_mac_address_as_int: self.obsolete_mac,
+            next_ipv4_address_as_int: self.net.ifconfig.next_ipv4,
+            next_ipv6_address_as_int: self.net.ifconfig.next_ipv6,
+        };
+        let texts = [
+            (paths.dotoptions(), xforest::to_text(&self.net.dot_tree())),
+            (paths.ifconfig_counters(), counters::to_text(&c)),
+            (paths.version_file(), "v3".to_string()),
+        ];
+        for (file, text) in texts {
+            self.keeper.put_text(file, &text)?;
+        }
+        for f in paths.legacy_data_files() {
+            if f.exists() {
+                let _ = std::fs::remove_file(&f);
+            }
+        }
+        Ok(())
+    }
 }
 
 fn errno_name(e: &std::io::Error) -> &'static str {
@@ -869,6 +905,80 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert!(items[0].summary.contains("no image is installed"));
         assert!(items[0].detail.contains("machine"));
+        st.close();
+    }
+
+    fn last_words(st: &State) -> String {
+        st.notes
+            .list
+            .last()
+            .map(|n| n.body.clone())
+            .unwrap_or_default()
+    }
+
+    /// A save that did not end leaves half a project, and what it was before beside it.
+    #[test]
+    fn what_a_project_was_before_a_save_that_did_not_end() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("my lab.mar");
+        let mut st = State::new(computer(d.path(), "trixie-1", "6.12.95"));
+        st.new_project(&file).unwrap();
+        st.net.new_node(Kind::Switch, "s1", None).unwrap();
+        st.save_project(None).unwrap();
+        st.close();
+        let whole = std::fs::read(&file).unwrap();
+        std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
+        st.open_project(&file);
+        assert!(st.net.nodes.is_empty());
+        assert!(!last_words(&st).contains("the save did not end"));
+        for other in [
+            "my lab.mar.before-",
+            "my lab.mar.before-lunch",
+            "my lab.mar~",
+        ] {
+            std::fs::write(d.path().join(other), "").unwrap();
+        }
+        assert_eq!(mar::before_its_last_save(&file), None);
+        let before = d.path().join("my lab.mar.before-4711");
+        std::fs::write(&before, &whole).unwrap();
+        st.open_project(&file);
+        let said = last_words(&st);
+        assert!(said.contains("the save did not end"), "{said}");
+        assert!(said.contains(&before.display().to_string()), "{said}");
+        std::fs::rename(&before, &file).unwrap();
+        st.open_project(&file);
+        assert_eq!(st.net.nodes.len(), 1);
+        st.close();
+    }
+
+    /// What is not a file is neither read nor written: a pipe would keep the program waiting for
+    /// somebody at its other end, a device would keep nothing.
+    #[test]
+    fn a_pipe_is_not_a_project() {
+        let d = tempfile::tempdir().unwrap();
+        let pipe = d.path().join("pipe.mar");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let mut st = State::new(computer(d.path(), "trixie-1", "6.12.95"));
+        for not_a_file in [&pipe, d.path(), Path::new("/dev/null")] {
+            st.open_project(not_a_file);
+            assert_eq!(
+                last_words(&st),
+                format!("{} is not a file.", not_a_file.display())
+            );
+        }
+        let file = d.path().join("lab.mar");
+        st.new_project(&file).unwrap();
+        st.save_project(None).unwrap();
+        for not_a_file in [&pipe, Path::new("/dev/null")] {
+            let refused = st.save_project(Some(not_a_file)).unwrap_err().to_string();
+            assert!(refused.contains("it is not a file"), "{refused}");
+            assert_eq!(st.filename.as_ref(), Some(&file));
+        }
+        let text = pipe.with_extension("txt");
+        std::fs::rename(&pipe, &text).unwrap();
+        let refused = crate::documents::import_user_document(&mut st, &text).unwrap_err();
+        assert!(refused.contains("is not a file"), "{refused}");
         st.close();
     }
 }

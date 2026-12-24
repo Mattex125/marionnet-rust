@@ -24,6 +24,7 @@ use gtk::{gio, glib};
 use marionnet_core::control::{Reply, Server};
 use marionnet_core::events::Event;
 use marionnet_core::project::Notification;
+use marionnet_core::recovery::Leftover;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -52,6 +53,11 @@ const STOP_FIRST: &str = "Stop the running components before saving the project"
 
 fn escape(text: &str) -> String {
     glib::markup_escape_text(text).to_string()
+}
+
+/// Something that takes its time, off the main loop.
+async fn blocking<T: Send + Default + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    gio::spawn_blocking(f).await.unwrap_or_default()
 }
 
 /// A dialog with a text to read (Pango markup): it scrolls, and can be copied.
@@ -1279,6 +1285,92 @@ impl Ui {
             r
         };
         self.report(&self.project_call(opened).await);
+    }
+
+    /// What sessions that ended abruptly left unsaved: to make projects of it, to remove it, or
+    /// to be asked again another time. A project made again is opened, where `open` says so and
+    /// it is the only one.
+    pub async fn offer_recovery(&self, found: Vec<Leftover>, open: bool) {
+        if found.is_empty() {
+            return;
+        }
+        let list = found.iter().map(|l| format!("{} ({})", l.name(), l.when()));
+        let list = list.collect::<Vec<_>>().join("\n");
+        let d = adw::AlertDialog::new(
+            Some("Recover unsaved work?"),
+            Some(&format!(
+                "Marionnet ended abruptly, before this was saved:\n\n{list}\n\nIt can be made a \
+                 new project, with the network and the disks of the machines as they were. The \
+                 project that it comes from stays as you saved it."
+            )),
+        );
+        d.add_responses(&[
+            ("later", "Not Now"),
+            ("discard", "Discard"),
+            ("recover", "Recover"),
+        ]);
+        d.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        d.set_response_appearance("recover", adw::ResponseAppearance::Suggested);
+        d.set_default_response(Some("recover"));
+        d.set_close_response("later");
+        match self.ask(d).await.as_str() {
+            "recover" => self.recover(found, open).await,
+            "discard" => {
+                let sure = format!("{list}\n\nIt will be lost for good.");
+                if self
+                    .confirm("Discard unsaved work?", &sure, "Discard")
+                    .await
+                {
+                    let discard = || found.into_iter().map(Leftover::discard).collect();
+                    let done: Vec<Result<(), String>> = blocking(discard).await;
+                    for e in done.into_iter().filter_map(Result::err) {
+                        self.toast(&e);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    async fn recover(&self, found: Vec<Leftover>, open: bool) {
+        self.toast("Recovering the unsaved work…");
+        let recover = || {
+            let one = |l: Leftover| (l.name(), l.recover());
+            found.into_iter().map(one).collect::<Vec<_>>()
+        };
+        let (mut made, mut not_all) = (vec![], vec![]);
+        for (name, done) in blocking(recover).await {
+            match done {
+                Ok(r) => {
+                    if let (Some(what), Some(dir)) = (r.missing, r.left) {
+                        let file = r.file.display();
+                        let dir = dir.display();
+                        not_all.push(format!(
+                            "{file} has not:\n{what}\n(what is left is in {dir})"
+                        ));
+                    }
+                    made.push(r.file);
+                }
+                Err(e) => not_all.push(format!("{name}: {e}")),
+            }
+        }
+        match &made[..] {
+            [] => {}
+            [file] if open && !self.project().active => {
+                self.open_project(file).await;
+                self.toast(&format!("Recovered: {}", file.display()));
+            }
+            files => {
+                let files: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+                self.toast(&format!("Recovered: {}", files.join(", ")));
+            }
+        }
+        if !not_all.is_empty() {
+            let text = escape(&not_all.join("\n\n"));
+            let _ = self
+                .ask(text_dialog(Some("Not everything was recovered"), &text))
+                .await;
+        }
     }
 
     /// An operation on the project, as the verb of its name; the paths go as they are.

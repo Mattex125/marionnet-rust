@@ -277,18 +277,22 @@ pub fn reserve_socket_name(dir: &Path, prefix: &str, rng: &mut Rng) -> PathBuf {
     }
 }
 
-/// Is a listening socket bound to this path (`grep <path> /proc/net/unix`)?
-pub fn socket_exists(path: &Path) -> bool {
+/// Does somebody listen on the socket of this path, or on one in this folder? Who connects to
+/// one is served from then on (it is the last thing that a VDE program does to a socket).
+pub fn is_listened_to(path: &Path) -> bool {
     // Bytes, not a string: a running UML kernel binds abstract sockets whose names are binary,
     // so the table is not UTF-8 any more once a guest runs (the oracle greps it). Quirk Q-33.
-    let needle = path.as_os_str().as_encoded_bytes();
+    let has = |line: &[u8], what: &[u8]| line.windows(what.len()).any(|w| w == what);
+    let path = path.as_os_str().as_encoded_bytes();
+    // (among the flags, `__SO_ACCEPTCON`)
+    let listens = |line: &[u8]| has(line, b" 00010000 ") && has(line, path);
     std::fs::read("/proc/net/unix")
-        .map(|t| !needle.is_empty() && t.windows(needle.len()).any(|w| w == needle))
-        .unwrap_or(false)
+        .is_ok_and(|table| !path.is_empty() && table.split(|b| *b == b'\n').any(listens))
 }
 
-/// Spawn a program that creates its sockets: wait for them (while it lives), then 0.3 s. One
-/// that does not create them is killed, and is then a process that died.
+/// Spawn a program that creates its sockets, and wait for them (while it lives). One that does
+/// not create them is killed, and is then a process that died. (The original waits until they
+/// are there, then 0.3 s: a switch with four ports has five such programs.)
 pub fn spawn_with_sockets(
     sp: &Spawner,
     program: &str,
@@ -298,13 +302,12 @@ pub fn spawn_with_sockets(
     let mut p = sp.spawn(program, args)?;
     p.sockets = sockets.to_vec();
     let asked = std::time::Instant::now();
-    while p.is_alive() && !sockets.iter().all(|s| socket_exists(s)) {
+    while p.is_alive() && !sockets.iter().all(|s| is_listened_to(s)) {
         if asked.elapsed() > SOCKETS_DEADLINE {
             p.signal(libc::SIGKILL);
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(5));
     }
-    std::thread::sleep(Duration::from_millis(300));
     Ok(p)
 }
 
@@ -573,8 +576,12 @@ fn journal_header(name: &str, commands: usize) -> String {
 }
 
 pub fn localtime_now() -> (i32, i32, i32, i32, i32, i32) {
+    localtime(unsafe { libc::time(std::ptr::null_mut()) })
+}
+
+/// The year, month, day, hour, minute and second here, of a time in seconds.
+pub fn localtime(t: i64) -> (i32, i32, i32, i32, i32, i32) {
     unsafe {
-        let t = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         (
@@ -1008,6 +1015,21 @@ mod tests {
         );
         assert_eq!(parse_blink("please-die"), None);
         assert_eq!(parse_blink("((id: 7; port: 2))"), None);
+    }
+
+    #[test]
+    fn a_socket_is_ready_when_somebody_listens() {
+        let d = tempfile::tempdir().unwrap();
+        let (folder, socket) = (d.path().join("switch"), d.path().join("switch/ctl"));
+        std::fs::create_dir(&folder).unwrap();
+        // (there, and nobody listens)
+        let other = std::os::unix::net::UnixDatagram::bind(folder.join("001.12")).unwrap();
+        assert!(!is_listened_to(&folder));
+        let one = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(is_listened_to(&folder) && is_listened_to(&socket));
+        assert!(!is_listened_to(&folder.join("001.12")));
+        drop((one, other));
+        assert!(!is_listened_to(&folder));
     }
 
     #[test]

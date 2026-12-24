@@ -75,6 +75,9 @@ fn import_file(
     if !st.loaded() {
         return Err(crate::project::NOT_LOADED.into());
     }
+    if !path.is_file() && path.exists() {
+        return Err(format!("{} is not a file", path.display()));
+    }
     let format = file_to_format(path).ok_or(
         "This kind of document cannot be imported (PDF, PostScript, DVI, HTML, text, Markdown)",
     )?;

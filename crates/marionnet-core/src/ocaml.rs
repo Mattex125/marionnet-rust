@@ -40,6 +40,10 @@ pub fn string_of_bytes(b: &[u8]) -> String {
 
 /// Model string → bytes (the inverse of [`string_of_bytes`]).
 pub fn bytes_of_str(s: &str) -> Vec<u8> {
+    // (the first byte of all that is carried: most texts have none)
+    if !s.as_bytes().contains(&0xF4) {
+        return s.as_bytes().to_vec();
+    }
     let mut out = Vec::with_capacity(s.len());
     for c in s.chars() {
         let u = c as u32;

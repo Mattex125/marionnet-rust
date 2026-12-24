@@ -2,9 +2,10 @@
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+use crate::ensure;
 use crate::mar::Mar;
 use crate::norm::Normalizer;
-use crate::session::{chown_tree, Session};
+use crate::session::{chown_tree, LaunchOpts, Session};
 use crate::suite::{fail, Ctx, Fault};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -311,6 +312,45 @@ pub fn open_fresh(ctx: &Ctx, path: &Path) -> Result<(Session, crate::ctl::Reply)
     let s = ctx.launch_default()?;
     let r = s.ctl(&format!("open {} --timeout=60", path.display()))?;
     Ok((s, r))
+}
+
+/// The session after `dead`: it finds what that one left in its temporary folder.
+pub fn next_session(ctx: &Ctx, dead: &Session, mut o: LaunchOpts) -> Result<Session, Fault> {
+    let tmp = dead.dir.join("tmp").display().to_string();
+    for var in ["MARIONNET_TMPDIR", "TMPDIR"] {
+        o.extra_env.push((var.into(), tmp.clone()));
+    }
+    ctx.launch(&o)
+}
+
+/// Wait until a session says that there is work of a dead one, as `name`.
+pub fn told_of_work(s: &Session, name: &str) -> Result<(), Fault> {
+    let said = || std::fs::read_to_string(s.dir.join("session.stderr")).unwrap_or_default();
+    let it_is = || said().contains(&format!("ended abruptly: {name} ("));
+    ensure!(
+        wait_until(Duration::from_secs(120), it_is),
+        "the next session does not tell of {name}: {:?}",
+        said()
+    );
+    Ok(())
+}
+
+/// `marionnet recover ARGS`, in the environment of `s`: what it says.
+pub fn recover(s: &Session, args: &[&str]) -> Result<String, Fault> {
+    let out = s.once_more(&[&["recover"], args].concat())?;
+    let said = [out.stdout, out.stderr].concat();
+    let said = String::from_utf8_lossy(&said).trim().to_string();
+    ensure!(out.status.success(), "recover {args:?}: {said}");
+    Ok(said)
+}
+
+/// The project that `recover` has just made of `name`, by what it said.
+pub fn recovered(said: &str, name: &str) -> Result<PathBuf, Fault> {
+    let it = said.strip_prefix(&format!("{name} ("));
+    let file = it.and_then(|s| s.split_once("): ")).map(|(_, f)| f);
+    let file = file.filter(|f| Path::new(f).is_file());
+    file.map(PathBuf::from)
+        .ok_or_else(|| Fault::Fail(format!("{name} was not recovered: {said}")))
 }
 
 /// Copy a file into another session's work dir (owned by the run user).

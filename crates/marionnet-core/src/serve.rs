@@ -173,9 +173,10 @@ pub fn startup_probes() {
 pub fn new_server(args: &[String]) -> Result<Arc<Server>, String> {
     crate::config::set_options(crate::config::Options::from_args(args));
     let inv = Arc::new(Inventory::discover());
-    Server::new(State::new(inv))
-        .map(Arc::new)
-        .map_err(|e| format!("cannot start the simulation threads: {e}"))
+    let server = Server::new(State::new(inv))
+        .map_err(|e| format!("cannot start the simulation threads: {e}"))?;
+    crate::recovery::watch(&server);
+    Ok(Arc::new(server))
 }
 
 /// Make the socket file ready and bind it (mode 0600).
@@ -317,6 +318,17 @@ fn quit_when_told(prog: &str, server: &Arc<Server>) {
     });
 }
 
+/// Say, where there is no window for it, what the sessions that died have left.
+pub fn tell_of_unsaved_work(prog: &str) {
+    let prog = prog.to_string();
+    std::thread::spawn(move || {
+        let found = crate::recovery::at_start();
+        if let Some(line) = crate::recovery::in_a_line(&prog, &found) {
+            let _ = std::io::stderr().write_all(line.as_bytes());
+        }
+    });
+}
+
 /// A headless process serving `path`, in the oracle's order: options, start-up probes, the
 /// socket, the session (`prog` names the program in its error messages).
 pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
@@ -338,6 +350,7 @@ pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
         }
     };
     quit_when_told(prog, &server);
+    tell_of_unsaved_work(prog);
     serve(server, listener);
     std::process::exit(0)
 }

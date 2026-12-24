@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// The session state, shared by the control threads, the task runner and the death monitor.
-pub type Shared = std::sync::Arc<std::sync::Mutex<State>>;
+pub type Shared = std::sync::Arc<crate::events::Session>;
 
 /// A task of the runner. It gets the shared state, so that a long operation (a guest that
 /// takes its time to shut down) can run without holding the lock.
@@ -502,7 +502,6 @@ fn spawn_node_processes(st: &mut State, name: &str) {
             .and_then(|mut c| c.count_active_ports())
             .unwrap_or(0);
         for (k, a) in internal_args.iter().enumerate() {
-            std::thread::sleep(std::time::Duration::from_millis(100));
             if let Ok(p) = sp.spawn(&wirefilter, a) {
                 internals.push(p);
             }
@@ -515,7 +514,7 @@ fn spawn_node_processes(st: &mut State, name: &str) {
                     .unwrap_or(false)
                     && t0.elapsed().as_secs() < 30
                 {
-                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    std::thread::sleep(std::time::Duration::from_millis(20));
                 }
             }
         }
@@ -1002,7 +1001,7 @@ mod tests {
     #[test]
     fn whoever_waits_for_the_tasks_waits_for_all_of_them_and_never_forever() {
         let inventory = Arc::new(crate::inventory::Inventory::default());
-        let sh: Shared = Arc::new(Mutex::new(State::new(inventory)));
+        let sh: Shared = Arc::new(crate::events::Session::new(State::new(inventory)));
         let (runner, tasks) = Runner::new();
         assert!(runner.is_idle());
         let done = Arc::<Mutex<Vec<&str>>>::default();

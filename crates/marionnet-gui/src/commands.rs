@@ -20,6 +20,7 @@ pub const USAGE: &str = "usage: marionnet doctor
                               [--force] [--no-verify] [--dry-run]
        marionnet images fetch --containers | IMAGE...
        marionnet import-kathara LAB_FOLDER|LAB.zip [-o PROJECT.mar] [--force-lab] [--force]
+       marionnet recover [--list | --discard] [FOLDER]...
        marionnet --version";
 
 /// What `images` does where the machines are containers only.
@@ -63,6 +64,7 @@ pub fn dispatch(args: &[String]) -> Option<i32> {
         Some("doctor") => Some(run_doctor(&args[1..])),
         Some("images") => Some(images(&args[1..])),
         Some("import-kathara") => Some(import_kathara(&args[1..])),
+        Some("recover") => Some(marionnet_core::recovery::command(&args[1..])),
         _ => None,
     }
 }

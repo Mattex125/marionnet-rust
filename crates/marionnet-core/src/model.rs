@@ -17,6 +17,7 @@ use crate::persist::json::Text;
 use crate::persist::marshal;
 use crate::persist::xforest::Tree;
 use crate::treeview::{Item, Treeview, TvKind, NAME, TYPE, UNEDITABLE};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1759,22 +1760,23 @@ impl Network {
         names
     }
 
-    /// Write every rc file, and remove the `rc_config.*` files nobody owns any more.
-    pub fn save_rc_files(&self) {
-        let dir = self.states_dir();
-        let mut alive = vec![];
-        for n in &self.nodes {
-            for (b, c) in Network::rc_contents(n) {
-                let _ = std::fs::write(dir.join(&b), ocaml::bytes_of_str(&c));
-                alive.push(b);
-            }
-        }
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for e in rd.flatten() {
-                let b = e.file_name().to_string_lossy().into_owned();
-                if b.starts_with("rc_config.") && !alive.contains(&b) {
-                    let _ = std::fs::remove_file(e.path());
-                }
+    /// The files of the startup configurations of all the components: name, content.
+    pub fn rc_files(&self) -> impl Iterator<Item = (&str, &str)> {
+        let nodes = self.nodes.iter();
+        nodes
+            .flat_map(|n| n.rc.iter().chain(n.quagga.iter().map(|q| &q.rc)))
+            .filter(|rc| !rc.file.is_empty())
+            .map(|rc| (rc.file.as_str(), rc.content.as_str()))
+    }
+
+    /// Remove the `rc_config.*` files that no component has any more.
+    pub fn remove_rc_files_of_nobody(&self) {
+        let alive: HashSet<&str> = self.rc_files().map(|(file, _)| file).collect();
+        for e in std::fs::read_dir(self.states_dir()).into_iter().flatten() {
+            let Ok(e) = e else { continue };
+            let file = e.file_name().to_string_lossy().into_owned();
+            if file.starts_with("rc_config.") && !alive.contains(file.as_str()) {
+                let _ = std::fs::remove_file(e.path());
             }
         }
     }

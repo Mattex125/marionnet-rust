@@ -394,7 +394,7 @@ pub fn parse_request(line: &str) -> Option<Result<Request, String>> {
 // ---- the server state --------------------------------------------------------------------
 
 pub struct Server {
-    state: Arc<Mutex<State>>,
+    state: life::Shared,
     runner: life::Runner,
     exec_counter: std::sync::atomic::AtomicU64,
     guest_locks: Mutex<std::collections::HashMap<String, Arc<Mutex<()>>>>,
@@ -427,7 +427,7 @@ impl Server {
             cables: Default::default(),
             runner: runner.clone(),
         });
-        let state = Arc::new(Mutex::new(state));
+        let state = Arc::new(crate::events::Session::new(state));
         let st = state.clone();
         std::thread::Builder::new()
             .name("task-runner".into())
@@ -451,6 +451,10 @@ impl Server {
 
     fn st(&self) -> StateGuard<'_> {
         life::lock(&self.state)
+    }
+
+    pub(crate) fn shared(&self) -> life::Shared {
+        self.state.clone()
     }
 
     /// The session, once the task runner has done all it was given (the oracle's
@@ -1901,7 +1905,12 @@ impl Server {
             return absolute_path_required(&name);
         }
         if !filename.exists() {
-            return bad(format!("no such file: {}", q(&name)));
+            let before = crate::persist::mar::before_its_last_save(filename).map(|before| {
+                let before = q(&before.display().to_string());
+                format!(" (what it was before a save that did not end is in {before})")
+            });
+            let before = before.unwrap_or_default();
+            return bad(format!("no such file: {}{before}", q(&name)));
         }
         let mut st = up_to_date(self.settled(|_| false));
         let since = st.notes.last_seq;

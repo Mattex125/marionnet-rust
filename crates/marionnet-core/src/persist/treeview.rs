@@ -20,14 +20,14 @@ use serde_json::{Map, Value};
 pub const FORMAT: &str = "marionnet/treeview";
 pub const VERSION: i64 = 3;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Item {
     String(Text),
     Icon(Text),
     CheckBox(bool),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
 pub struct Row {
     pub fields: Vec<(Text, Item)>,
     pub children: Vec<Row>,
@@ -39,7 +39,7 @@ impl Row {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Hash)]
 pub struct Document {
     pub next_identifier: i64,
     pub rows: Vec<Row>,

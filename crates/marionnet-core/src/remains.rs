@@ -33,6 +33,41 @@ pub const GUARD: &str = "-guard";
 const GRACE: Duration = Duration::from_secs(1);
 const LIMIT: Duration = Duration::from_secs(5);
 
+fn boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// This process, told from any other that has, had or will have its number: what says, in what
+/// it could leave behind, whose it is.
+pub(crate) fn myself() -> String {
+    let pid = std::process::id();
+    let start = crate::uml::starttime(pid).unwrap_or(0);
+    format!("{pid} {start} {}", boot_id())
+}
+
+/// Does the process that [`myself`] told still run? (One that has ended is there until its
+/// parent asks how: a few seconds, in a container whose first process is not a real `init`.)
+pub(crate) fn is_running(who: &str) -> bool {
+    let mut w = who.split_whitespace();
+    let (Some(pid), Some(start), boot) = (w.next(), w.next(), w.next()) else {
+        return false;
+    };
+    let Ok(pid) = pid.parse::<u32>() else {
+        return false;
+    };
+    let ended = || {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let state = stat
+            .rsplit_once(") ")
+            .map(|(_, rest)| rest.starts_with(['Z', 'X']));
+        state.unwrap_or(true)
+    };
+    let the_same = |t: u64| start.parse() == Ok(t);
+    boot == Some(boot_id().as_str()) && crate::uml::starttime(pid).is_some_and(the_same) && !ended()
+}
+
 /// The [`VARIABLE`] of a new kernel: no other has it, of this session or of another one.
 pub fn new_id() -> String {
     static KERNELS: AtomicU64 = AtomicU64::new(1);
@@ -164,6 +199,26 @@ mod tests {
         }
         assert_eq!(of_kernel(id).len(), 3);
         c
+    }
+
+    #[test]
+    fn a_process_is_told_from_the_others() {
+        let me = myself();
+        assert!(is_running(&me));
+        let w: Vec<&str> = me.split(' ').collect();
+        // its number, in the hands of another one, or before the computer was started again
+        assert!(!is_running(&format!("{} 1 {}", w[0], w[2])));
+        assert!(!is_running(&format!("{} {} another-boot", w[0], w[1])));
+        assert!(!is_running(""));
+        let mut c = Command::new("sleep").arg("60").spawn().unwrap();
+        let start = crate::uml::starttime(c.id()).unwrap_or(0);
+        let who = format!("{} {start} {}", c.id(), w[2]);
+        assert!(is_running(&who));
+        c.kill().unwrap();
+        wait_unreaped(c.id());
+        assert!(crate::uml::starttime(c.id()).is_some() && !is_running(&who));
+        c.wait().unwrap();
+        assert!(!is_running(&who));
     }
 
     #[test]

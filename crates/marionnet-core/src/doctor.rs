@@ -887,6 +887,23 @@ fn check_working_directory() -> Check {
     Check::bad(Level::Fail, title, refused.join("; "), Some(fix))
 }
 
+/// What sessions that died left: only said when there is something.
+fn check_unsaved_work() -> Option<Check> {
+    let found = crate::recovery::unsaved_work();
+    let of = |l: &crate::recovery::Leftover| {
+        format!("{} ({}, in {})", l.name(), l.when(), l.dir.display())
+    };
+    let found: Vec<String> = found.iter().map(of).collect();
+    (!found.is_empty()).then(|| {
+        Check::bad(
+            Level::Warn,
+            "Unsaved work",
+            format!("of sessions that ended abruptly: {}", found.join(", ")),
+            Some(format!("{} recover", command_name())),
+        )
+    })
+}
+
 /// Where the UML kernels can keep the memory of their machines; nothing to say when that is
 /// where they do by themselves.
 fn check_memory_folder() -> Option<Check> {
@@ -989,6 +1006,7 @@ pub fn run() -> Vec<Check> {
     out.extend(check_gates());
     out.extend(check_shadowing());
     out.push(check_working_directory());
+    out.extend(check_unsaved_work());
     if !needed {
         out.extend(check_memory_folder());
     }

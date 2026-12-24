@@ -10,7 +10,7 @@ use crate::link::CoreLink;
 use crate::ui::Ui;
 use adw::prelude::*;
 use gtk::{gio, glib};
-use marionnet_core::{api, config, serve};
+use marionnet_core::{api, config, recovery, serve};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -242,7 +242,21 @@ pub fn run(args: Vec<String>) -> i32 {
             .spawn(move || serve::serve(s, l))
             .expect("a thread for the control socket");
     }
-    let app = application(CoreLink::new(server), cli.project, |_| {});
+    // what sessions that died left: looked for apart (it can take a while)
+    let open = cli.project.is_none();
+    let ask = recovery::to_be_asked();
+    if !ask {
+        serve::tell_of_unsaved_work("marionnet");
+    }
+    let offer = move |ui: Rc<Ui>| {
+        if ask {
+            glib::spawn_future_local(async move {
+                let found = gio::spawn_blocking(recovery::at_start).await;
+                ui.offer_recovery(found.unwrap_or_default(), open).await;
+            });
+        }
+    };
+    let app = application(CoreLink::new(server), cli.project, offer);
     // as the button that closes the window: what is not saved is asked about
     serve::on_ending_signals(|_| {
         glib::MainContext::default().invoke(|| {
@@ -257,7 +271,7 @@ pub fn run(args: Vec<String>) -> i32 {
     i32::from(code)
 }
 
-/// The application of `link`; `ready` is called with the window once it is shown (tests).
+/// The application of `link`; `ready` is called with the window once it is shown.
 pub fn application(
     link: CoreLink,
     project: Option<PathBuf>,

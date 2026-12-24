@@ -14,6 +14,7 @@ use marionnet_core::events::Event;
 use marionnet_core::inventory::{Filesystem, Inventory};
 use marionnet_core::model::{DevState, Kind};
 use marionnet_core::project::State;
+use marionnet_core::recovery::{self, Leftover};
 use marionnet_gui::link::CoreLink;
 use marionnet_gui::ui::Ui;
 use std::cell::RefCell;
@@ -210,7 +211,94 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
     .await
 }
 
+/// The working folder of a session that died at work on `file`, never saved. The mark in it is
+/// as version 0.3.0 writes it: a later one reads it too.
+fn dead_session(tmp: &Path, file: &Path) -> PathBuf {
+    let mut st = State::new(Arc::new(Inventory::default()));
+    st.new_project(file).unwrap();
+    st.net.new_node(Kind::Switch, "found", None).unwrap();
+    st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));
+    let states = st.net.states_dir();
+    let its_own = states.ancestors().nth(2).unwrap();
+    let name = file.file_stem().unwrap().to_string_lossy();
+    let left = tmp.join(format!("marionnet-{name}.dir"));
+    let copy = std::process::Command::new("cp")
+        .arg("-r")
+        .args([its_own, &left])
+        .status();
+    assert!(copy.is_ok_and(|s| s.success()));
+    st.close();
+    std::fs::remove_file(file).unwrap();
+    let here = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+    let mark = serde_json::json!({
+        "project": file, "saved": false, "session": "1 1 before", "computer": here.trim(),
+    });
+    std::fs::write(left.join(".session"), mark.to_string()).unwrap();
+    left
+}
+
+/// What dead sessions left is offered: to be kept for another time, thrown away, or made a
+/// project of, which is opened.
+async fn recovery_of_dead_sessions(ui: &Rc<Ui>, dir: &Path) -> Result<(), String> {
+    // (a look, and nothing else: whoever runs this test may have work of their own to recover)
+    let left_in = |dir: &Path| -> Vec<Leftover> {
+        let mut found = recovery::unsaved_work();
+        found.retain(|l| l.dir.starts_with(dir));
+        found
+    };
+    let lost = [dir.join("lost lab.mar"), dir.join("other.mar")];
+    let folders: Vec<PathBuf> = lost.iter().map(|f| dead_session(dir, f)).collect();
+
+    let offered = {
+        let (ui, found) = (ui.clone(), left_in(dir));
+        glib::spawn_future_local(async move { ui.offer_recovery(found, true).await })
+    };
+    let asked = |text: &str| {
+        let dialog = ui.window.visible_dialog();
+        dialog.is_some_and(|d| find(d.upcast_ref(), &|l| says(l, text)).is_some())
+    };
+    until("the question", || asked("lost lab (") && asked("other (")).await?;
+    shot("recover").await;
+    until("the question closed", || match ui.window.visible_dialog() {
+        Some(d) => {
+            d.close();
+            false
+        }
+        None => true,
+    })
+    .await?;
+    let _ = offered.await;
+    if !folders.iter().all(|d| d.is_dir()) || ui.project().active {
+        return Err("\"Not Now\" did something".into());
+    }
+
+    let mut found = left_in(dir);
+    let other = found.iter().position(|l| l.name() == "other");
+    let other = found.remove(other.ok_or("the second is not found again")?);
+    drop(found);
+    ui.set_answer(Some("discard"));
+    ui.offer_recovery(vec![other], true).await;
+    if folders[1].exists() || !folders[0].exists() {
+        return Err("what was to be discarded is there, or the rest is not".into());
+    }
+
+    ui.set_answer(Some("recover"));
+    ui.offer_recovery(left_in(dir), true).await;
+    ui.set_answer(None);
+    let file = ui.project().file.unwrap_or_default();
+    let its_name = file.file_name().unwrap_or_default().to_string_lossy();
+    if !its_name.starts_with("recovered-lost lab.") || folders[0].exists() {
+        return Err(format!("recovered: {its_name}, {:?}", ui.toasts_shown()));
+    }
+    until("the network of the dead session", || names(ui) == ["found"]).await?;
+    shot("recovered").await;
+    activate(ui, "win.close-project", None);
+    until("the project closed", || !ui.project().active).await
+}
+
 async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
+    recovery_of_dead_sessions(&ui, &dir).await?;
+
     // (names that a line of the channel would take apart)
     let (p1, p2, p3) = (
         dir.join("one.mar"),

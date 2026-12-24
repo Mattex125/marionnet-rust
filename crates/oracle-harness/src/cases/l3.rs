@@ -1356,6 +1356,44 @@ fn l3_23(ctx: &mut Ctx) -> R {
     )
 }
 
+// L3-24 — Marionnet dies with a guest on: the project that `recover` makes has what was on the
+// guest's disk, and nothing of the guest goes on. (No reference in the original: its own
+// program for this makes a project with the network of the last save.)
+fn l3_24(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut dead = l3_session(ctx)?;
+    new_project(&dead, "dead.mar")?;
+    play(&dead, &format!("add machine m1 {WHEEZY}"))?;
+    boot(&dead, &["m1"], &["m1"])?;
+    let (status, out) = exec(&dead, "m1", "echo done > /root/work; sync", 60)?;
+    ensure!(status == 0, "writing on the disk: {out}");
+    play(&dead, "add switch late")?;
+    std::thread::sleep(Duration::from_secs(4));
+    dead.kill_session_process();
+
+    let s = next_session(ctx, &dead, LaunchOpts::default())?;
+    told_of_work(&s, "dead")?;
+    let ended = || dead.session_processes().is_empty();
+    ensure!(
+        wait_until(Duration::from_secs(60), ended),
+        "these go on: {:?}",
+        dead.session_processes()
+    );
+    let file = recovered(&recover(&s, &[])?, "dead")?;
+    s.ok(&format!("open {}", file.display()))?;
+    ensure!(
+        component_names(&s)? == ["m1", "late"],
+        "{:?}",
+        component_names(&s)?
+    );
+    boot(&s, &["m1"], &["m1"])?;
+    let (status, out) = exec(&s, "m1", "cat /root/work", 60)?;
+    ensure!(status == 0 && out.trim() == "done", "on its disk: {out}");
+    Ok(())
+}
+
 const IMG: &[Need] = &[Need::Images, Need::I386, Need::NetAdmin];
 
 pub static CASES: &[Case] = &[
@@ -1542,6 +1580,14 @@ pub static CASES: &[Case] = &[
         needs: IMG,
         timeout: Duration::from_secs(900),
         run: l3_23,
+    },
+    Case {
+        id: "L3-24",
+        level: Level::L3,
+        title: "a session that dies with a guest on: its disk is in what is recovered",
+        needs: IMG,
+        timeout: Duration::from_secs(900),
+        run: l3_24,
     },
 ];
 

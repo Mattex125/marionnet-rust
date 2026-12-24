@@ -162,6 +162,15 @@ fn stop(s: &Session, name: &str) -> R {
     wait_state(s, name, "off", 120)
 }
 
+/// Let the clock go to its next second: the goldens tell the dates apart, which have no less.
+fn next_second() {
+    let now = || std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs());
+    let this = now();
+    while now() == this {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Let asynchronous follow-ups (cables spawned after a node, deferred kills) land.
 fn settle() {
     std::thread::sleep(Duration::from_millis(1500));
@@ -447,6 +456,7 @@ fn l2_08(ctx: &mut Ctx) -> R {
         .as_str()
         .unwrap_or("")
         .to_string();
+    next_second();
     let t = mark(&s);
     let r = s.ctl(&format!("history-start {cow}"))?;
     wait_state(&s, "m1", "on", 60)?;
@@ -1330,6 +1340,7 @@ fn l2_23(ctx: &mut Ctx) -> R {
     new_project(&s, "snap.mar")?;
     play(&s, "add machine m1")?;
     for _ in 0..3 {
+        next_second();
         start(&s, "m1")?;
         stop(&s, "m1")?;
     }
@@ -1346,6 +1357,7 @@ fn l2_23(ctx: &mut Ctx) -> R {
     let after_del = n.json(&s.ok("history m1")?.json);
     // two more runs, then all but one (in the middle again) and the root
     for _ in 0..2 {
+        next_second();
         start(&s, "m1")?;
         stop(&s, "m1")?;
     }
@@ -1404,6 +1416,7 @@ fn l2_25(ctx: &mut Ctx) -> R {
             }
             "on" => {
                 start(&s, "m1")?;
+                next_second();
                 start(&s, "s1")?;
             }
             "sleeping" => {
@@ -2426,6 +2439,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(300),
         run: l2_39,
     },
+    Case {
+        id: "L2-40",
+        level: Level::L2,
+        title: "the work of a session that died: told by the next one, and recovered",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_40,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -2653,24 +2674,24 @@ fn l2_36(ctx: &mut Ctx) -> R {
     if !matches!(ctx.backend, Backend::Oracle) {
         let on = s.ctl("wait-all --state=on --timeout=60")?;
         ensure!(on.ok(), "not all on: {}", s.ok("ls")?.raw);
-        let kernels = spy::read(&s.spy_log());
-        let memory = |umid: &str| -> Vec<String> {
-            let of = spy::of_tool(&kernels, "uml").into_iter();
-            let of = of.filter(|c| {
-                c.argv
-                    .iter()
-                    .any(|a| a.starts_with(&format!("umid={umid}")))
-            });
-            of.flat_map(|c| c.argv.iter().filter(|a| a.starts_with("mem=")).cloned())
-                .collect()
+        // (the change that comes when the kernel is being run already: it is given up for another)
+        let guests = || -> Vec<String> {
+            let all = s.session_processes().into_iter();
+            let mut all: Vec<String> = all
+                .filter_map(|(_, line)| {
+                    let word = |start: &str| {
+                        let w = line.split_whitespace().find(|w| w.starts_with(start));
+                        w.map(str::to_string)
+                    };
+                    Some(format!("{} {}", word("umid=")?, word("mem=")?))
+                })
+                .collect();
+            all.sort();
+            all
         };
-        ensure!(
-            memory("first").len() == 1 && memory("m1").is_empty() && memory("m2") == ["mem=96M"],
-            "the kernels: first {:?}, m1 {:?}, m2 {:?}",
-            memory("first"),
-            memory("m1"),
-            memory("m2")
-        );
+        let right = ["umid=first mem=192M", "umid=m2 mem=96M"];
+        wait_until(Duration::from_secs(20), || guests() == right);
+        ensure!(guests() == right, "the kernels: {:?}", guests());
     }
     ctx.golden("told", &Value::Array(told))
 }
@@ -2786,6 +2807,72 @@ fn l2_39(ctx: &mut Ctx) -> R {
     for kind in all {
         stop(&s, &format!("{kind}_{long}"))?;
     }
+    let told = s.ok("notifications")?.json["notifications"].clone();
+    ensure!(told == json!([]), "{told}");
+    Ok(())
+}
+
+// L2-40 — the work of a session that died before it was saved is not lost: the next session says
+// so, and `recover` makes a project of it, with the network as it was and the disks. A session
+// that had saved it all leaves nothing to say. (The original counts the folders, and its
+// `marionnet-cleanup` makes projects of them: with the network of the last save.)
+fn l2_40(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    // a change is in the working folder two seconds later
+    let settle = || std::thread::sleep(Duration::from_secs(4));
+    let mut dead = launch_l2(ctx)?;
+    let project = new_project(&dead, "work.mar")?;
+    play(&dead, "add machine m1")?;
+    save(&dead)?;
+    settle();
+    dead.kill_session_process();
+    let left = || sh(&format!("ls -A '{}'", dead.dir.join("tmp").display()));
+    ensure!(
+        left()?.contains("marionnet-"),
+        "no folder of it: {}",
+        left()?
+    );
+
+    let mut next = next_session(ctx, &dead, l2_opts())?;
+    let gone = wait_until(Duration::from_secs(60), || {
+        left().is_ok_and(|l| l.trim().is_empty())
+    });
+    ensure!(gone, "of a session that had saved it all: {}", left()?);
+    next.ok(&format!("open {}", project.display()))?;
+    start(&next, "m1")?;
+    play(&next, "add switch late")?;
+    settle();
+    let while_it_lives = recover(&next, &[])?;
+    ensure!(
+        while_it_lives.contains("no unsaved work"),
+        "{while_it_lives}"
+    );
+    next.kill_session_process();
+
+    let s = next_session(ctx, &dead, l2_opts())?;
+    told_of_work(&s, "work")?;
+    let listed = recover(&s, &["--list"])?;
+    ensure!(
+        listed.starts_with("work (") && !left()?.is_empty(),
+        "{listed}"
+    );
+    let file = recovered(&recover(&s, &[])?, "work")?;
+    ensure!(file.parent() == project.parent(), "in {}", file.display());
+    ensure!(left()?.trim().is_empty(), "still there: {}", left()?);
+    let again = recover(&s, &[])?;
+    ensure!(again.contains("no unsaved work"), "{again}");
+    let disks = read_mar(&file)?.listing();
+    let disks: Vec<_> = disks.iter().filter(|f| f.contains(".cow")).collect();
+    ensure!(disks.len() == 1, "the disks in it: {disks:?}");
+    s.ok(&format!("open {}", file.display()))?;
+    ensure!(
+        component_names(&s)? == ["m1", "late"],
+        "{:?}",
+        component_names(&s)?
+    );
+    start(&s, "m1")?;
     let told = s.ok("notifications")?.json["notifications"].clone();
     ensure!(told == json!([]), "{told}");
     Ok(())
