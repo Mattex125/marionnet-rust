@@ -88,6 +88,7 @@ impl Ui {
     /// The templates section of the dock, made again.
     pub fn show_templates(&self) {
         let b = &self.templates_box;
+        super::take_focus_off(b.upcast_ref());
         while let Some(c) = b.first_child() {
             b.remove(&c);
         }
@@ -110,14 +111,25 @@ impl Ui {
             let title = marionnet_core::registry::by_key(&t.kind)
                 .map(|d| d.title)
                 .unwrap_or("?");
-            let add = gtk::Button::builder()
+            // (however long, the name leaves the dock as wide as its components make it: it asks
+            // for one letter, and gets the width there is)
+            let name = gtk::Label::builder()
                 .label(&t.name)
+                .single_line_mode(true)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .width_chars(1)
+                .max_width_chars(1)
+                .hexpand(true)
+                .build();
+            let add = gtk::Button::builder()
+                .child(&name)
                 .hexpand(true)
                 .action_name("win.template-add")
                 .action_target(&t.name.to_variant())
                 .tooltip_text(format!(
-                    "Add a {} made from this template",
-                    title.to_lowercase()
+                    "Add a {} made from the template {}",
+                    title.to_lowercase(),
+                    t.name
                 ))
                 .css_classes(["flat"])
                 .build();

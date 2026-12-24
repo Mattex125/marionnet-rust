@@ -297,6 +297,17 @@ fn canvas_toolbar() -> gtk::Box {
     bar
 }
 
+/// Take the keyboard's focus off what `w` holds, before that goes away: GTK (4.14) goes on
+/// giving the keys to what is no longer in the window, until the next frame, and if the window
+/// becomes the active one before that, the program dies.
+fn take_focus_off(w: &gtk::Widget) {
+    if let Some(root) = w.root() {
+        if root.focus().is_some_and(|f| f.is_ancestor(w)) {
+            root.set_focus(None::<&gtk::Widget>);
+        }
+    }
+}
+
 fn exam_banner(delete_allowed: bool) -> &'static str {
     if delete_allowed {
         "Exam mode: powering off is disabled"
@@ -1184,11 +1195,24 @@ impl Ui {
             .initial_name(name)
             .build();
         let p = d.save_future(Some(&self.window)).await.ok()?.path()?;
-        Some(if p.extension().is_none() {
-            p.with_extension(ext)
-        } else {
-            p
-        })
+        self.to_be_written(p, ext).await
+    }
+
+    /// The file chosen to write in, under the extension of what is written there. Whoever chose it
+    /// was asked before another one is replaced, but as they typed it: asked here if it is the
+    /// extension that makes it the name of a file that exists.
+    pub async fn to_be_written(&self, chosen: PathBuf, ext: &str) -> Option<PathBuf> {
+        let its = |e: &std::ffi::OsStr| e.eq_ignore_ascii_case(ext);
+        if chosen.extension().is_some_and(its) {
+            return Some(chosen);
+        }
+        let mut name = chosen.file_name()?.to_os_string();
+        name.push(format!(".{ext}"));
+        let file = chosen.with_file_name(&name);
+        let free = !file.exists();
+        let heading = format!("Replace {}?", name.to_string_lossy());
+        let why = "A file of this name exists already. Replacing it loses what it contains.";
+        (free || self.confirm(&heading, why, "Replace").await).then_some(file)
     }
 
     async fn choose_file(&self, save: bool, title: &str) -> Option<PathBuf> {
@@ -1209,11 +1233,11 @@ impl Ui {
             d.open_future(Some(&self.window)).await
         };
         let p = f.ok()?.path()?;
-        Some(if save && p.extension().is_none() {
-            p.with_extension("mar")
+        if save {
+            self.to_be_written(p, "mar").await
         } else {
-            p
-        })
+            Some(p)
+        }
     }
 
     // ---- project ---------------------------------------------------------------------------

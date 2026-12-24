@@ -2377,6 +2377,55 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(240),
         run: l2_33,
     },
+    Case {
+        id: "L2-34",
+        level: Level::L2,
+        title:
+            "what there is to save: a guest that has run, the documents of an exam; closing asks",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_34,
+    },
+    Case {
+        id: "L2-35",
+        level: Level::L2,
+        title: "the defects of a running cable changed several times in a row: the last ones count",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l2_35,
+    },
+    Case {
+        id: "L2-36",
+        level: Level::L2,
+        title: "a component changed while \"start everything\" is at the others starts in its turn",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_36,
+    },
+    Case {
+        id: "L2-37",
+        level: Level::L2,
+        title: "two sessions with a machine of the same name: what ends in one is not in the other",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_37,
+    },
+    Case {
+        id: "L2-38",
+        level: Level::L2,
+        title: "told to end by a signal: in order, and what is not saved is said",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_38,
+    },
+    Case {
+        id: "L2-39",
+        level: Level::L2,
+        title: "names longer than the address of a socket",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_39,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -2510,6 +2559,235 @@ fn l2_32(ctx: &mut Ctx) -> R {
         let all = wait_until(Duration::from_secs(20), || s.session_processes().is_empty());
         ensure!(all, "Marionnet was killed: {:?}", s.session_processes());
     }
+    Ok(())
+}
+
+// L2-34 — what there is to save. A guest that starts leaves a new state of its disk in the
+// project, and in an exam its documents too: closing asks, as after any other change. A
+// component that keeps nothing leaves the project as it was.
+fn l2_34(ctx: &mut Ctx) -> R {
+    let mut seen = vec![];
+    for exam in [false, true] {
+        let mut o = l2_opts();
+        if exam {
+            o.extra_args.push("--exam".into());
+        }
+        let s = ctx.launch(&o)?;
+        new_project(&s, "work.mar")?;
+        play(&s, "add machine m1\nadd hub h1")?;
+        let mut n = normalizer(&s);
+        let mut steps = vec![];
+        for step in [
+            "save", "start h1", "stop h1", "start m1", "stop m1", "save", "close",
+        ] {
+            match step.split_once(' ') {
+                Some(("start", g)) => start(&s, g)?,
+                Some((_, g)) => stop(&s, g)?,
+                None => drop(s.ok(step)?),
+            }
+            settle();
+            let saved = s.ok("status")?.json["saved"].clone();
+            let refused = match step {
+                "start m1" | "stop m1" => n.json(&s.ctl("close")?.json),
+                _ => Value::Null,
+            };
+            steps.push(json!({"after": step, "saved": saved, "close": refused}));
+        }
+        seen.push(json!({"exam": exam, "steps": steps}));
+    }
+    ctx.golden("saved", &Value::Array(seen))
+}
+
+// L2-35 — the last word counts. Of a running cable whose defects are changed several times in a
+// row, one process is left, and it has them all.
+fn l2_35(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "last.mar")?;
+    play(
+        &s,
+        "add hub h1\nadd hub h2\nconnect c1 h1:port1 h2:port1 --crossover",
+    )?;
+    start(&s, "h1")?;
+    start(&s, "h2")?;
+    settle();
+    for change in [
+        "leftward loss 10",
+        "leftward minimum-delay-ms 40",
+        "leftward maximum-delay-ms 50",
+        "rightward duplication 3",
+        "leftward loss 30",
+    ] {
+        s.ok(&format!("defects-set c1 {change}"))?;
+    }
+    let cables = || -> Vec<String> {
+        let all = s.session_processes().into_iter().map(|p| p.1);
+        all.filter(|c| c.starts_with("wirefilter ") && c.contains(" --blink "))
+            .collect()
+    };
+    wait_until(Duration::from_secs(20), || {
+        let now = cables();
+        now.len() == 1 && now[0].contains(" RL30.0") && now[0].contains(" LR3.0")
+    });
+    settle();
+    let now = normalizer(&s).json(&json!(cables()));
+    ctx.golden("cable", &now)
+}
+
+// L2-36 — a component renamed while "start everything" is at the others starts when its turn
+// comes, with its new name. (The original loses sight of it, and says that it could not start
+// one that has the new name.)
+fn l2_36(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "turn.mar")?;
+    play(
+        &s,
+        "add switch s1\nadd switch s2\nadd switch s3\nadd machine m1\nadd machine m2",
+    )?;
+    s.ok("save")?;
+    s.ok("start-all")?;
+    let mut told = vec![];
+    for line in ["rename m1 first", "set m2 memory 96"] {
+        let r = s.ctl(line)?;
+        told.push(json!({"asked": line, "ok": r.ok(), "error": r.error()}));
+    }
+    if !matches!(ctx.backend, Backend::Oracle) {
+        let on = s.ctl("wait-all --state=on --timeout=60")?;
+        ensure!(on.ok(), "not all on: {}", s.ok("ls")?.raw);
+        let kernels = spy::read(&s.spy_log());
+        let memory = |umid: &str| -> Vec<String> {
+            let of = spy::of_tool(&kernels, "uml").into_iter();
+            let of = of.filter(|c| {
+                c.argv
+                    .iter()
+                    .any(|a| a.starts_with(&format!("umid={umid}")))
+            });
+            of.flat_map(|c| c.argv.iter().filter(|a| a.starts_with("mem=")).cloned())
+                .collect()
+        };
+        ensure!(
+            memory("first").len() == 1 && memory("m1").is_empty() && memory("m2") == ["mem=96M"],
+            "the kernels: first {:?}, m1 {:?}, m2 {:?}",
+            memory("first"),
+            memory("m1"),
+            memory("m2")
+        );
+    }
+    ctx.golden("told", &Value::Array(told))
+}
+
+// L2-37 — two sessions of the same user, with a machine of the same name in each: what is done
+// in one is not done to the other. (In the original the second kernel takes a name at random,
+// and the first is told to end when the second is.)
+fn l2_37(ctx: &mut Ctx) -> R {
+    let one = launch_l2(ctx)?;
+    let mut o = l2_opts();
+    let kernels_of_the_user = one.dir.join("home/.uml").display().to_string();
+    o.extra_env.push(("UML_DIR".into(), kernels_of_the_user));
+    let other = ctx.launch(&o)?;
+    for s in [&one, &other] {
+        new_project(s, "same.mar")?;
+        play(s, "add machine m1\nadd router r1")?;
+        start(s, "m1")?;
+        start(s, "r1")?;
+    }
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let kernels = |s: &Session| {
+        let all = s.session_processes().into_iter();
+        all.filter(|p| p.1.contains(" umid=")).count()
+    };
+    // (first in the second session, whose kernels found their names taken)
+    for (this, that, how) in [(&other, &one, "poweroff"), (&one, &other, "stop")] {
+        for g in ["m1", "r1"] {
+            this.ok(&format!("{how} {g}"))?;
+            wait_state(this, g, "off", 60)?;
+        }
+        settle();
+        let left = if how == "poweroff" { 2 } else { 0 };
+        ensure!(
+            kernels(this) == 0 && kernels(that) == left,
+            "{how}: {} kernels left in that session, {} in the other",
+            kernels(this),
+            kernels(that)
+        );
+        if left == 2 {
+            wait_state(that, "m1", "on", 1)?;
+            wait_state(that, "r1", "on", 1)?;
+        }
+        let told = this.ok("notifications")?.json["notifications"].clone();
+        ensure!(told == json!([]), "{how}: {told}");
+    }
+    Ok(())
+}
+
+// L2-38 — told to end (Ctrl+C in its terminal, `kill`, the terminal that is closed), it ends in
+// order: the guests are asked to shut down, nothing is left, and what is not saved is said. Its
+// window asks what to do with it. (The original does not listen to `kill`, and takes Ctrl+C for
+// its window's button.)
+fn l2_38(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let window = matches!(ctx.backend, Backend::Gui(_));
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let mut s = launch_l2(ctx)?;
+        new_project(&s, "told.mar")?;
+        play(&s, "add machine m1\nadd hub h1")?;
+        start(&s, "m1")?;
+        start(&s, "h1")?;
+        let tell = || unsafe { libc::kill(s.pid as i32, signal) };
+        let ended = |secs| wait_until(Duration::from_secs(secs), || !s.is_alive());
+        tell();
+        if window {
+            ensure!(!ended(3), "signal {signal}: the window did not ask");
+            ensure!(s.ctl("wait m1 --state=on --timeout=1")?.ok(), "m1 is off");
+            s.ok("quit --save")?;
+        }
+        ensure!(ended(60), "signal {signal}: it did not end");
+        let said = std::fs::read_to_string(s.dir.join("session.stderr"))?;
+        ensure!(
+            window || said.contains("told.mar had unsaved changes"),
+            "signal {signal}: {said:?}"
+        );
+        let left = s.session_processes();
+        ensure!(left.is_empty(), "signal {signal}: {left:?}");
+        ensure!(!s.socket.exists(), "signal {signal}: its socket is there");
+        let rest = sh(&format!("ls -A '{}'", s.dir.join("tmp").display()))?;
+        ensure!(rest.trim().is_empty(), "signal {signal}: left {rest}");
+        s.quit();
+    }
+    Ok(())
+}
+
+// L2-39 — a name longer than the address of a socket has room for: the name of a component is in
+// those of its sockets.
+fn l2_39(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "long.mar")?;
+    let long = "a_component_with_a_name_that_goes_on_and_on_and_does_not_end";
+    let all = [
+        "switch",
+        "hub",
+        "world_gateway",
+        "cloud",
+        "machine",
+        "router",
+    ];
+    for kind in all {
+        s.ok(&format!("add {kind} {kind}_{long}"))?;
+    }
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    for kind in all {
+        start(&s, &format!("{kind}_{long}"))?;
+    }
+    for kind in all {
+        stop(&s, &format!("{kind}_{long}"))?;
+    }
+    let told = s.ok("notifications")?.json["notifications"].clone();
+    ensure!(told == json!([]), "{told}");
     Ok(())
 }
 

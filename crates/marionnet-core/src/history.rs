@@ -47,21 +47,15 @@ fn parent_of<'a>(rows: &'a [Row], id: &str) -> Option<&'a Row> {
 }
 
 impl Network {
-    /// `get_the_most_recent_state_with_name`: the greatest timestamp (`-` for a root), the
-    /// last one among equals.
+    /// `get_the_most_recent_state_with_name`: the state made last. The identifiers of the rows
+    /// tell it: they are given in order, and kept in the file. The oracle compares the dates, and
+    /// after a clock that went back (another time zone, the end of summer time) takes an older
+    /// state for the last one, whose disk it then leaves out of the file it saves.
     pub fn history_most_recent(&self, name: &str) -> Option<Row> {
-        let rows: Vec<&Row> = preorder(&self.history.rows)
-            .into_iter()
-            .filter(|r| r.name() == Some(name))
-            .collect();
-        let mut best = *rows.first()?;
-        for r in rows {
-            if best.str(STAMP) > r.str(STAMP) {
-                continue;
-            }
-            best = r;
-        }
-        Some(best.clone())
+        let age = |r: &&Row| (r.id.parse::<u64>().ok(), r.str(STAMP));
+        let rows = preorder(&self.history.rows).into_iter();
+        let last = rows.filter(|r| r.name() == Some(name)).max_by_key(age);
+        last.cloned()
     }
 
     /// `number_of_states_with_name`: the rows of a component, its blank root included.
@@ -72,10 +66,14 @@ impl Network {
             .count()
     }
 
-    /// `add_state_for_device`: a new state under the most recent one; returns its COW file
-    /// name (relative to `states/`).
+    /// `add_state_for_device`: a new state under the most recent one, or under the one that was
+    /// chosen; returns its COW file name (relative to `states/`).
     pub fn history_add_state(&mut self, name: &str) -> Option<String> {
-        let parent = self.history_most_recent(name)?;
+        let chosen = self.start_from.as_ref();
+        let chosen = chosen.and_then(|id| self.history.find(id).cloned());
+        let parent = chosen
+            .filter(|r| r.name() == Some(name))
+            .or_else(|| self.history_most_recent(name))?;
         let cow = self.fresh_cow_name();
         let ids: Vec<String> = preorder(&self.history.rows)
             .into_iter()

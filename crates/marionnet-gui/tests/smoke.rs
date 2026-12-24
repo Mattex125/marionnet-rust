@@ -211,10 +211,11 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
 }
 
 async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
+    // (names that a line of the channel would take apart)
     let (p1, p2, p3) = (
         dir.join("one.mar"),
-        dir.join("two.mar"),
-        dir.join("three.mar"),
+        dir.join("two  words.mar"),
+        dir.join("three -- of --them.mar"),
     );
 
     // every action of the window exists; those needing a project are disabled without one
@@ -276,6 +277,22 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
     if ui.project().file.as_deref() != Some(&p2) {
         return Err("copy-to changed the project's name".into());
     }
+
+    // a name written without its extension: asked before the file it becomes is replaced
+    let one = p1.with_extension("");
+    for (typed, answer, file) in [
+        (&one, Some("cancel"), None),
+        (&one, Some("ok"), Some(p1.clone())),
+        (&p1, None, Some(p1.clone())),
+        (&dir.join("lab1.2"), None, Some(dir.join("lab1.2.mar"))),
+    ] {
+        ui.set_answer(answer);
+        let got = ui.to_be_written(typed.clone(), "mar").await;
+        if got != file {
+            return Err(format!("{} ({answer:?}): {got:?}", typed.display()));
+        }
+    }
+    ui.set_answer(None);
 
     // a notification of the core becomes a toast
     ui.link

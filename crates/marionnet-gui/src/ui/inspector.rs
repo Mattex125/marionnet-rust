@@ -662,14 +662,9 @@ impl Inspector {
     }
 }
 
-/// Put `content` in a page, in the place of what is there. (The keyboard's focus is taken off it
-/// first: GTK goes on giving the keys to what is no longer in the window.)
+/// Put `content` in a page, in the place of what is there.
 fn fill(page: &adw::Bin, content: &adw::PreferencesPage) {
-    if let (Some(root), Some(old)) = (page.root(), page.child()) {
-        if root.focus().is_some_and(|f| f.is_ancestor(&old)) {
-            root.set_focus(None::<&gtk::Widget>);
-        }
-    }
+    super::take_focus_off(page.upcast_ref());
     page.set_child(Some(content));
 }
 
@@ -715,10 +710,15 @@ impl Ui {
 
     /// Show the inspector of a component or a cable (`None`: hide it).
     pub fn inspect(self: &Rc<Self>, target: Option<String>) {
+        let i = &self.inspector;
+        if *i.target.borrow() != target {
+            // what is still being read is of before
+            i.shown.set(i.asked.get());
+        }
         let hide = target.is_none();
-        *self.inspector.target.borrow_mut() = target;
+        *i.target.borrow_mut() = target;
         if hide {
-            *self.inspector.loaded.borrow_mut() = None;
+            *i.loaded.borrow_mut() = None;
             self.split.set_show_sidebar(false);
             return;
         }
@@ -820,6 +820,16 @@ impl Ui {
             .as_ref()
             .and_then(|l| l.choices.get(key).cloned())
             .unwrap_or_default()
+    }
+
+    /// Write in a field without sending it, as a person who has not finished (tests).
+    pub fn inspector_write(&self, key: &str, text: &str) {
+        let editors = self.inspector.editors.borrow();
+        if let Some(e) = editors.iter().find(|e| e.key == key) {
+            self.inspector.loading.set(true);
+            e.editor.show(text);
+            self.inspector.loading.set(false);
+        }
     }
 
     /// Edit a value as a person would: shown in its widget, then sent.

@@ -117,6 +117,12 @@ fn cards(line: &CommandLine) -> Vec<Card> {
         .collect()
 }
 
+/// The name of a machine as that of a computer, which has a limit of its own (64 bytes for the
+/// kernel, 63 in a network).
+fn host_name(name: &str) -> &str {
+    name.get(..63).unwrap_or(name)
+}
+
 /// The words of the command line that the guest's scripts can read, as they do in a UML guest
 /// (which exports its whole /proc/cmdline).
 fn guest_parameters(line: &CommandLine, image: &str) -> String {
@@ -132,10 +138,12 @@ fn guest_parameters(line: &CommandLine, image: &str) -> String {
         "timezone",
         "umid",
     ] {
-        out.push_str(&format!(
-            "export {key}={}\n",
-            crate::uml::quote(line.get(key).unwrap_or(""))
-        ));
+        let value = line.get(key).unwrap_or("");
+        let value = match key {
+            "hostname" => host_name(value),
+            _ => value,
+        };
+        out.push_str(&format!("export {key}={}\n", crate::uml::quote(value)));
     }
     out.push_str(&format!(
         "export virtual_disk={}\n",
@@ -615,7 +623,7 @@ impl Machine {
             "--label",
             &owner,
             "--hostname",
-            &self.umid,
+            host_name(&self.umid),
             // the image is downloaded beforehand, never by a start
             "--pull=never",
             "--network=none",

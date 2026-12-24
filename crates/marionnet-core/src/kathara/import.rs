@@ -117,6 +117,10 @@ const DEFAULT_IMAGES: &[(&str, &str, &str)] = &[
     ("kathara/apache", "trixie", "kathara-base"),
     ("kathara/quagga", "guignol", "kathara-quagga"),
 ];
+/// The version of BIND in the guests that stand for `kathara/bind`: a filesystem, a container.
+/// A name server does not start with a setting that its version no longer has, and the lab that
+/// asks for an older one by its number (`kathara/bind:9.11.5`) may have some.
+const BIND: [&str; 2] = ["9.20", "9.18"];
 /// Images that need what no User-Mode Linux guest has (a P4 switch, an OpenFlow controller...).
 const UNSUPPORTED_IMAGES: &[&str] = &[
     "kathara/bmv2",
@@ -207,6 +211,8 @@ enum Guest {
     Version(String, String),
     /// One that stands for it.
     For(String),
+    /// One that stands for it, with a name server of another version (this one).
+    Bind(String, &'static str),
 }
 
 /// The installed guest for `image`: the one the user's table names; the very image, when it is
@@ -245,16 +251,17 @@ fn guest_for(image: &str, inv: &Inventory, opts: &Options) -> Option<Guest> {
         return other;
     }
     let (_, word, container) = DEFAULT_IMAGES.iter().find(|(i, ..)| *i == name)?;
-    filesystems
-        .iter()
-        .map(|f| &f.epithet)
-        .filter(|e| e.contains(word))
-        .max()
-        .or_else(|| {
-            let mut c = containers.iter().map(|f| &f.epithet);
-            c.find(|e| e == container)
-        })
-        .map(|e| Guest::For(e.clone()))
+    let filesystems = filesystems.iter().map(|f| &f.epithet);
+    let filesystem = filesystems.filter(|e| e.contains(word)).max();
+    let mut containers = containers.iter().map(|f| &f.epithet);
+    let e = filesystem.or_else(|| containers.find(|e| e == container))?;
+    let bind = BIND[usize::from(filesystem.is_none())];
+    let version = full.rsplit(':').next().unwrap_or_default();
+    let same = version == "latest" || version.starts_with(bind);
+    Some(match name.as_str() {
+        "kathara/bind" if !same => Guest::Bind(e.clone(), bind),
+        _ => Guest::For(e.clone()),
+    })
 }
 
 /// The user's image table, if any.
@@ -434,6 +441,15 @@ pub fn plan(lab: &Lab, source: &Source, inv: &Inventory, opts: &Options) -> Resu
                 Some(e),
             ),
             Some(Guest::For(e)) => (Level::Translated, format!("{image} -> {e}"), Some(e)),
+            Some(Guest::Bind(e, version)) => (
+                Level::Approximated,
+                format!(
+                    "{image} -> {e}, whose BIND is {version}: a name server with settings that \
+                     are gone since (dnssec-enable, dnssec-lookaside...) does not start; {}",
+                    fetch(image)
+                ),
+                Some(e),
+            ),
             None => (
                 Level::Approximated,
                 format!(
@@ -1073,6 +1089,10 @@ mod tests {
         assert_eq!(found("kathara/frr:9", &inv), stands("trixie-1"));
         assert_eq!(found("kathara/quagga@sha256:0", &inv), stands("guignol-1"));
         assert_eq!(found("kathara/p4", &inv), None);
+        assert_eq!(
+            found("kathara/bind:9.11.5", &inv),
+            Some(Guest::Bind("trixie-1".into(), "9.20"))
+        );
 
         let inv = inventory(uml().into_iter().chain(containers()).collect());
         assert_eq!(
@@ -1091,7 +1111,12 @@ mod tests {
 
         let inv = inventory(containers());
         assert_eq!(found("kathara/core", &inv), stands("kathara-base"));
-        assert_eq!(found("kathara/bind:9.11.5", &inv), stands("kathara-base"));
+        assert_eq!(found("kathara/bind", &inv), stands("kathara-base"));
+        assert_eq!(found("kathara/bind:9.18", &inv), stands("kathara-base"));
+        assert_eq!(
+            found("kathara/bind:9.11.5", &inv),
+            Some(Guest::Bind("kathara-base".into(), "9.18"))
+        );
         assert_eq!(found("debian:13", &inv), None);
         let mine = |entry: &str, image: &str| {
             let opts = Options {

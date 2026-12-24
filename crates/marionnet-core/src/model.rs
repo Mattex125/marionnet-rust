@@ -317,6 +317,8 @@ pub struct Network {
     /// Something of the project's file is not here (a component whose image is not installed, the
     /// disks of the other kind of machine): written over that file, this network would lose it.
     pub incomplete: bool,
+    /// The disk state (a row of the history) which the start in progress was asked to go from.
+    pub start_from: Option<String>,
     /// `<working directory>/<root>` of the open project.
     pub root: PathBuf,
     pub working_dir: PathBuf,
@@ -353,6 +355,7 @@ impl Network {
             import_in_progress: false,
             import_warnings: vec![],
             incomplete: false,
+            start_from: None,
             root: PathBuf::new(),
             working_dir: PathBuf::new(),
             layout: None,
@@ -370,6 +373,7 @@ impl Network {
         self.dot = DotOptions::default();
         self.import_warnings.clear();
         self.incomplete = false;
+        self.start_from = None;
         self.layout = None;
     }
 
@@ -413,6 +417,14 @@ impl Network {
 
     pub fn node_index(&self, n: &str) -> Option<usize> {
         self.nodes.iter().position(|x| x.name == n)
+    }
+
+    /// The name that the component `id`, a node or a cable, has now.
+    pub fn name_of(&self, id: u64) -> Option<String> {
+        let nodes = self.nodes.iter().map(|n| (n.id, &n.name));
+        let cables = self.cables.iter().map(|c| (c.id, &c.name));
+        let found = nodes.chain(cables).find(|(i, _)| *i == id);
+        found.map(|(_, name)| name.clone())
     }
 
     pub fn cable_index(&self, n: &str) -> Option<usize> {

@@ -887,6 +887,28 @@ fn check_working_directory() -> Check {
     Check::bad(Level::Fail, title, refused.join("; "), Some(fix))
 }
 
+/// Where the UML kernels can keep the memory of their machines; nothing to say when that is
+/// where they do by themselves.
+fn check_memory_folder() -> Option<Check> {
+    let title = "Memory of the machines";
+    match crate::uml::memory_folder() {
+        Ok(None) => None,
+        Ok(Some(folder)) => Some(Check::ok(
+            title,
+            format!(
+                "in {}: the usual folder is mounted noexec",
+                folder.display()
+            ),
+        )),
+        Err(why) => Some(Check::bad(
+            Level::Fail,
+            title,
+            why,
+            Some("sudo mount -o remount,exec /dev/shm".into()),
+        )),
+    }
+}
+
 fn check_sparse_files(title: &str, tmp: &Path) -> Check {
     let sparse = quiet_status(
         Command::new("bash")
@@ -967,6 +989,9 @@ pub fn run() -> Vec<Check> {
     out.extend(check_gates());
     out.extend(check_shadowing());
     out.push(check_working_directory());
+    if !needed {
+        out.extend(check_memory_folder());
+    }
     out.push(check_display());
     out
 }

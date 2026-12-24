@@ -307,14 +307,19 @@ fn split_terminal(spec: &str) -> Option<(String, String, String)> {
     (v.len() == 3).then(|| (v[0].to_string(), v[1].to_string(), v[2].to_string()))
 }
 
+/// Write a script that the kernels run: in the project's folder, as the oracle, or where the
+/// kernels have theirs if nothing can be run from there (a /tmp mounted `noexec`). There other
+/// sessions may be reading it: it is put in place whole.
 fn deposit(dir: &Path, name: &str, content: &str) -> Option<PathBuf> {
-    let p = dir.join(name);
-    let ok = std::fs::write(&p, content).is_ok();
-    if ok {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755));
-    }
-    ok.then_some(p)
+    use std::os::unix::fs::PermissionsExt;
+    let elsewhere = || folders_of_kernels().find(|f| makes_and_runs_programs(f));
+    let dir = Some(dir.to_path_buf()).filter(|d| runs_programs(d));
+    let p = dir.or_else(elsewhere)?.join(name);
+    let new = p.with_extension(std::process::id().to_string());
+    let written = std::fs::write(&new, content)
+        .and_then(|()| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| std::fs::rename(&new, &p));
+    written.is_ok().then_some(p)
 }
 
 /// `numeric_TZ`: the output of `date +%:z`.
@@ -601,10 +606,14 @@ impl Uml {
             Some(j) => std::fs::OpenOptions::new().append(true).open(j).ok(),
             None => None,
         };
+        let mut env = self.env.clone();
+        if let (false, Ok(Some(folder))) = (self.container, memory_folder()) {
+            env.push(("TMPDIR".into(), folder.display().to_string()));
+        }
         let p = sp.spawn_full(
             &self.kernel.display().to_string(),
             &self.args,
-            &self.env,
+            &env,
             stdout,
             !self.container,
         );
@@ -957,6 +966,59 @@ pub enum McError {
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{0}")]
 pub struct TapError(pub String);
+
+/// Can a file made in this folder be mapped as a program? Not where it is mounted `noexec`.
+fn runs_programs(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe {
+        let mut fs: libc::statvfs = std::mem::zeroed();
+        libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0
+            && libc::statvfs(path.as_ptr(), &mut fs) == 0
+            && fs.f_flag & libc::ST_NOEXEC == 0
+    }
+}
+
+/// The same, of a folder that is made if it is not there.
+fn makes_and_runs_programs(folder: &Path) -> bool {
+    let _ = std::fs::create_dir_all(folder);
+    runs_programs(folder)
+}
+
+/// The folder where a UML kernel makes the file of its guest's memory, if left to itself
+/// (arch/um/os-Linux/mem.c).
+fn memory_folder_of_kernels() -> PathBuf {
+    let of = |v| std::env::var_os(v).filter(|d| !d.is_empty());
+    let chosen = ["TMPDIR", "TMP", "TEMP"].into_iter().find_map(of);
+    let in_memory = || {
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        let shm = mounts.lines().any(|l| l.contains(" /dev/shm tmpfs "));
+        if shm { "/dev/shm" } else { "/tmp" }.into()
+    };
+    chosen.map_or_else(in_memory, PathBuf::from)
+}
+
+/// A UML kernel maps the memory of its guest as a program, and ends at once if the folder where
+/// it keeps it is mounted `noexec`, as /dev/shm is in Docker and on hardened computers. The
+/// folder to give it instead of its own, if that one will not do; an error if none does.
+pub fn memory_folder() -> Result<Option<PathBuf>, String> {
+    let own = memory_folder_of_kernels();
+    if runs_programs(&own) {
+        return Ok(None);
+    }
+    let common = ["/dev/shm", "/tmp", "/var/tmp"].map(PathBuf::from);
+    let mut others = common.into_iter().chain(folders_of_kernels());
+    let found = others.find(|f| makes_and_runs_programs(f));
+    found.map(Some).ok_or_else(|| {
+        format!(
+            "{} is mounted noexec, and so is every other temporary folder: the kernel cannot \
+             keep the memory of the machine there",
+            own.display()
+        )
+    })
+}
 
 /// Where the kernels of this user make their folders (`uml_mconsole` looks there too).
 fn folders_of_kernels() -> impl Iterator<Item = PathBuf> {

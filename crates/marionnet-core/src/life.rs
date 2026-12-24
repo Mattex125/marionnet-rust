@@ -96,46 +96,76 @@ impl Tasks {
     }
 }
 
-/// The task of `start` (and of `start-all`, `history-start`, the start half of `restart`).
-pub fn start_task(name: &str) -> Task {
-    let name = name.to_string();
-    Box::new(move |sh: &Shared| start_unlocked(sh, &name))
+/// A task about the component `id`, whatever its name is when its turn comes: components start
+/// one at a time, and those that wait can be renamed.
+pub fn task_of(id: u64, f: impl FnOnce(&mut State, &str) + Send + 'static) -> Task {
+    task(move |st| {
+        if let Some(name) = st.net.name_of(id) {
+            f(st, &name)
+        }
+    })
+}
+
+/// The task of `start` (and of `start-all`, `history-start`, the start half of `restart`) of
+/// the component `id`.
+pub fn start_task(id: u64) -> Task {
+    Box::new(move |sh: &Shared| start_unlocked(sh, id))
 }
 
 /// `startup_right_now`, without holding the session lock while a guest is spawned (its COW
 /// copy, its 1 GiB sparse swap, its kernel and its mconsole take most of a second): the
 /// oracle's control channel never waits for a component's own mutex either (quirk Q-34).
 /// Other components keep the locked path: their spawns are short.
-pub fn start_unlocked(sh: &Shared, name: &str) {
+pub fn start_unlocked(sh: &Shared, id: u64) {
+    while start_once(sh, id) {}
+}
+
+/// `true`: the component was changed (its name, its memory) while its guest was being spawned,
+/// that guest is given up, and what starts is the component as it is now.
+fn start_once(sh: &Shared, id: u64) -> bool {
     let begun = {
         let mut st = lock(sh);
-        let Some(i) = st.net.node_index(name) else {
-            return;
+        let Some(name) = st.net.name_of(id) else {
+            return false;
+        };
+        let Some(i) = st.net.node_index(&name) else {
+            return false;
         };
         if !st.net.nodes[i].state.can_startup() || !supported(st.net.nodes[i].kind) {
-            return;
+            return false;
         }
         if !st.net.nodes[i].kind.is_vm() {
-            startup_node(&mut st, name);
-            return;
+            startup_node(&mut st, &name);
+            return false;
         }
         if st.net.nodes[i].state == DevState::NoDevice {
-            create_node(&mut st, name);
+            create_node(&mut st, &name);
         }
-        crate::vm::begin_spawn(&mut st, name)
+        crate::vm::begin_spawn(&mut st, &name)
     };
-    let Some((mut uml, sp)) = begun else { return };
+    let Some((mut uml, sp)) = begun else {
+        return false;
+    };
     let spawned = uml.spawn(&sp);
     let kernel = file_name_of(&uml.kernel.display().to_string());
+    let state = uml.cow_copy.as_ref().map(|(_, new)| new.clone());
     let mut st = lock(sh);
+    // (no name: it was deleted meanwhile)
+    let name = st.net.name_of(id).unwrap_or_default();
+    let is_it = |n: &crate::model::Node| n.id == id && n.state == DevState::NoDevice;
+    let changed = st.net.nodes.iter().any(is_it);
     if let Err(NotStarted::Disk(state, why)) = &spawned {
-        without_its_disk(&mut st, name, state, why);
-        return;
+        without_its_disk(&mut st, &name, state, why);
+        return changed;
     }
-    if !crate::vm::finish_spawn(&mut st, name, uml) {
-        return;
+    if !crate::vm::finish_spawn(&mut st, &name, uml) {
+        // nothing was done with the disk it had been given
+        if let Some(file) = state.as_deref().and_then(Path::file_name) {
+            st.net.history_forget(&file.to_string_lossy());
+        }
+        return changed;
     }
-    if let Some(i) = st.net.node_index(name) {
+    if let Some(i) = st.net.node_index(&name) {
         st.net.nodes[i].state = DevState::On;
         st.net.nodes[i].ever_started = true;
     }
@@ -147,9 +177,10 @@ pub fn start_unlocked(sh: &Shared, name: &str) {
         Err(NotStarted::Disk(..)) => {}
         Err(NotStarted::Kernel(e)) => {
             let what = format!("could not be started ({e})");
-            unexpected_end(&mut st, name, &kernel, &what)
+            unexpected_end(&mut st, &name, &kernel, &what)
         }
     }
+    false
 }
 
 /// The disk of a guest that was starting could not be copied to its new state: it does not
@@ -855,14 +886,17 @@ pub fn enqueue(st: &State, t: Task) {
 
 /// `gracefully_restart`: stop now, start again 7 s later.
 pub fn gracefully_restart(st: &State, name: &str) {
-    let b = name.to_string();
+    let Some(i) = st.net.node_index(name) else {
+        return;
+    };
+    let id = st.net.nodes[i].id;
     enqueue(st, stop_task(name, true));
     // the "Restarting" task: 7 s, then a start (the runner waits, the session does not)
     enqueue(
         st,
         Box::new(move |sh: &Shared| {
             std::thread::sleep(Duration::from_secs(7));
-            start_unlocked(sh, &b);
+            start_unlocked(sh, id);
         }),
     );
 }
@@ -921,7 +955,7 @@ fn why_a_kernel_ends(st: &State, name: &str, kernel: &Path) -> Option<String> {
             file.display(),
             crate::doctor::command_name()
         )),
-        None => crate::doctor::kernel_trouble(kernel),
+        None => crate::doctor::kernel_trouble(kernel).or_else(|| crate::uml::memory_folder().err()),
     }
 }
 

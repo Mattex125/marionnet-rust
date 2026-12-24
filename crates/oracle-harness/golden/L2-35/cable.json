@@ -1,0 +1,3 @@
+[
+  "wirefilter --blink /tmp/.marionnet-blinker-server-socket-<SOCK#1> --blinkid ((id: 1; port: 0)(id: 2; port: 0)) -l LR0.000000 -D LR3.000000 --noise LR0 -d LR0.000000+0.000000 -l RL30.000000 -D RL0.000000 --noise RL0 -d RL40.000000+50.000000 -v <TMP>/<PWD#1>/hublet-0-socket-<SOCK#2>:<TMP>/<PWD#1>/hublet-0-socket-<SOCK#3>"
+]

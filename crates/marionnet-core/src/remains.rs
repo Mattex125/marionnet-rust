@@ -75,8 +75,10 @@ pub fn wait_unreaped(pid: u32) {
 /// must not have been reaped, or be that of a Marionnet that has just died.
 pub fn clean_up_after(pid: u32, id: &str) {
     // The session that it opens before anything else: the processes of the guest, its own
-    // threads, its terminal.
-    unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+    // threads, its terminal. (0 and 1 would be everybody's.)
+    if pid > 1 {
+        unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+    }
     // The rest have sessions of their own: the port helper, the thread that follows the size of
     // the terminal.
     let t0 = Instant::now();

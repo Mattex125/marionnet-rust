@@ -401,6 +401,10 @@ impl Session {
         unsafe {
             cmd.pre_exec(|| {
                 libc::setsid();
+                // a shell makes what it starts in the background deaf to Ctrl+C
+                for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
+                    libc::signal(signal, libc::SIG_DFL);
+                }
                 Ok(())
             });
         }

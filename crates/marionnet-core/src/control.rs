@@ -1130,12 +1130,8 @@ impl Server {
             ));
         }
         life::destroy_cable(&mut st, name);
+        // (it is the same cable: what is to plug it in again after a change still finds it)
         let c = &mut st.net.cables[i];
-        if !c.connected && c.reconnection_in_flight() {
-            // (what was to plug it in again looks for it by its name)
-            c.connected = true;
-            c.alive = (c.alive + 1).min(3);
-        }
         c.name = new.to_string();
         c.ctor_name = new.to_string();
         c.crossover = crossover;
@@ -1653,15 +1649,15 @@ impl Server {
             match cable.filter(|c| c.is_connected()) {
                 Some(c) if c.reconnection_in_flight() => {
                     // it may have been started again already, with the value of before
-                    let name = target.clone();
-                    life::enqueue(&st, life::task(move |st| life::renew_cable(st, &name)));
+                    let id = c.id;
+                    life::enqueue(&st, life::task_of(id, life::renew_cable));
                     false
                 }
                 Some(c) => {
                     c.reconnect_at = Some(now() + RECONNECTION_DELAY);
-                    let (a, b) = (target.clone(), target.clone());
-                    life::enqueue(&st, life::task(move |st| life::disconnect_cable(st, &a)));
-                    life::enqueue(&st, life::task(move |st| life::connect_cable(st, &b)));
+                    let id = c.id;
+                    life::enqueue(&st, life::task_of(id, life::disconnect_cable));
+                    life::enqueue(&st, life::task_of(id, life::connect_cable));
                     true
                 }
                 None => false,
@@ -1743,23 +1739,11 @@ impl Server {
                 ),
             );
         }
-        // `startup_in_state`: this state becomes the most recent one while the device is
-        // created (its child gets the copy), then gets its own date back
-        let saved = st.net.history.field(&id, "Timestamp");
-        st.net
-            .history
-            .set_field(&id, "Timestamp", Item::Str(crate::history::date_now()));
-        let who = name.clone();
-        life::enqueue(&st, life::start_task(&who));
-        let rid = id.clone();
-        life::enqueue(
-            &st,
-            life::task(move |st| {
-                st.net
-                    .history
-                    .set_field(&rid, "Timestamp", Item::Str(saved))
-            }),
-        );
+        // `startup_in_state`: the new state is a child of this one (whose date the oracle makes
+        // the last one of all until then)
+        life::enqueue(&st, life::task(|st| st.net.start_from = Some(id)));
+        life::enqueue(&st, life::start_task(st.net.nodes[i].id));
+        life::enqueue(&st, life::task(|st| st.net.start_from = None));
         st.changed();
         ok(fields![
             "node" => js(&name),
@@ -2234,14 +2218,13 @@ impl Server {
             if !life::supported(n.kind) {
                 return not_simulated(name);
             }
-            let who = name.to_string();
             let task: Task = match action {
                 // `start_unlocked` checks again that the node can start
-                "start" => life::start_task(&who),
-                "stop" => life::stop_task(&who, true),
-                "poweroff" => life::stop_task(&who, false),
-                "suspend" => life::task(move |st| life::suspend_node(st, &who)),
-                "resume" => life::task(move |st| life::resume_node(st, &who)),
+                "start" => life::start_task(n.id),
+                "stop" => life::stop_task(name, true),
+                "poweroff" => life::stop_task(name, false),
+                "suspend" => life::task_of(n.id, life::suspend_node),
+                "resume" => life::task_of(n.id, life::resume_node),
                 _ => {
                     life::gracefully_restart(&st, name);
                     return accepted();
@@ -2263,11 +2246,11 @@ impl Server {
                     if !can {
                         return forbidden(state);
                     }
-                    let who = name.to_string();
+                    let id = st.net.cables[c].id;
                     let task: Task = if action == "suspend" {
-                        life::task(move |st| life::disconnect_cable(st, &who))
+                        life::task_of(id, life::disconnect_cable)
                     } else {
-                        life::task(move |st| life::connect_cable(st, &who))
+                        life::task_of(id, life::connect_cable)
                     };
                     life::enqueue(&st, task);
                     accepted()
@@ -2289,7 +2272,7 @@ impl Server {
         let mut st = self.st();
         let selected = if action == "start-all" {
             let off = st.net.nodes.iter().filter(|n| n.state.can_startup());
-            let off: Vec<(String, Kind)> = off.map(|n| (n.name.clone(), n.kind)).collect();
+            let off: Vec<(u64, Kind)> = off.map(|n| (n.id, n.kind)).collect();
             if off.iter().any(|(_, k)| !life::supported(*k)) {
                 return not_simulated("start-all");
             }
@@ -2303,8 +2286,8 @@ impl Server {
                     st.notes.push("error", title, &e.to_string(), vec![]);
                 }
             }
-            for (name, _) in &off {
-                life::enqueue(&st, life::start_task(name));
+            for (id, _) in &off {
+                life::enqueue(&st, life::start_task(*id));
             }
             off.len()
         } else {

@@ -256,13 +256,12 @@ impl Canvas {
         self.area.queue_draw();
     }
 
+    /// Select these components, and nothing else.
     pub fn select(&self, names: &[&str]) {
         {
             let mut m = self.model.borrow_mut();
             m.selection = names.iter().map(|s| s.to_string()).collect();
-            if !names.is_empty() {
-                m.selected_cable = None;
-            }
+            m.selected_cable = None;
         }
         self.selection_changed();
         self.area.queue_draw();
@@ -794,7 +793,6 @@ impl Canvas {
             }
             gdk::Key::Escape => {
                 self.select(&[]);
-                self.select_cable(None);
                 if self.wire_mode.get() {
                     let _ = WidgetExt::activate_action(&self.area, "win.cable-tool", None);
                 }

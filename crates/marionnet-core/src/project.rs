@@ -726,6 +726,7 @@ mod tests {
     use super::*;
     use crate::inventory::Filesystem;
     use crate::model::Kind;
+    use crate::treeview::Item;
 
     /// A computer where the machines are `epithet`, run by `kernel`.
     fn computer(dir: &Path, epithet: &str, kernel: &str) -> Arc<Inventory> {
@@ -809,6 +810,43 @@ mod tests {
         goes("kathara-base", b"", "trixie-1", true); // never started
         goes("trixie-1", uml, "wheezy-1", false);
         goes("kathara-frr", &tar, "kathara-base", false);
+    }
+
+    /// The state made last is the last one, whatever the clock said when it was made: its disk is
+    /// the one that is saved, and that the next start goes from.
+    #[test]
+    fn the_last_disk_is_the_one_made_last() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("clock.mar");
+        let mut st = State::new(computer(d.path(), "debian", "6.12.95"));
+        st.new_project(&file).unwrap();
+        st.net.new_node(Kind::Machine, "m1", None).unwrap();
+        let run = |st: &mut State, disk: &str, year: &str| {
+            let cow = st.net.history_add_state("m1").unwrap();
+            std::fs::write(st.net.states_dir().join(&cow), disk).unwrap();
+            let id = st.net.history_row_of_cow(&cow).unwrap().id;
+            let date = Item::Str(format!("{year}-10-25 02:30:00"));
+            st.net.history.set_field(&id, "Timestamp", date);
+            id
+        };
+        let last = |st: &State| {
+            let row = st.net.history_most_recent("m1").unwrap();
+            std::fs::read_to_string(st.net.states_dir().join(row.str("File name"))).unwrap()
+        };
+        run(&mut st, "first", "2031");
+        let second = run(&mut st, "second", "2030");
+        assert_eq!(last(&st), "second");
+        st.save_project(None).unwrap();
+        st.open_project(&file);
+        assert_eq!((history(&st).0, history(&st).2), (2, 1));
+        assert_eq!(last(&st), "second");
+        run(&mut st, "third", "2032");
+        // "Start in this state": a child of that one, and the last from then on
+        st.net.start_from = Some(second.clone());
+        let fourth = run(&mut st, "fourth", "2029");
+        assert_eq!(last(&st), "fourth");
+        let children = &st.net.history.find(&second).unwrap().children;
+        assert_eq!(children.last().unwrap().id, fourth);
     }
 
     /// Without any image installed the machines cannot be loaded: it is said, since saving

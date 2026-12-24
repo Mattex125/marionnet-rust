@@ -198,7 +198,7 @@ async fn one_kind(ui: &Rc<Ui>, kind: &str) -> R {
     until("renamed A2", || ui.inspector_ready("A2")).await?;
     ok(ui, "del A2").await?;
     ok(ui, "del B").await?;
-    Ok(())
+    until("an empty canvas", || ui.canvas.model().nodes.is_empty()).await
 }
 
 async fn interfaces_and_defects(ui: &Rc<Ui>) -> R {
@@ -295,6 +295,132 @@ async fn interfaces_and_defects(ui: &Rc<Ui>) -> R {
     Ok(())
 }
 
+/// What a script changes is shown in the fields that are there, and what a person is writing in
+/// others stays.
+async fn a_script_and_a_person(ui: &Rc<Ui>) -> R {
+    ok(ui, "add machine P").await?;
+    until("P on the canvas", || ui.canvas.model().node("P").is_some()).await?;
+    inspect(ui, "P", false).await?;
+    let shows = |key: &str, text: &str| ui.inspector_value(key).as_deref() == Some(text);
+    let written = [
+        ("label", "half a lab"),
+        ("ifconfig:eth0:ipv4-gateway", "10.7."),
+    ];
+    for (key, text) in written {
+        ui.inspector_write(key, text);
+    }
+    for l in [
+        "set P memory 96",
+        "rc-set P --field=rc_config by a script --enable",
+        "ifconfig-set P eth0 ipv4-address 10.7.0.1/24",
+        "defects-set P eth0 inward loss 9",
+    ] {
+        ok(ui, l).await?;
+    }
+    until("what the script changed", || {
+        shows("memory", "96")
+            && shows("rc_config", "by a script")
+            && shows("ifconfig:eth0:ipv4-address", "10.7.0.1/24")
+            && shows("defects:eth0:inward:loss", "9")
+    })
+    .await?;
+    for (key, text) in written {
+        if !shows(key, text) {
+            let now = ui.inspector_value(key);
+            return Err(format!("{key}: {text:?} was being written, now {now:?}"));
+        }
+    }
+    // (what a script gives to a field where a person is writing does not take the person's away)
+    ok(ui, "set P label theirs").await?;
+    ok(ui, "set P port_no 2").await?;
+    until("the interfaces of the new port", || {
+        let keys = ui.inspector_keys();
+        keys.iter().any(|k| k == "ifconfig:eth1:ipv4-address")
+    })
+    .await?;
+    if !shows("label", "half a lab") || !shows("port_no", "2") {
+        let now = ui.inspector_value("label");
+        return Err(format!("the label being written is now {now:?}"));
+    }
+    ui.inspector_edit("label", "mine").await;
+    if ok(ui, "get P label").await?["fields"]["label"] != "mine" {
+        return Err("the label written at last did not reach the model".into());
+    }
+    ok(ui, "del P").await?;
+    Ok(())
+}
+
+/// Another name, or the other kind: the cable keeps the rest, and stays unplugged if it was.
+async fn a_cable_keeps_what_it_has(ui: &Rc<Ui>) -> R {
+    for l in [
+        "set K label uplink",
+        "defects-set K leftward loss 4",
+        "defects-set K rightward maximum-delay-ms 30",
+        "suspend K",
+    ] {
+        ok(ui, l).await?;
+    }
+    let all = |name: String| async move {
+        let mut fields = ok(ui, &format!("get {name}")).await?["fields"].clone();
+        let rows = ok(ui, &format!("defects {name}")).await?["rows"][0]["children"].clone();
+        let state = ok(ui, &format!("can {name}")).await?;
+        for k in ["name", "crossover"] {
+            fields.as_object_mut().and_then(|m| m.remove(k));
+        }
+        Ok::<_, String>(serde_json::json!([
+            fields,
+            rows,
+            state["state"],
+            state["can"]
+        ]))
+    };
+    // what can be done with it says whether it is plugged in
+    let can = |name: &'static str, what: &'static str| async move {
+        for _ in 0..100 {
+            let now = ok(ui, &format!("can {name}")).await?["can"].to_string();
+            if now.contains(what) {
+                return Ok(());
+            }
+            glib::timeout_future(Duration::from_millis(30)).await;
+        }
+        Err(format!("{name} cannot be told to {what}"))
+    };
+    can("K", "resume").await?;
+    let before = all("K".into()).await?;
+    let mut name = "K";
+    for (key, value) in [("name", "K2"), ("crossover", "false"), ("name", "K")] {
+        until("the cable on the canvas", || {
+            let model = ui.canvas.model();
+            model.cables.iter().any(|c| c.name == name)
+        })
+        .await?;
+        inspect(ui, name, true).await?;
+        ui.inspector_edit(key, value).await;
+        if key == "name" {
+            name = value;
+        }
+        let now = all(name.into()).await?;
+        if now != before {
+            return Err(format!(
+                "{key} = {value}: the cable was {before}, now {now}"
+            ));
+        }
+        until("the cable still shown", || ui.inspector_ready(name)).await?;
+    }
+    // plugged in, and renamed while a change of its defects takes it out for a moment
+    ok(ui, "resume K").await?;
+    can("K", "suspend").await?;
+    for (loss, new) in [("5", "K3"), ("6", "K")] {
+        inspect(ui, name, true).await?;
+        ok(ui, &format!("defects-set {name} leftward loss {loss}")).await?;
+        ui.inspector_edit("name", new).await;
+        name = new;
+        glib::timeout_future(Duration::from_millis(700)).await;
+        can(name, "suspend").await?;
+    }
+    Ok(())
+}
+
 /// The IPv6 of a NAT bridge can be changed where the computer has some (`uplink`: a file, for
 /// the stand-in of the host script), its address and announcement once it is asked for.
 async fn ipv6_of_a_nat_bridge(ui: &Rc<Ui>, uplink: &Path) -> R {
@@ -348,6 +474,10 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
     eprintln!("inspector: the IPv6 of a NAT bridge, on a computer with IPv6 and without");
     interfaces_and_defects(&ui).await?;
     eprintln!("inspector: interfaces, port and cable defects, cable kind");
+    a_cable_keeps_what_it_has(&ui).await?;
+    eprintln!("inspector: a cable under another name, or of the other kind, keeps the rest");
+    a_script_and_a_person(&ui).await?;
+    eprintln!("inspector: what a script changes is shown, what is being written stays");
     if let Ok(path) = std::env::var("MRN_GUI_SHOT") {
         inspect(&ui, "M", false).await?;
         glib::timeout_future(Duration::from_millis(500)).await;

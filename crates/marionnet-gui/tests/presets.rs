@@ -232,6 +232,74 @@ async fn template_round_trip(ui: Rc<Ui>, dir: PathBuf) -> R {
     Ok(())
 }
 
+/// A template says more than this computer can give: the component is made all the same, with
+/// the rest, and what is missing is told. And however long its name is, the dock stays as wide.
+async fn a_template_of_elsewhere(ui: Rc<Ui>, dir: PathBuf) -> R {
+    ok(&ui, &format!("new {}", dir.join("c.mar").display())).await?;
+    for l in ["add machine m1", "set m1 memory 96", "set m1 label web"] {
+        ok(&ui, l).await?;
+    }
+    until("m1 on the canvas", || {
+        ui.canvas.model().node("m1").is_some()
+    })
+    .await?;
+    // the side panel slides in and out
+    let settled = || async {
+        let (mut width, mut since) = (0, Instant::now());
+        while since.elapsed() < Duration::from_millis(500) {
+            glib::timeout_future(Duration::from_millis(20)).await;
+            let now = ui.canvas.area.width();
+            if now != width || !ui.canvas.model().selection.is_empty() {
+                (width, since) = (now, Instant::now());
+                ui.canvas.select(&[]);
+            }
+        }
+        width
+    };
+    let width = settled().await;
+    let long = "a web server with a very long name, for the third exercise of the exam";
+    ui.save_template("m1", long).await;
+    let now = settled().await;
+    if now != width {
+        return Err(format!("the canvas was {width} wide, and is {now}"));
+    }
+    // the same, from a computer with another filesystem
+    let mut templates = std::fs::read_dir(dir.join("templates")).map_err(|e| e.to_string())?;
+    let file = templates.next().ok_or("no template")?;
+    let file = file.map_err(|e| e.to_string())?.path();
+    let said = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    let field = ok(&ui, "get m1 distrib").await?["fields"]["distrib"].clone();
+    let field = field.as_str().unwrap_or_default().to_string();
+    let other = said.replace(&format!("{field:?}"), "\"of-elsewhere\"");
+    if other == said {
+        return Err(format!("the template does not say {field:?}: {said}"));
+    }
+    std::fs::write(&file, other).map_err(|e| e.to_string())?;
+    act(&ui, "win.template-add-at", &format!("{long} 200 120"));
+    until("a component from the template", || {
+        ui.canvas.model().nodes.len() == 2
+    })
+    .await?;
+    let nodes = ui.canvas.model().nodes.clone();
+    let made = nodes
+        .iter()
+        .find(|n| n.name != "m1")
+        .ok_or("no component")?;
+    let fields = ok(&ui, &format!("get {}", made.name)).await?["fields"].clone();
+    if fields["memory"] != "96" || fields["label"] != "web" || fields["distrib"] != field.as_str() {
+        return Err(format!("made from the template: {fields}"));
+    }
+    let told = |t: &String| t.contains("not all that the template says") && t.contains("elsewhere");
+    until("what could not be given", || {
+        ui.toasts_shown().iter().any(told)
+    })
+    .await
+    .map_err(|e| format!("{e}: {:?}", ui.toasts_shown()))?;
+    ok(&ui, "close --no-save").await?;
+    eprintln!("presets: a template that asks for what is not here gives the rest, and says it");
+    Ok(())
+}
+
 fn main() {
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         eprintln!("presets: skipped (no display; run under xvfb-run)");
@@ -263,7 +331,8 @@ fn main() {
             let r = async {
                 let (p, mine) = snippets_reach_the_project(ui.clone(), d.clone()).await?;
                 the_oracle_reads_them(p, mine).await?;
-                template_round_trip(ui.clone(), d).await
+                template_round_trip(ui.clone(), d.clone()).await?;
+                a_template_of_elsewhere(ui.clone(), d).await
             }
             .await;
             *out.borrow_mut() = Some(r);

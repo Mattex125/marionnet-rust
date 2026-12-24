@@ -72,6 +72,24 @@ fn reply(sock: &UnixDatagram, to: &SocketAddr, err: u32, data: &str) {
     }
 }
 
+/// Where a kernel has its sockets. As a real one does: a name that is too long, or that another
+/// kernel has, gives way to one at random; whose a folder is, its file `pid` says.
+fn folder(umid: &str) -> PathBuf {
+    let all = std::env::var_os("UML_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".uml")))
+        .unwrap_or_else(|| PathBuf::from("/tmp/uml"));
+    let own = all.join(umid);
+    let owner = std::fs::read_to_string(own.join("pid")).unwrap_or_default();
+    let owner = owner.trim().parse::<u32>();
+    let taken = owner.is_ok_and(|p| Path::new(&format!("/proc/{p}")).exists());
+    if umid.len() < 64 && !taken {
+        own
+    } else {
+        all.join(format!("r{}", std::process::id()))
+    }
+}
+
 fn serve_hostfs(hostfs: &Path, umid: &str) {
     // exec.request: first line `id=<nonce> timeout=<s>`, then the command.
     let req = hostfs.join("exec.request");
@@ -165,11 +183,7 @@ fn main() {
     if let Some(c) = cow.as_ref().filter(|c| !c.exists()) {
         let _ = std::fs::write(c, b"fake-uml COW\n");
     }
-    let uml_dir = std::env::var_os("UML_DIR")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".uml")))
-        .unwrap_or_else(|| PathBuf::from("/tmp/uml"));
-    let dir = uml_dir.join(&umid);
+    let dir = folder(&umid);
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("pid"), format!("{}\n", std::process::id()));
     let sockp = dir.join("mconsole");

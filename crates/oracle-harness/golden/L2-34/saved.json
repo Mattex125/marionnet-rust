@@ -1,0 +1,102 @@
+[
+  {
+    "exam": false,
+    "steps": [
+      {
+        "after": "save",
+        "saved": true,
+        "close": null
+      },
+      {
+        "after": "start h1",
+        "saved": true,
+        "close": null
+      },
+      {
+        "after": "stop h1",
+        "saved": true,
+        "close": null
+      },
+      {
+        "after": "start m1",
+        "saved": false,
+        "close": {
+          "ok": false,
+          "error": "unsaved_changes",
+          "detail": "the project has unsaved changes: pass --save or --no-save to say what to do with them",
+          "notifications": []
+        }
+      },
+      {
+        "after": "stop m1",
+        "saved": false,
+        "close": {
+          "ok": false,
+          "error": "unsaved_changes",
+          "detail": "the project has unsaved changes: pass --save or --no-save to say what to do with them",
+          "notifications": []
+        }
+      },
+      {
+        "after": "save",
+        "saved": true,
+        "close": null
+      },
+      {
+        "after": "close",
+        "saved": false,
+        "close": null
+      }
+    ]
+  },
+  {
+    "exam": true,
+    "steps": [
+      {
+        "after": "save",
+        "saved": true,
+        "close": null
+      },
+      {
+        "after": "start h1",
+        "saved": true,
+        "close": null
+      },
+      {
+        "after": "stop h1",
+        "saved": true,
+        "close": null
+      },
+      {
+        "after": "start m1",
+        "saved": false,
+        "close": {
+          "ok": false,
+          "error": "unsaved_changes",
+          "detail": "the project has unsaved changes: pass --save or --no-save to say what to do with them",
+          "notifications": []
+        }
+      },
+      {
+        "after": "stop m1",
+        "saved": false,
+        "close": {
+          "ok": false,
+          "error": "unsaved_changes",
+          "detail": "the project has unsaved changes: pass --save or --no-save to say what to do with them",
+          "notifications": []
+        }
+      },
+      {
+        "after": "save",
+        "saved": true,
+        "close": null
+      },
+      {
+        "after": "close",
+        "saved": false,
+        "close": null
+      }
+    ]
+  }
+]
