@@ -148,9 +148,19 @@ fetch() {  # fetch NAME: the release file NAME into $work
   local url
   if [[ $VERSION == @VERSION@ ]]; then url="$RELEASES/latest/download/$name"
   else url="$RELEASES/download/v$VERSION/$name"; fi
-  if command -v curl >/dev/null; then curl -fL --progress-bar -o "$work/$name" "$url"
-  elif command -v wget >/dev/null; then wget -q --show-progress -O "$work/$name" "$url"
-  else die "neither curl nor wget is installed"; fi
+  local with code=0
+  if command -v curl >/dev/null; then
+    with=curl
+    curl -fL --progress-bar -o "$work/$name" "$url" || code=$?
+  elif command -v wget >/dev/null; then
+    with=wget
+    wget -q --show-progress -O "$work/$name" "$url" || code=$?
+  else
+    die "neither curl nor wget is installed"
+  fi
+  # wget, quiet, does not even say that it failed
+  (( code == 0 )) || die "$url cannot be downloaded ($with ended with code $code): check the \
+connection to the Internet, then run this again"
 }
 
 case $family in
@@ -165,7 +175,8 @@ case $family in
     # the versioned .deb of a local copy, or the release's version-less one
     deb=marionnet-rs_$arch.deb
     if [[ -n $from && ! -e $from/$deb ]]; then
-      deb=$(cd "$from" && ls marionnet-rs_*_"$arch".deb 2>/dev/null | sort -V | tail -1)
+      # (`|| true`: nothing found is said on the next line, not by bash that ends here)
+      deb=$(cd "$from" && ls marionnet-rs_*_"$arch".deb 2>/dev/null | sort -V | tail -1) || true
       [[ -n $deb ]] || die "no marionnet-rs .deb for $arch in $from"
     fi
     say "Downloading the package"
@@ -173,7 +184,7 @@ case $family in
     $SUDO apt-get update -qq
     # a release too old for its GTK (Ubuntu 22.04, Debian 12, Linux Mint 21): said plainly,
     # before apt fails on "unmet dependencies"
-    need=$(dpkg-deb -f "$work/$deb" Depends | grep -o 'libgtk-4-1 (>= [^)]*)' | sed 's/.*>= //; s/)//')
+    need=$(dpkg-deb -f "$work/$deb" Depends | grep -o 'libgtk-4-1 (>= [^)]*)' | sed 's/.*>= //; s/)//') || true
     have=$(apt-cache policy libgtk-4-1 2>/dev/null | sed -n 's/^ *Candidate: //p')
     if [[ -n $need ]] && { [[ -z $have || $have == "(none)" ]] \
          || ! dpkg --compare-versions "$have" ge "$need"; }; then
