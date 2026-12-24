@@ -129,6 +129,13 @@ fn main() {
         true => Env::discover().with_containers(),
         false => Env::discover(),
     };
+    // Root is refused no folder: the cases about files of somebody else would fail
+    if env.run_uid == 0 {
+        die(&format!(
+            "the sessions run as an ordinary user, and `{}` is not one: `useradd -m mrn`, or name another in MRN_RUN_USER",
+            env.run_user
+        ));
+    }
     let golden_dir = std::env::var("MRN_GOLDEN_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| oracle_harness::env::harness_dir().join("golden"));

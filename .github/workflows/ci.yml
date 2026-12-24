@@ -69,14 +69,14 @@ jobs:
         run: sudo ci/apt-install.sh --no-install-recommends xvfb
       - name: "Build (headless: no GTK needed)"
         run: cargo build --release -p marionnet-core -p oracle-harness
-      - name: Image skeleton (names and configuration files of the published images)
-        run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
+      # ci/suite.sh: the sessions run as an ordinary user, as those of the complete runs
       - name: L1 against the goldens, twice
         run: |
-          sudo env "PATH=$PATH" \
-            MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet" \
-            MARIONNET_RS_BIN="$PWD/target/release/marionnet-rs" \
-            ./target/release/mrn-suite check --backend rust --level L1 --repeat 2 --out results
+          sudo env "PATH=$PATH" bash ci/suite.sh rust L1 2
+          bash ci/no-silent-skip.sh L1-16 L1-19 L1-20
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -117,10 +117,11 @@ jobs:
           xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test a11y
       - name: L1 on the GUI backend, twice
         run: |
-          sudo env "PATH=$PATH" \
-            MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet" \
-            MARIONNET_GUI_BIN="$PWD/target/release/marionnet" \
-            ./target/release/mrn-suite check --backend gui --level L1 --repeat 2 --out results
+          sudo env "PATH=$PATH" bash ci/suite.sh gui L1 2
+          bash ci/no-silent-skip.sh L1-16 L1-19 L1-20
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
