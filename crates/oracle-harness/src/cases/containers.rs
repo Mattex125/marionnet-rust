@@ -1128,6 +1128,48 @@ fn c_11(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+// C-12 — names longer than a computer's may be (63 letters), and the same up to there: the
+// machines are two all the same, each with its disk, called as far as a computer can be.
+fn c_12(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    new_project(&s, "names.mar")?;
+    let name = |end: &str| format!("{}{end}", "the_computer_of_".repeat(6));
+    let (one, other) = (&name("one"), &name("another"));
+    play(
+        &s,
+        &format!(
+            "add machine {one} {BASE}\nadd machine {other} {BASE}\n\
+             connect c1 {one}:eth0 {other}:eth0 --crossover\n\
+             ifconfig-set {one} eth0 ipv4-address 10.0.0.1/24\n\
+             ifconfig-set {other} eth0 ipv4-address 10.0.0.2/24"
+        ),
+    )?;
+    boot(&s, &[one, other], &[one, other])?;
+    for vm in [one, other] {
+        let called = format!("hostname | grep -x {}", &vm[..63]);
+        f.holds("the name, up to there", inside(&s, vm, &called));
+    }
+    f.holds(
+        "one reaches the other",
+        soon(20, || inside(&s, one, "ping -c 1 -w 2 10.0.0.2")),
+    );
+    inside(&s, one, "echo mine > /root/mine")?;
+    f.holds(
+        "each has its disk",
+        refused(inside(&s, other, "cat /root/mine")),
+    );
+    s.ok(&format!("stop {one}"))?;
+    s.ok(&format!("wait {one} --state=off --timeout=60"))?;
+    f.holds("the other goes on", inside(&s, other, "true"));
+    boot(&s, &[one], &[one])?;
+    f.holds(
+        "what was written is there again",
+        inside(&s, one, "grep -x mine /root/mine"),
+    );
+    f.tell(ctx)
+}
+
 const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
 
 const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
@@ -1196,5 +1238,10 @@ pub static CASES: &[Case] = &[
         "C-11",
         "why Podman does not create a machine is told in its words",
         c_11,
+    ),
+    case(
+        "C-12",
+        "two machines whose names are longer than a computer's, and the same up to there",
+        c_12,
     ),
 ];
