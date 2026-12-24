@@ -256,7 +256,6 @@ impl State {
                 Err(why) => refused.push(format!("{}: {why}", parent.display())),
             }
         }
-        refused.dedup();
         Err(refused.join("\n"))
     }
 

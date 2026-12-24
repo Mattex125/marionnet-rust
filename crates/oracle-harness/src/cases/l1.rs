@@ -1930,6 +1930,14 @@ pub static CASES: &[Case] = &[
         run: l1_28,
     },
     Case {
+        id: "L1-29",
+        level: Level::L1,
+        title: "a temporary folder that cannot be used: the project is unpacked in the next one",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l1_29,
+    },
+    Case {
         id: "L1-18",
         level: Level::L1,
         title: "control-channel contract without processes (~130 requests)",
@@ -2432,4 +2440,51 @@ fn l1_28(ctx: &mut Ctx) -> R {
         }
     }
     ctx.golden("opened", &Value::Object(opened))
+}
+
+// L1-29 — the temporary folder of the settings is not there, belongs to somebody else, is a file:
+// the project is unpacked in the next one ($TMPDIR, then /tmp), and works. The port says which
+// folder it did not use and why, once for each, however many settings name it.
+fn l1_29(ctx: &mut Ctx) -> R {
+    let absent = "there is no such folder";
+    for (chosen, why, both) in [
+        ("/nowhere/at-all", absent, false),
+        ("/usr", "it is not writable", false),
+        ("/etc/passwd", absent, false),
+        ("/usr", "it is not writable", true),
+    ] {
+        let mut o = LaunchOpts::default();
+        for var in ["MARIONNET_TMPDIR", "TMPDIR"] {
+            if both || var == "MARIONNET_TMPDIR" {
+                o.extra_env.push((var.into(), chosen.into()));
+            }
+        }
+        let s = ctx.launch(&o)?;
+        let lab = new_project(&s, "lab.mar")?;
+        play(&s, "add hub h1\nsave")?;
+        let saved = read_mar(&lab)?.text("netmodel/network.json");
+        ensure!(
+            saved.is_some_and(|t| t.contains("\"h1\"")),
+            "{chosen}: the project was not saved"
+        );
+        let own = s.dir.join("tmp");
+        let mut there = std::fs::read_dir(&own)?.flatten();
+        let unpacked = there.any(|e| e.file_name().to_string_lossy().starts_with("marionnet-"));
+        ensure!(unpacked != both, "{chosen}: not where it had to be");
+        if !matches!(ctx.backend, Backend::Oracle) {
+            let told = s.ok("notifications")?.json["notifications"].clone();
+            let bodies: Vec<&str> = (told.as_array().into_iter().flatten())
+                .filter(|n| n["title"] == "Another temporary folder is used")
+                .filter_map(|n| n["body"].as_str())
+                .collect();
+            let used = if both { Path::new("/tmp") } else { &own };
+            let expected = format!(
+                "{chosen}: {why}\n\nThe project is unpacked in {} instead.",
+                used.display()
+            );
+            ensure!(bodies == [expected.as_str()], "{chosen}: {told}");
+        }
+        s.ok("close")?;
+    }
+    Ok(())
 }

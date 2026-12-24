@@ -1381,7 +1381,7 @@ fn l3_24(ctx: &mut Ctx) -> R {
         "these go on: {:?}",
         dead.session_processes()
     );
-    let file = recovered(&recover(&s, &[])?, "dead")?;
+    let file = recover(&s, &dead, "dead")?;
     s.ok(&format!("open {}", file.display()))?;
     ensure!(
         component_names(&s)? == ["m1", "late"],

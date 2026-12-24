@@ -894,7 +894,6 @@ fn check_working_directory() -> Check {
             }
         }
     }
-    refused.dedup();
     let fix = "export MARIONNET_TMPDIR=FOLDER   (a writable one, with free space)".into();
     Check::bad(Level::Fail, title, refused.join("; "), Some(fix))
 }

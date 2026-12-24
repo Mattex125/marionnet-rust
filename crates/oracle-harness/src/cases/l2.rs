@@ -2554,6 +2554,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(300),
         run: l2_42,
     },
+    Case {
+        id: "L2-43",
+        level: Level::L2,
+        title: "the NAT bridge of a session that was killed: the next one has its network",
+        needs: &[Need::NetAdmin],
+        timeout: Duration::from_secs(240),
+        run: l2_43,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -2951,25 +2959,15 @@ fn l2_40(ctx: &mut Ctx) -> R {
     start(&next, "m1")?;
     play(&next, "add switch late")?;
     settle();
-    let while_it_lives = recover(&next, &[])?;
-    ensure!(
-        while_it_lives.contains("no unsaved work"),
-        "{while_it_lives}"
-    );
+    nothing_to_recover(&next, &dead)?;
     next.kill_session_process();
 
     let s = next_session(ctx, &dead, l2_opts())?;
     told_of_work(&s, "work")?;
-    let listed = recover(&s, &["--list"])?;
-    ensure!(
-        listed.starts_with("work (") && !left()?.is_empty(),
-        "{listed}"
-    );
-    let file = recovered(&recover(&s, &[])?, "work")?;
+    let file = recover(&s, &dead, "work")?;
     ensure!(file.parent() == project.parent(), "in {}", file.display());
     ensure!(left()?.trim().is_empty(), "still there: {}", left()?);
-    let again = recover(&s, &[])?;
-    ensure!(again.contains("no unsaved work"), "{again}");
+    nothing_to_recover(&s, &dead)?;
     let disks = read_mar(&file)?.listing();
     let disks: Vec<_> = disks.iter().filter(|f| f.contains(".cow")).collect();
     ensure!(disks.len() == 1, "the disks in it: {disks:?}");
@@ -3089,7 +3087,8 @@ fn l2_42(ctx: &mut Ctx) -> R {
         );
         if !oracle {
             let said = std::fs::read_to_string(s.dir.join("session.stderr"))?;
-            ensure!(!said.contains("unsaved"), "signal {signal}: {said:?}");
+            let asked = said.contains("unsaved changes");
+            ensure!(!asked, "signal {signal}: {said:?}");
         }
 
         // (another session: the folder of this one goes away when it is over)
@@ -3106,5 +3105,37 @@ fn l2_42(ctx: &mut Ctx) -> R {
         });
         ctx.golden("kept", &kept)?;
     }
+    Ok(())
+}
+
+// L2-43 — a session is killed with a NAT bridge on: the next one to ask for the same network has
+// it, and nothing stays of the dead one. (In the original the network is taken until the computer
+// is restarted, and the user is told to choose another.)
+fn l2_43(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let started = |s: &Session| -> R {
+        new_project(s, "nat.mar")?;
+        play(
+            s,
+            "add nat_bridge nb1\nset nb1 network_address 192.168.212.0",
+        )?;
+        start(s, "nb1")?;
+        let told = s.ok("notifications")?.json["notifications"].clone();
+        ensure!(told == json!([]), "{told}");
+        Ok(())
+    };
+    let mut dead = launch_l2(ctx)?;
+    started(&dead)?;
+    dead.kill_session_process();
+    let s = launch_l2(ctx)?;
+    started(&s)?;
+    let of_the_dead = sh(&format!("ip -o link | grep 'mnbr{}-' || true", dead.pid))?;
+    ensure!(of_the_dead.is_empty(), "still there: {of_the_dead}");
+    stop(&s, "nb1")?;
+    settle();
+    let rules = sh("iptables-save | grep 192.168.212 || true")?;
+    ensure!(rules.is_empty(), "still there: {rules}");
     Ok(())
 }

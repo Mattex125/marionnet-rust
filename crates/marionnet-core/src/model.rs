@@ -2054,7 +2054,7 @@ pub fn why_not_temporary(dir: &Path) -> Option<String> {
 }
 
 /// Where a project may be unpacked, in order: the folder of the preferences, those of the
-/// environment, then `/tmp` and `/var/tmp`, as the oracle.
+/// environment, then `/tmp` and `/var/tmp`, as the oracle. Each once, however many name it.
 pub fn temporary_directories() -> Vec<PathBuf> {
     let of_environment = |v| std::env::var_os(v).filter(|d| !d.is_empty());
     let chosen = crate::config::temporary_directory_override();
@@ -2062,6 +2062,8 @@ pub fn temporary_directories() -> Vec<PathBuf> {
     dirs.extend(crate::config::variable("MARIONNET_TMPDIR").map(PathBuf::from));
     dirs.extend(of_environment("TMPDIR").map(PathBuf::from));
     dirs.extend(["/tmp", "/var/tmp"].map(PathBuf::from));
+    let mut seen = HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
     dirs
 }
 
