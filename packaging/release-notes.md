@@ -76,7 +76,8 @@ fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionne
 stopped each other's machines; a full temporary folder, or one with a long path, blocked
 everything; an image whose download was interrupted was taken for good; a name typed without
 `.mar` replaced a project without asking; two cables between the same components were drawn as one;
-a renamed cable lost its defects; the lock of an exam could be lifted by who sits it; a Kathará lab
+a renamed cable lost its defects; the lock of an exam could be lifted by who sits it, and closing
+the window threw their work away (an exam is now always saved, without asking); a Kathará lab
 written on Windows, or with links among its files, did not start as in Kathará.
 
 **The projects of others.** A `.mar` file made on purpose could lead Marionnet to other files of

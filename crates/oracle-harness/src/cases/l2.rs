@@ -2546,6 +2546,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(180),
         run: l2_41,
     },
+    Case {
+        id: "L2-42",
+        level: Level::L2,
+        title: "an exam that ends from outside its window: the copy is saved, and nothing is asked",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_42,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3047,5 +3055,56 @@ fn l2_41(ctx: &mut Ctx) -> R {
 #[allow(dead_code)]
 fn unused() -> R {
     let _ = (fail::<()>(""), skip::<()>(""));
+    Ok(())
+}
+
+// L2-42 — who sits an exam and leaves is not asked whether to save: the copy is saved, with what
+// was done inside the guests and the documents that they leave when they shut down. Ctrl+C in the
+// terminal is the button that closes the window (the project of the original is closed then, and
+// its window stays); the port listens to `kill` too, and does the same without a window.
+fn l2_42(ctx: &mut Ctx) -> R {
+    let oracle = matches!(ctx.backend, Backend::Oracle);
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        if oracle && signal == libc::SIGTERM {
+            continue;
+        }
+        let mut o = l2_opts();
+        o.extra_args.push("--exam".into());
+        let s = ctx.launch(&o)?;
+        let copy = new_project(&s, "copy.mar")?;
+        play(&s, "add machine m1\nadd hub h1")?;
+        start(&s, "m1")?;
+        start(&s, "h1")?;
+        settle();
+        unsafe { libc::kill(s.pid as i32, signal) };
+        let left = || match oracle {
+            true => s
+                .ctl("status")
+                .is_ok_and(|r| r.json["active"] == json!(false)),
+            false => !s.is_alive(),
+        };
+        ensure!(
+            wait_until(Duration::from_secs(120), left),
+            "signal {signal}: the project was not left"
+        );
+        if !oracle {
+            let said = std::fs::read_to_string(s.dir.join("session.stderr"))?;
+            ensure!(!said.contains("unsaved"), "signal {signal}: {said:?}");
+        }
+
+        // (another session: the folder of this one goes away when it is over)
+        let after = launch_l2(ctx)?;
+        after.ok(&format!("open {}", copy.display()))?;
+        let documents = after.ok("documents")?.json["rows"].clone();
+        let documents = documents.as_array().cloned().unwrap_or_default();
+        let titles: Vec<&Value> = documents.iter().map(|r| &r["fields"]["Title"]).collect();
+        let states = after.ok("history m1")?.json["rows"][0]["children"].clone();
+        let kept = json!({
+            "components": component_names(&after)?,
+            "documents": titles,
+            "states of m1": states.as_array().map(Vec::len),
+        });
+        ctx.golden("kept", &kept)?;
+    }
     Ok(())
 }

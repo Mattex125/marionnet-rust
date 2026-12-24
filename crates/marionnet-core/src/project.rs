@@ -7,10 +7,13 @@
 //! working directory `$MARIONNET_TMPDIR/marionnet-<n>.dir/<root>/`; `save` writes every
 //! document there and re-creates the archive with `tar`.
 
+use crate::history::preorder;
 use crate::inventory::Inventory;
 use crate::model::{temporary_directories, why_not_temporary, Network, Severity};
 use crate::ocaml::{self, now, Rng};
 use crate::persist::{counters, mar, treeview as ptv, xforest};
+use crate::treeview::Row;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -97,7 +100,7 @@ pub struct State {
 pub const NOT_LOADED: &str = "the project was not loaded";
 
 /// The rows of the interfaces, of the defects, of the history and of the documents.
-type Tables = [Vec<crate::treeview::Row>; 4];
+type Tables = [Vec<Row>; 4];
 
 fn well_formed_body(filename: &Path) -> String {
     let before = mar::before_its_last_save(filename).map(|before| {
@@ -176,6 +179,39 @@ impl State {
         let now = self.net.tables();
         let as_saved = |then: &Tables| then.iter().zip(now).all(|(then, now)| *then == now.rows);
         self.active() && !self.dirty && self.registered.as_ref().is_some_and(as_saved)
+    }
+
+    /// What goes with the changes, for whoever is about to discard them: what was done inside
+    /// the guests that have run since the project was saved or opened, and the documents added.
+    pub fn what_discarding_loses(&self) -> Option<String> {
+        let none = Tables::default();
+        let [.., disks, documents] = self.registered.as_ref().unwrap_or(&none);
+        let kept: HashSet<&str> = preorder(disks).iter().map(|r| r.id.as_str()).collect();
+        // (a component has the disk of its filesystem, and under it one for each time it ran)
+        let new_ones = |first: &&Row| {
+            let mut states = preorder(&first.children).into_iter();
+            states.any(|r| !kept.contains(r.id.as_str()))
+        };
+        let ran = self.net.history.rows.iter().filter(new_ones);
+        let ran: Vec<&str> = ran.filter_map(Row::name).collect();
+        let names = match &ran[..] {
+            [] => None,
+            [one] => Some(one.to_string()),
+            [some @ .., last] if some.len() < 4 => Some(format!("{} and {last}", some.join(", "))),
+            [some @ .., _, _] => {
+                let others = ran.len() - 3;
+                Some(format!("{} and {others} others", some[..3].join(", ")))
+            }
+        };
+        let inside = names.map(|n| format!("what was done inside {n} since the last save"));
+        let added = |d: &&Row| !documents.iter().any(|k| k.id == d.id);
+        let papers = match self.net.documents.rows.iter().filter(added).count() {
+            0 => None,
+            1 => Some("a new document".to_string()),
+            n => Some(format!("{n} new documents")),
+        };
+        let lost: Vec<String> = inside.into_iter().chain(papers).collect();
+        (!lost.is_empty()).then(|| format!("Discarding them loses {}.", lost.join(", and ")))
     }
 
     pub fn changed(&mut self) {
@@ -889,6 +925,55 @@ mod tests {
         assert_eq!(last(&st), "fourth");
         let children = &st.net.history.find(&second).unwrap().children;
         assert_eq!(children.last().unwrap().id, fourth);
+    }
+
+    /// Whoever discards the changes is told what goes with them: what was done inside the guests
+    /// since the last save, and the documents.
+    #[test]
+    fn what_goes_with_the_changes_is_said() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("lost.mar");
+        let mut st = State::new(computer(d.path(), "debian", "6.12.95"));
+        st.new_project(&file).unwrap();
+        for i in 1..=5 {
+            let name = format!("m{i}");
+            st.net.new_node(Kind::Machine, &name, None).unwrap();
+        }
+        assert_eq!(st.what_discarding_loses(), None);
+        let run = |st: &mut State, name: &str| {
+            let cow = st.net.history_add_state(name).unwrap();
+            std::fs::write(st.net.states_dir().join(cow), "a disk").unwrap();
+        };
+        run(&mut st, "m1");
+        st.save_project(None).unwrap();
+        assert_eq!(st.what_discarding_loses(), None);
+        for (name, inside) in [
+            ("m2", "m2"),
+            ("m1", "m1 and m2"),
+            ("m2", "m1 and m2"),
+            ("m4", "m1, m2 and m4"),
+            ("m3", "m1, m2, m3 and m4"),
+            ("m5", "m1, m2, m3 and 2 others"),
+        ] {
+            run(&mut st, name);
+            let lost = format!("what was done inside {inside} since the last save");
+            let said = st.what_discarding_loses().unwrap();
+            assert_eq!(said, format!("Discarding them loses {lost}."));
+        }
+        let paper = d.path().join("notes.txt");
+        std::fs::write(&paper, "notes").unwrap();
+        crate::api::import_document(&mut st, &paper).unwrap();
+        let said = st.what_discarding_loses().unwrap();
+        assert!(said.ends_with(" since the last save, and a new document."));
+        st.save_project(None).unwrap();
+        assert_eq!(st.what_discarding_loses(), None);
+        for _ in 0..2 {
+            crate::api::import_document(&mut st, &paper).unwrap();
+        }
+        let said = st.what_discarding_loses().unwrap();
+        assert_eq!(said, "Discarding them loses 2 new documents.");
+        st.open_project(&file);
+        assert_eq!(st.what_discarding_loses(), None);
     }
 
     /// Without any image installed the machines cannot be loaded: it is said, since saving

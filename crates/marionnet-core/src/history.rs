@@ -22,7 +22,7 @@ const FILE: &str = "File name";
 const STAMP: &str = "Timestamp";
 
 /// Pre-order (depth first, left to right), as `Forest.to_list`.
-fn preorder(rows: &[Row]) -> Vec<&Row> {
+pub(crate) fn preorder(rows: &[Row]) -> Vec<&Row> {
     let mut out = vec![];
     fn go<'a>(rows: &'a [Row], out: &mut Vec<&'a Row>) {
         for r in rows {

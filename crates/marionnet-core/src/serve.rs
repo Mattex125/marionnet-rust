@@ -304,6 +304,15 @@ fn quit_when_told(prog: &str, server: &Arc<Server>) {
         }
         let (prog, server) = (prog.clone(), server.clone());
         std::thread::spawn(move || {
+            // whoever sits an exam loses nothing: leaving is saving, as in the original
+            if crate::config::options().exam {
+                let r = server.close(Some(true)).to_value();
+                if r["ok"] != true && r["error"] != "no_active_project" {
+                    let why = r["detail"].as_str().unwrap_or_default();
+                    let _ = writeln!(std::io::stderr(), "{prog}: {why}");
+                    return;
+                }
+            }
             let lost = {
                 let st = server.lock();
                 let to_save = st.loaded() && !st.saved();

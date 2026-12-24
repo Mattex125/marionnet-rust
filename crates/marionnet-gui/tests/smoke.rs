@@ -103,6 +103,55 @@ fn button_of_toast(ui: &Ui, text: &str) -> Option<gtk::Button> {
     find(&toast, &button)?.downcast().ok()
 }
 
+/// Who leaves a project with changes is told what goes with them. Who sits an exam is not asked,
+/// and loses nothing. (`file` is open, with a hub that is not saved, before and after.)
+async fn leaving(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
+    let paper = file.with_extension("txt");
+    std::fs::write(&paper, "notes").map_err(|e| e.to_string())?;
+    ui.import_document(paper).await;
+    ui.set_answer(None);
+    activate(ui, "win.close-project", None);
+    until("the question", || ui.window.visible_dialog().is_some()).await?;
+    let question = ui.window.visible_dialog();
+    let question = question.and_then(|d| d.downcast::<adw::AlertDialog>().ok());
+    let said = question.map(|d| d.body()).unwrap_or_default();
+    if !said.ends_with("Discarding them loses a new document.") {
+        return Err(format!("what leaving loses: {said:?}"));
+    }
+    until("the question gone", || {
+        ui.window.visible_dialog().is_none_or(|d| {
+            d.close();
+            false
+        })
+    })
+    .await?;
+    if !ui.project().active {
+        return Err("closed, by whoever changed their mind".into());
+    }
+    marionnet_core::config::update_options(|o| o.exam = true);
+    activate(ui, "win.close-project", None);
+    let closed = until("an exam, closed without a question", || {
+        !ui.project().active
+    });
+    let closed = closed.await;
+    marionnet_core::config::update_options(|o| o.exam = false);
+    closed?;
+    activate(ui, "win.open-at", Some(file));
+    until("the project as it was left", || {
+        ui.project().active && names(ui).len() == 2
+    })
+    .await?;
+    let papers = ui.link.read_state(|st| st.net.documents.rows.len()).await;
+    if papers != Some(1) {
+        return Err(format!("documents after an exam: {papers:?}"));
+    }
+    let _ = ui.link.request("add hub h3").await;
+    until("h3 listed, not saved", || {
+        names(ui).len() == 3 && !ui.project().saved
+    })
+    .await
+}
+
 /// What the window does about a running component.
 async fn while_running(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
     let r = ui.link.request("start s1").await;
@@ -453,6 +502,8 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
     if ui.project().file.as_deref() != Some(&p2) || names(&ui).len() != 2 {
         return Err("cancel did not keep the project".into());
     }
+
+    leaving(&ui, &p2).await?;
 
     if have("vde_switch") {
         while_running(&ui, &dir.join("four.mar")).await?;

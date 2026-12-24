@@ -49,8 +49,9 @@ without a window.
 The **Project** menu (top left) creates, opens, saves, saves under another name, copies
 (**Copy To** writes a copy and keeps working on the current file) and closes projects. The
 title shows a dot while there are unsaved changes; closing or quitting then asks whether to
-save them. A network that is running has to be stopped before it is saved or copied, because the
-disks of its machines are part of the project; closing and quitting stop it by themselves.
+save them, and names the machines whose work would be lost. A network that is running has to be
+stopped before it is saved or copied, because the disks of its machines are part of the project;
+closing and quitting stop it by themselves.
 
 Projects saved by older Marionnet versions (1.x) open too, with a warning: saving writes the
 current format, which those versions cannot read, so save under another name to keep the
@@ -241,8 +242,9 @@ in any project. They live in `~/.local/share/marionnet/templates`.
 ## Exam mode
 
 With `--exam`, powering off and removing components that have run are disabled (a banner
-says so), and consoles and terminals are recorded into the project's documents. With
-`--exam-allow-delete` too, what has run can be removed.
+says so), and consoles and terminals are recorded into the project's documents. Leaving the
+project, or Marionnet, shuts the machines down and saves, without asking: nothing of the work can
+be thrown away by mistake. With `--exam-allow-delete` too, what has run can be removed.
 
 ## Preferences and shortcuts
 

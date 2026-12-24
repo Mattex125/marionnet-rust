@@ -1184,10 +1184,17 @@ impl Ui {
         if !p.active || p.saved {
             return Some(None);
         }
-        let d = adw::AlertDialog::new(
-            Some("Save changes?"),
-            Some("The current project has unsaved changes. Do you want to save them first?"),
-        );
+        // whoever sits an exam is not asked: leaving is saving, as in the original
+        if marionnet_core::config::options().exam {
+            return Some(Some(true));
+        }
+        let mut question =
+            "The current project has unsaved changes. Do you want to save them first?".to_string();
+        let lost = self.link.read_state_now(|st| st.what_discarding_loses());
+        if let Some(lost) = lost.await.flatten() {
+            question = format!("{question}\n\n{lost}");
+        }
+        let d = adw::AlertDialog::new(Some("Save changes?"), Some(&question));
         d.add_responses(&[
             ("cancel", "Cancel"),
             ("discard", "Discard"),

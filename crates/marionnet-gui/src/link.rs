@@ -151,11 +151,16 @@ impl CoreLink {
         &self,
         f: impl FnOnce(&State) -> T + Send + 'static,
     ) -> Option<T> {
-        self.run(Queue::Ordered, move |s| {
-            let g = s.lock();
-            f(&g)
-        })
-        .await
+        self.run(Queue::Ordered, move |s| f(&s.lock())).await
+    }
+
+    /// The same, without waiting for what was asked before (a project that is being closed waits
+    /// for its machines to shut down): for a question that somebody is waiting for.
+    pub async fn read_state_now<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&State) -> T + Send + 'static,
+    ) -> Option<T> {
+        self.run(Queue::Urgent, move |s| f(&s.lock())).await
     }
 
     /// The core's events (the complete state first, then the changes). Subscribing takes the
