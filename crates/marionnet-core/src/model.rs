@@ -236,6 +236,15 @@ pub struct Cable {
 /// How long the oracle's asynchronous reconnection of a cable lasts, as observed.
 pub const RECONNECTION_DELAY: f64 = 0.5;
 
+/// The icon of a cable in the table of the defects, by its kind.
+pub fn cable_icon(crossover: bool) -> &'static str {
+    if crossover {
+        "crossover-cable"
+    } else {
+        "straight-cable"
+    }
+}
+
 impl Cable {
     /// A cable is connected unless suspended (which needs running endpoints).
     pub fn is_connected(&self) -> bool {
@@ -305,6 +314,9 @@ pub struct Network {
     pub id_counter: u64,
     pub import_in_progress: bool,
     pub import_warnings: Vec<ImportWarning>,
+    /// Something of the project's file is not here (a component whose image is not installed, the
+    /// disks of the other kind of machine): written over that file, this network would lose it.
+    pub incomplete: bool,
     /// `<working directory>/<root>` of the open project.
     pub root: PathBuf,
     pub working_dir: PathBuf,
@@ -340,6 +352,7 @@ impl Network {
             id_counter: 0,
             import_in_progress: false,
             import_warnings: vec![],
+            incomplete: false,
             root: PathBuf::new(),
             working_dir: PathBuf::new(),
             layout: None,
@@ -356,11 +369,22 @@ impl Network {
         self.documents.clear();
         self.dot = DotOptions::default();
         self.import_warnings.clear();
+        self.incomplete = false;
         self.layout = None;
     }
 
     pub fn states_dir(&self) -> PathBuf {
         self.root.join("states")
+    }
+
+    /// The four tables that a project keeps.
+    pub fn tables(&self) -> [&Treeview; 4] {
+        [
+            &self.ifconfig,
+            &self.defects,
+            &self.history,
+            &self.documents,
+        ]
     }
 
     pub fn hostfs_of(&self, name: &str) -> PathBuf {
@@ -594,17 +618,7 @@ impl Network {
             None,
             vec![
                 (NAME, Item::Str(c.name.clone())),
-                (
-                    TYPE,
-                    Item::Icon(
-                        if c.crossover {
-                            "crossover-cable"
-                        } else {
-                            "straight-cable"
-                        }
-                        .into(),
-                    ),
-                ),
+                (TYPE, Item::Icon(cable_icon(c.crossover).into())),
                 (UNEDITABLE, Item::Check(true)),
             ],
             rng,
@@ -1193,23 +1207,28 @@ impl Network {
         let dev = kind.name();
         // from a PC to an ARM computer, or back: the component stays, without its disks (the
         // original, which has one kind of machine, drops a component whose disks it cannot use)
+        let mut left_out = false;
         if let Some(e) = &candidate {
-            if self.has_disks_of_the_other_kind(&name, inst.is_container(e)) {
+            left_out = self.has_disks_of_the_other_kind(&name, inst.is_container(e));
+            if left_out {
                 self.forget_disks(&name);
+                self.incomplete = true;
                 self.add_import_warning(
                     Severity::Warning,
                     format!("{dev} \"{name}\": the saved disks are left out"),
-                    format!("They were written by the other kind of machine (a User-Mode Linux guest, or a container) than \"{e}\", which cannot read them: the component starts from a clean disk. To keep them in the project, save it under another name."),
+                    format!("The filesystem \"{x}\" is not installed; switched to \"{e}\", which cannot read them: they were written by the other kind of machine (a User-Mode Linux guest, or a container). The component starts from a clean disk. To keep them in the project, save it under another name."),
                 );
             }
         }
         match candidate {
-            Some(e) if self.without_cow_states(&name) => {
-                self.add_import_warning(
-                    Severity::Info,
-                    format!("{dev} \"{name}\": filesystem \"{x}\" \u{2192} \"{e}\""),
-                    format!("The filesystem \"{x}\" is not installed; switched to \"{e}\". This is safe because the project carries no saved disk state for this component."),
-                );
+            Some(e) if left_out || self.without_cow_states(&name) => {
+                if !left_out {
+                    self.add_import_warning(
+                        Severity::Info,
+                        format!("{dev} \"{name}\": filesystem \"{x}\" \u{2192} \"{e}\""),
+                        format!("The filesystem \"{x}\" is not installed; switched to \"{e}\". This is safe because the project carries no saved disk state for this component."),
+                    );
+                }
                 let prefixed = format!("{}{}", inst.prefix, e);
                 self.redirect_history(&name, &prefixed);
                 e
@@ -1754,6 +1773,11 @@ impl Network {
     /// whose attributes are refused stays in the network as far as it was built (the oracle's
     /// `try_to_add_*` procedures catch the exception after the constructor ran).
     pub fn import_child(&mut self, tree: &Tree) {
+        self.incomplete |= !self.import_whole(tree);
+    }
+
+    /// `false`: the component is not here, or not as the tree has it.
+    fn import_whole(&mut self, tree: &Tree) -> bool {
         let tag = s_of(&tree.tag);
         let attrs: Vec<(String, String)> =
             tree.attrs.iter().map(|(k, v)| (s_of(k), s_of(v))).collect();
@@ -1772,44 +1796,41 @@ impl Network {
                 get("rightnodename"),
                 get("rightreceptname"),
             ) else {
-                return;
+                return false;
             };
             let crossover = match get("kind") {
                 Some(k) => k == "crossover",
                 None => match get("crossover").map(|x| bool_of_string(&x)) {
                     Some(Ok(b)) => b,
-                    _ => return,
+                    _ => return false,
                 },
             };
             let Ok(c) = self.new_cable(&name, crossover, (&ln, &lr), (&rn, &rr)) else {
-                return;
+                return false;
             };
-            for (k, v) in &attrs {
-                if self.eval_cable_attr(c, k, v).is_err() {
-                    return;
-                }
-            }
-            return;
+            return attrs
+                .iter()
+                .all(|(k, v)| self.eval_cable_attr(c, k, v).is_ok());
         }
         let Some(kind) = Kind::of_name(&tag) else {
-            return;
+            return false;
         };
         let Some(name) = get("name") else {
-            return;
+            return false;
         };
         let port_no = match kind {
             Kind::Machine => match get("port_no").or_else(|| get("eth")) {
                 Some(p) => match int_of_string(&p) {
                     Ok(p) => Some(p),
-                    Err(_) => return,
+                    Err(_) => return false,
                 },
-                None => return,
+                None => return false,
             },
             Kind::Cloud => None,
             _ => match get("port_no") {
                 Some(p) => match int_of_string(&p) {
                     Ok(p) => Some(p),
-                    Err(_) => return,
+                    Err(_) => return false,
                 },
                 None => None,
             },
@@ -1823,11 +1844,11 @@ impl Network {
                     format!("This computer has no image for a {tag}. Install the guest images (`marionnet images fetch`) and open the project again. Do not save it before, or the component will be lost permanently."),
                 );
             }
-            return;
+            return false;
         };
         for (k, v) in &attrs {
             if self.eval_node_attr(i, k, v).is_err() {
-                return;
+                return false;
             }
         }
         // a LAN bridge saved before its integrated switch had one port, "eth0": its rows in
@@ -1840,6 +1861,7 @@ impl Network {
                 }
             }
         }
+        true
     }
 
     // ---- dotoptions -------------------------------------------------------------------
@@ -1987,19 +2009,54 @@ pub fn host_kernel_breaks_old_uml_stubs() -> bool {
     (major, minor) >= (5, 15)
 }
 
-/// Where an archive's working directory is created.
+/// The longest folder in which a project can be unpacked, in bytes: the address of a Unix socket
+/// has 107, and VDE adds `marionnet-123456789.dir/`, `hublet-12-socket-123456789` and
+/// `/012.345` to it.
+const LONGEST_TEMPORARY_DIRECTORY: usize = 48;
+
+/// Why a project cannot be unpacked in this folder, when it cannot.
+pub fn why_not_temporary(dir: &Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = dir.as_os_str().as_bytes();
+    let writable = || {
+        let c = std::ffi::CString::new(bytes).unwrap_or_default();
+        unsafe { libc::access(c.as_ptr(), libc::R_OK | libc::W_OK | libc::X_OK) == 0 }
+    };
+    if !dir.is_dir() {
+        Some("there is no such folder".into())
+    } else if !dir.is_absolute() {
+        Some("its path does not begin with /".into())
+    } else if !writable() {
+        Some("it is not writable".into())
+    } else if bytes.len() > LONGEST_TEMPORARY_DIRECTORY {
+        Some(format!(
+            "its path has {} characters, and the sockets of the virtual networks leave room for \
+             {LONGEST_TEMPORARY_DIRECTORY}",
+            bytes.len()
+        ))
+    } else {
+        None
+    }
+}
+
+/// Where a project may be unpacked, in order: the folder of the preferences, those of the
+/// environment, then `/tmp` and `/var/tmp`, as the oracle.
+pub fn temporary_directories() -> Vec<PathBuf> {
+    let of_environment = |v| std::env::var_os(v).filter(|d| !d.is_empty());
+    let chosen = crate::config::temporary_directory_override();
+    let mut dirs: Vec<PathBuf> = chosen.into_iter().collect();
+    dirs.extend(crate::config::variable("MARIONNET_TMPDIR").map(PathBuf::from));
+    dirs.extend(of_environment("TMPDIR").map(PathBuf::from));
+    dirs.extend(["/tmp", "/var/tmp"].map(PathBuf::from));
+    dirs
+}
+
+/// Where the next project's working directory is created: the first of those folders that will
+/// do.
 pub fn temporary_directory() -> PathBuf {
-    if let Some(d) = crate::config::temporary_directory_override() {
-        return d;
-    }
-    for v in ["MARIONNET_TMPDIR", "TMPDIR"] {
-        if let Ok(d) = std::env::var(v) {
-            if !d.is_empty() && Path::new(&d).is_dir() {
-                return PathBuf::from(d);
-            }
-        }
-    }
-    PathBuf::from("/tmp")
+    let usable = |d: &PathBuf| why_not_temporary(d).is_none();
+    let found = temporary_directories().into_iter().find(usable);
+    found.unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
 /// A plain name of a file in a directory: not empty, no `/`, not `.` or `..`, no control
@@ -2071,7 +2128,7 @@ mod saved_disks {
         .enumerate()
         {
             let mut st = State::new(Arc::new(inv.clone()));
-            st.new_project(&d.path().join(format!("{i}.mar")));
+            st.new_project(&d.path().join(format!("{i}.mar"))).unwrap();
             st.net.new_node(Kind::Machine, "m1", None).unwrap();
             for content in &disks {
                 let cow = st.net.history_add_state("m1").unwrap();

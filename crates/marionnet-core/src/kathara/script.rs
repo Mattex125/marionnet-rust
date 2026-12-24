@@ -255,8 +255,19 @@ pub fn boot_sh(d: &Device) -> String {
         ),
     );
     lab(&mut s, "fi");
-    for c in &d.exec_commands {
-        lab(&mut s, &format!("bash -c {}", sq(c)));
+    if !d.exec_commands.is_empty() {
+        // one shell for them all: what a command sets (a variable, the folder) is there for the next
+        let commands: Vec<String> = d
+            .exec_commands
+            .iter()
+            .map(|c| {
+                format!(
+                    "echo {} >> /var/log/startup.log\n{c}",
+                    sq(&format!("++ {c}"))
+                )
+            })
+            .collect();
+        lab(&mut s, &format!("bash -c {}", sq(&commands.join("\n"))));
     }
     lab(&mut s, "touch /tmp/EOS");
     s

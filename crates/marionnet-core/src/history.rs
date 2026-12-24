@@ -103,6 +103,19 @@ impl Network {
         Some(cow)
     }
 
+    /// The state whose file could not be made: it never was.
+    pub fn history_forget(&mut self, cow: &str) {
+        let Some(row) = self.history_row_of_cow(cow) else {
+            return;
+        };
+        self.history.remove_row(&row.id);
+        let last = row.name().and_then(|n| self.history_most_recent(n));
+        if let Some(last) = last {
+            self.history
+                .set_field(&last.id, HIGHLIGHT, Item::Check(true));
+        }
+    }
+
     /// Every file name of the history (empty ones included).
     pub fn history_file_names(&self) -> Vec<String> {
         preorder(&self.history.rows)

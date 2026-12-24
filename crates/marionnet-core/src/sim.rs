@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +44,7 @@ struct SpawnReq {
 pub struct Process {
     pub pid: u32,
     pub program: String,
+    pub args: Vec<String>,
     monitored: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     /// Socket files to remove when the process is terminated.
@@ -141,10 +143,17 @@ impl Spawner {
                         .stdin(stdin)
                         .stdout(out)
                         .stderr(err);
+                    if !r.uml {
+                        // Ctrl+C in the terminal is said to Marionnet, which may ask what to
+                        // do with the project first, and not to a network that is running (a
+                        // kernel opens a session for itself).
+                        cmd.process_group(0);
+                    }
                     let reply = cmd.spawn().map(|mut child| {
                         let p = Process {
                             pid: child.id(),
                             program: r.program.clone(),
+                            args: r.args.clone(),
                             monitored: Arc::new(AtomicBool::new(true)),
                             done: Arc::new(AtomicBool::new(false)),
                             sockets: vec![],
@@ -247,8 +256,19 @@ pub fn vde_prefix() -> String {
     crate::config::variable("MARIONNET_VDE_PREFIX").unwrap_or_default()
 }
 
-/// A fresh socket name `<dir>/<prefix><digits>` that does not exist.
+/// The longest name of a switch's folder of sockets: the address of a Unix socket has 107 bytes,
+/// and VDE adds `/ctl` to that name, then `/012.345` for each of its clients.
+const LONGEST_SOCKET: usize = 99;
+
+/// How long a VDE program may take to open its sockets.
+const SOCKETS_DEADLINE: Duration = Duration::from_secs(30);
+
+/// A fresh socket name `<dir>/<prefix><digits>` that does not exist. (The prefix has the name
+/// of the component in it: it is cut when there is no room for it.)
 pub fn reserve_socket_name(dir: &Path, prefix: &str, rng: &mut Rng) -> PathBuf {
+    let digits = "/999999999".len();
+    let room = LONGEST_SOCKET.saturating_sub(dir.as_os_str().len() + digits);
+    let prefix = prefix.get(..room).unwrap_or(prefix);
     loop {
         let p = dir.join(format!("{prefix}{}", 100_000 + rng.int(899_900_000)));
         if !p.exists() {
@@ -267,7 +287,8 @@ pub fn socket_exists(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Spawn a program that creates its sockets: wait for them (while it lives), then 0.3 s.
+/// Spawn a program that creates its sockets: wait for them (while it lives), then 0.3 s. One
+/// that does not create them is killed, and is then a process that died.
 pub fn spawn_with_sockets(
     sp: &Spawner,
     program: &str,
@@ -276,7 +297,11 @@ pub fn spawn_with_sockets(
 ) -> std::io::Result<Process> {
     let mut p = sp.spawn(program, args)?;
     p.sockets = sockets.to_vec();
+    let asked = std::time::Instant::now();
     while p.is_alive() && !sockets.iter().all(|s| socket_exists(s)) {
+        if asked.elapsed() > SOCKETS_DEADLINE {
+            p.signal(libc::SIGKILL);
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     std::thread::sleep(Duration::from_millis(300));

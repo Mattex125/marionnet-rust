@@ -17,8 +17,8 @@
 //! - **Death.** This program is killed with Marionnet (parent-death signal). A guardian, a
 //!   small process of its own, holds the other end of a pipe: when this program is gone, by
 //!   its own will or not, it removes the container.
-//! - **Failure.** What went wrong is said in a file ([`super::error_of`]), which Marionnet
-//!   adds to its own message.
+//! - **Failure.** Why it does not run, or what it lost, is said in a file
+//!   ([`super::error_of`], [`super::lost_of`]), which Marionnet adds to its own message.
 
 use super::net;
 use crate::uml::{guest_file, new_guest_file, reopen};
@@ -33,6 +33,7 @@ use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -54,6 +55,22 @@ const STOP_DEADLINE: Duration = Duration::from_secs(65);
 /// a computer that is slow, or busy with many machines that start together. A plug that cannot
 /// work ends by itself, at once.
 const PLUG_DEADLINE: Duration = Duration::from_secs(60);
+/// How long Podman may take for one thing: it does those of all the machines in turn.
+const PODMAN_DEADLINE: Duration = Duration::from_secs(120);
+/// How long to answer a question, when somebody waits for it.
+const QUESTION_DEADLINE: Duration = Duration::from_secs(20);
+/// How long once the machine that needs it has been told to end.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// The machine has been told to end.
+static TOLD: AtomicBool = AtomicBool::new(false);
+/// It has started, or it cannot: from now on what it is told is listened to at once.
+static BOOTED: AtomicBool = AtomicBool::new(false);
+
+/// Was this machine told to end before it was up? Nothing that it still waits for is of use.
+fn told_to_end() -> bool {
+    TOLD.load(Ordering::Relaxed) && !BOOTED.load(Ordering::Relaxed)
+}
 
 // ---- the command line ----------------------------------------------------------------------
 
@@ -217,7 +234,15 @@ const NO_PODMAN: &str = "podman is not installed: it is what runs the machines o
 
 /// `podman ARGS`: its output, or the reason it gives.
 pub(crate) fn podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, String> {
-    let out = run_podman(args)?;
+    outcome(run_podman(args, PODMAN_DEADLINE)?)
+}
+
+/// The same, for a question that somebody waits the answer of.
+pub(crate) fn ask_podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, String> {
+    outcome(run_podman(args, QUESTION_DEADLINE)?)
+}
+
+fn outcome(out: Output) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
@@ -225,17 +250,42 @@ pub(crate) fn podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, St
     }
 }
 
-/// `podman ARGS`, however it ends.
-fn run_podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<Output, String> {
-    Command::new("podman")
+/// `podman ARGS`, however it ends: but it does end, by `limit`.
+fn run_podman<S: AsRef<std::ffi::OsStr>>(args: &[S], limit: Duration) -> Result<Output, String> {
+    let podman = Command::new("podman")
         .args(args)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => NO_PODMAN.to_string(),
             _ => format!("podman: {e}"),
-        })
+        })?;
+    let (pid, t0) = (podman.id(), Instant::now());
+    let (tx, rx) = channel();
+    std::thread::spawn(move || tx.send(podman.wait_with_output()));
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(out) => return out.map_err(|e| format!("podman: {e}")),
+            Err(_) if t0.elapsed() > if told_to_end() { GRACE } else { limit } => break,
+            Err(_) => {}
+        }
+    }
+    let waited = t0.elapsed().as_secs();
+    // in order, if it can
+    kill(pid as i32, libc::SIGTERM);
+    if rx.recv_timeout(Duration::from_secs(2)).is_err() {
+        crate::uml::kill_descendants_then(pid);
+    }
+    let verb = args.first().map(|a| a.as_ref().to_string_lossy());
+    let verb = verb.unwrap_or_default();
+    Err(format!(
+        "{NO_ANSWER}: `podman {verb}` was given {waited} seconds"
+    ))
 }
+
+pub(crate) const NO_ANSWER: &str = "Podman does not answer";
 
 /// What Podman complains of, in its own words: `Error: …`, or an error in the lines of its log
 /// (`time="…" level=error msg="…"`), whose warnings say nothing of the outcome.
@@ -265,7 +315,7 @@ fn reason(out: &Output) -> String {
 /// Is the image on this computer? Podman's own troubles are not a no, even if it ends in the
 /// same way when it has some.
 pub(crate) fn has_image(reference: &str) -> Result<bool, String> {
-    let out = run_podman(&["image", "exists", reference])?;
+    let out = run_podman(&["image", "exists", reference], QUESTION_DEADLINE)?;
     let trouble = complaint(&String::from_utf8_lossy(&out.stderr));
     match (out.status.code(), trouble) {
         (Some(0), _) => Ok(true),
@@ -491,11 +541,11 @@ impl Machine {
         }
     }
 
-    /// Say why the machine does not run, or what it lost.
-    fn complain(&mut self, why: &str) {
+    /// Say (in `file`) why the machine does not run, or what it lost.
+    fn complain(&mut self, file: &str, why: &str) {
         self.log(why);
         eprintln!("marionnet-container: {}: {why}", self.umid);
-        let _ = std::fs::write(self.control.join(super::ERROR_FILE), format!("{why}\n"));
+        let _ = std::fs::write(self.control.join(file), format!("{why}\n"));
     }
 
     fn new(line: CommandLine) -> Result<Machine, String> {
@@ -509,7 +559,7 @@ impl Machine {
         let image = super::image_of_file(Path::new(image_file))
             .ok_or_else(|| format!("{image_file} names no container image"))?;
         std::fs::create_dir_all(&control).map_err(|e| format!("{}: {e}", control.display()))?;
-        for stale in [super::ERROR_FILE, "mconsole", "pid"] {
+        for stale in [super::ERROR_FILE, super::LOST_FILE, "mconsole", "pid"] {
             let _ = std::fs::remove_file(control.join(stale));
         }
         Ok(Machine {
@@ -627,7 +677,7 @@ impl Machine {
             .map(String::from),
         );
         podman(&args).map_err(|e| {
-            if e == NO_PODMAN {
+            if e == NO_PODMAN || e.starts_with(NO_ANSWER) {
                 e
             } else if has_image(&self.image) == Ok(false) {
                 format!(
@@ -977,7 +1027,7 @@ impl Machine {
         let guardian = match start_guardian(&self.container) {
             Ok(g) => g,
             Err(e) => {
-                self.complain(&e);
+                self.complain(super::ERROR_FILE, &e);
                 return 1;
             }
         };
@@ -986,7 +1036,8 @@ impl Machine {
         let socket = match UnixDatagram::bind(self.control.join("mconsole")) {
             Ok(s) => Arc::new(s),
             Err(e) => {
-                self.complain(&format!("{}: {e}", self.control.display()));
+                let why = format!("{}: {e}", self.control.display());
+                self.complain(super::ERROR_FILE, &why);
                 return 1;
             }
         };
@@ -995,6 +1046,9 @@ impl Machine {
             let mut b = [0u8; HEADER + MAX_DATA];
             while let Ok((n, from)) = reader.recv_from(&mut b) {
                 if let Some(r) = request(&b[..n]) {
+                    if ["cad", "halt", "reboot"].iter().any(|v| r.starts_with(v)) {
+                        TOLD.store(true, Ordering::Relaxed);
+                    }
                     if requests.send(Event::Request(r, from)).is_err() {
                         return;
                     }
@@ -1002,6 +1056,7 @@ impl Machine {
             }
         });
         let booted = self.boot(&tx);
+        BOOTED.store(true, Ordering::Relaxed);
         let status = match booted {
             Ok(()) => {
                 for i in 0.. {
@@ -1020,13 +1075,14 @@ impl Machine {
                 self.log("ended");
                 self.journal();
                 if let Err(e) = self.save() {
-                    self.complain(&format!("the disk of {} was not saved: {e}", self.umid));
+                    let why = format!("the disk of {} was not saved: {e}", self.umid);
+                    self.complain(super::LOST_FILE, &why);
                 }
                 self.take_back();
                 0
             }
             Err(e) => {
-                self.complain(&e);
+                self.complain(super::ERROR_FILE, &e);
                 1
             }
         };
@@ -1099,6 +1155,7 @@ fn forward_signals(events: Sender<Event>) {
     let signals = Signals::block(&[libc::SIGINT, libc::SIGTERM]);
     std::thread::spawn(move || loop {
         signals.wait();
+        TOLD.store(true, Ordering::Relaxed);
         if events.send(Event::PowerOff).is_err() {
             return;
         }

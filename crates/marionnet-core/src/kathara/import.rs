@@ -12,11 +12,12 @@
 // What does not translate is never dropped silently: it is in the report, with the device,
 // the option and why (Translated, Approximated, Unsupported).
 
-use super::script;
-use super::Lab;
+use super::{files, script, Lab};
 use crate::container::{image_of_file, images};
 use crate::inventory::Inventory;
 use crate::model::Kind;
+use base64::Engine;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,71 +276,13 @@ pub fn user_images() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// The files of one device, as a base64 tar.gz: its folder, its scripts, shared's.
-fn payload(
-    lab_dir: &Path,
-    key: &str,
-    name_in_lab: &str,
-    report: &mut Report,
-) -> Result<(String, bool), String> {
-    let mut members: Vec<String> = vec![];
-    for f in [
-        key.to_string(),
-        format!("{key}.startup"),
-        format!("{key}.shutdown"),
-        "shared.startup".into(),
-        "shared.shutdown".into(),
-        "shared".into(),
-    ] {
-        if lab_dir.join(&f).exists() {
-            members.push(f);
-        }
+/// A script of the lab, as its device gets it.
+fn script_text(file: &Path) -> String {
+    if !file.is_file() {
+        return String::new();
     }
-    let has_hosts = lab_dir.join(key).join("etc/hosts").is_file();
-    if members.is_empty() {
-        return Ok((String::new(), has_hosts));
-    }
-    let out = std::process::Command::new("tar")
-        .arg("czf")
-        .arg("-")
-        .arg("-C")
-        .arg(lab_dir)
-        .args([
-            "--exclude=*.pcap",
-            "--exclude=*.pcapng",
-            "--owner=0",
-            "--group=0",
-        ])
-        .args(&members)
-        .output()
-        .map_err(|e| format!("cannot run tar: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "cannot pack the files of {name_in_lab}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    if out.stdout.len() > PAYLOAD_MAX {
-        return Err(format!(
-            "the files of {name_in_lab} weigh {} KiB compressed, more than the {} KiB a startup \
-             script can carry",
-            out.stdout.len() / 1024,
-            PAYLOAD_MAX / 1024
-        ));
-    }
-    if members.iter().any(|m| m == "shared") {
-        report.add(
-            Level::Approximated,
-            Some(name_in_lab),
-            "shared/",
-            "copied into /shared of each device at boot: not a folder they share while running",
-        );
-    }
-    use base64::Engine;
-    Ok((
-        base64::engine::general_purpose::STANDARD.encode(&out.stdout),
-        has_hosts,
-    ))
+    let content = files::as_on_linux(std::fs::read(file).unwrap_or_default());
+    String::from_utf8_lossy(&content).into_owned() + "\n"
 }
 
 /// What a device's commands need of the kernel that Marionnet's UML kernels (6.12.95, i386
@@ -384,8 +327,9 @@ fn kernel_needs(commands: &[String]) -> Vec<(&'static str, &'static str)> {
     out
 }
 
-/// The plan of the project for `lab` (read from `lab_dir`).
-pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Result<Plan, String> {
+/// The plan of the project for `lab`, which is in `source`.
+pub fn plan(lab: &Lab, source: &Source, inv: &Inventory, opts: &Options) -> Result<Plan, String> {
+    let lab_dir = &source.lab;
     let lab_name = lab.name.clone().unwrap_or_else(|| {
         std::fs::canonicalize(lab_dir)
             .ok()
@@ -611,10 +555,8 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
         }
         // systemctl and service on an image without systemd (guignol, wheezy): the shim
         // (Kathará's own images have theirs)
-        let scripts: String = [format!("{key}.startup"), "shared.startup".to_string()]
-            .iter()
-            .filter_map(|f| std::fs::read_to_string(lab_dir.join(f)).ok())
-            .collect();
+        let scripts = script_text(&lab_dir.join(format!("{}.startup", d.name)))
+            + &script_text(&lab_dir.join("shared.startup"));
         let asks_services = scripts
             .lines()
             .map(str::trim_start)
@@ -673,7 +615,19 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
                 "turned off in the kernel of this computer, which is also the machine's: it has none",
             );
         }
-        let (payload, has_hosts) = payload(lab_dir, key, &d.name, &mut p.report)?;
+        let packed = files::pack(lab_dir, &d.name, PAYLOAD_MAX, source.unpacked_in.as_deref())?;
+        for (level, what, why) in packed.notes {
+            p.report.add(level, Some(&d.name), &what, why);
+        }
+        if lab_dir.join("shared").is_dir() {
+            p.report.add(
+                Level::Approximated,
+                Some(&d.name),
+                "shared/",
+                "copied into /shared of each device at boot: not a folder they share while running",
+            );
+        }
+        let hosts = lab_dir.join(&d.name).join("etc/hosts").metadata();
         let dev = script::Device {
             kathara_name: &d.name,
             lab_name: &lab_name,
@@ -696,8 +650,8 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
                 .collect(),
             envs: d.meta.envs.0.clone(),
             exec_commands: d.meta.exec_commands.clone(),
-            payload_base64: payload,
-            has_hosts,
+            payload_base64: base64::engine::general_purpose::STANDARD.encode(&packed.tar_gz),
+            has_hosts: hosts.is_ok_and(|m| m.is_file() && m.len() > 0),
         };
         p.scripts.push((m.to_string(), script::rc_script(&dev)));
     }
@@ -854,48 +808,40 @@ pub fn plan(lab: &Lab, lab_dir: &Path, inv: &Inventory, opts: &Options) -> Resul
     Ok(p)
 }
 
-/// Build the project `out` (an absolute .mar path) on `server`, from `plan`. `work` holds
-/// the script files the `rc-set` verbs read.
+/// Build the project `out` (an absolute .mar path) on `server`, from `plan`; `policy` is for
+/// the project open before, `work` a folder of ours.
 pub fn run(
     server: &crate::control::Server,
     plan: &Plan,
     out: &Path,
     work: &Path,
     readme: &str,
-    new_line: &str,
+    policy: Option<bool>,
     keep_open: bool,
 ) -> Result<(), String> {
-    let call = |line: &str| -> Result<(), String> {
-        let (r, _) = server.dispatch(line);
+    let done = |what: &str, r: crate::control::Reply| -> Result<(), String> {
         if r.is_ok() {
-            Ok(())
-        } else {
-            let v = r.to_value();
-            Err(format!(
-                "`{line}`: {}",
-                v.get("detail")
-                    .and_then(|d| d.as_str())
-                    .unwrap_or("refused")
-            ))
+            return Ok(());
         }
+        let v = r.to_value();
+        let why = v.get("detail").and_then(|d| d.as_str());
+        Err(format!("`{what}`: {}", why.unwrap_or("refused")))
     };
-    std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
-    let _ = out;
-    call(new_line)?;
+    let call = |line: &str| done(line, server.dispatch(line).0);
+    done("new", server.new_project(out, policy))?;
     let result = (|| {
         for v in &plan.verbs {
             call(v)?;
         }
         for (m, text) in &plan.scripts {
-            let f = work.join(format!("{m}.rc"));
-            std::fs::write(&f, text).map_err(|e| e.to_string())?;
-            call(&format!("rc-set {m} --from={} --enable", f.display()))?;
+            done(
+                &format!("rc-set {m}"),
+                server.write_script(m, None, text.clone(), true),
+            )?;
         }
         let doc = work.join("kathara-lab.txt");
         std::fs::write(&doc, readme).map_err(|e| e.to_string())?;
-        let mut st = server.lock();
-        crate::api::import_document(&mut st, &doc);
-        drop(st);
+        crate::api::import_document(&mut server.lock(), &doc)?;
         call("save")
     })();
     if !keep_open || result.is_err() {
@@ -904,11 +850,27 @@ pub fn run(
     result
 }
 
-/// The lab's folder: `src` itself, or the one folder holding a lab.conf inside a .zip (the
-/// official labs are distributed so), unpacked under `scratch`.
-pub fn lab_folder(src: &Path, scratch: &Path) -> Result<PathBuf, String> {
+/// A lab on the disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// the folder of its lab.conf
+    pub lab: PathBuf,
+    /// where its archive was unpacked, if it came in one
+    pub unpacked_in: Option<PathBuf>,
+}
+
+/// The lab in `src`: a folder, or a .zip (the official labs are distributed so), unpacked under
+/// `scratch`. In it the lab is the one folder with a lab.conf. Without any, with `force_lab`, it
+/// is the folder of the devices' folders: the only one of the archive, or the archive itself.
+pub fn source(src: &Path, scratch: &Path, force_lab: bool) -> Result<Source, String> {
     if src.is_dir() {
-        return Ok(src.to_path_buf());
+        return Ok(Source {
+            lab: src.to_path_buf(),
+            unpacked_in: None,
+        });
+    }
+    if !src.exists() {
+        return Err(format!("{} does not exist", src.display()));
     }
     let is_zip = src
         .extension()
@@ -919,17 +881,24 @@ pub fn lab_folder(src: &Path, scratch: &Path) -> Result<PathBuf, String> {
             src.display()
         ));
     }
-    let dest = scratch.join("unzipped");
-    let _ = std::fs::remove_dir_all(&dest);
+    // a lab at the root of the archive takes its name from the folder it is in
+    let name = src
+        .file_stem()
+        .filter(|n| !["", ".", ".."].map(OsStr::new).contains(n))
+        .unwrap_or(OsStr::new("lab"));
+    let dest = scratch.join("unpacked").join(name);
     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    // -o: of a name that is there twice, the last; no question to who is not at a terminal
     let out = std::process::Command::new("unzip")
-        .arg("-q")
-        .arg(src)
+        .args(["-q", "-o"])
+        .arg(std::path::absolute(src).unwrap_or_else(|_| src.to_path_buf()))
         .arg("-d")
         .arg(&dest)
+        .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| format!("cannot run unzip (install it to import a .zip): {e}"))?;
-    if !out.status.success() {
+    // 1 is a warning, and everything unpacked: the \ of Windows between folders, for one
+    if !matches!(out.status.code(), Some(0 | 1)) {
         return Err(format!(
             "cannot unpack {}: {}",
             src.display(),
@@ -937,28 +906,53 @@ pub fn lab_folder(src: &Path, scratch: &Path) -> Result<PathBuf, String> {
         ));
     }
     let mut found = vec![];
-    let mut stack = vec![dest];
+    let mut stack = vec![dest.clone()];
     while let Some(d) = stack.pop() {
         if d.join("lab.conf").is_file() {
             found.push(d.clone());
         }
-        if let Ok(rd) = std::fs::read_dir(&d) {
-            for e in rd.flatten() {
-                let n = e.file_name();
-                if e.path().is_dir() && n != "__MACOSX" && !n.to_string_lossy().starts_with('.') {
-                    stack.push(e.path());
-                }
-            }
+        stack.extend(folders_in(&d));
+    }
+    let lab = match found.len() {
+        1 => found.remove(0),
+        0 if force_lab => match &folders_in(&dest)[..] {
+            [one] if !is_a_device(one) => one.clone(),
+            _ => dest.clone(),
+        },
+        0 => return Err(format!("{} holds no lab.conf", src.display())),
+        n => {
+            return Err(format!(
+                "{} holds {n} labs: unpack it and import the folder of one",
+                src.display()
+            ))
         }
-    }
-    match found.len() {
-        1 => Ok(found.remove(0)),
-        0 => Err(format!("{} holds no lab.conf", src.display())),
-        n => Err(format!(
-            "{} holds {n} labs: unpack it and import the folder of one",
-            src.display()
-        )),
-    }
+    };
+    Ok(Source {
+        lab,
+        unpacked_in: Some(dest),
+    })
+}
+
+/// The folders in an unpacked one, but for links and for what a Mac adds.
+fn folders_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter(|e| {
+            e.file_name() != "__MACOSX" && !e.file_name().to_string_lossy().starts_with('.')
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Is this folder a device's: does it hold those of a root?
+fn is_a_device(dir: &Path) -> bool {
+    ["etc", "root", "home", "var", "usr", "opt", "srv", "tmp"]
+        .iter()
+        .any(|d| dir.join(d).is_dir())
 }
 
 /// Import the lab in `src` (a folder, or a .zip of one) as the project `out` (absolute), in a
@@ -970,41 +964,32 @@ pub fn import(src: &Path, out: &Path, opts: &Options) -> Result<Report, String> 
     let inv = std::sync::Arc::new(Inventory::discover());
     let server = crate::control::Server::new(crate::project::State::new(inv.clone()))
         .map_err(|e| format!("cannot start a session: {e}"))?;
-    import_into(
-        &server,
-        &inv,
-        src,
-        out,
-        opts,
-        &format!("new {}", out.display()),
-        false,
-    )
+    import_into(&server, &inv, src, out, opts, None, false)
 }
 
-/// Import into `server`: `new_line` is the `new` request that starts the project (with the
-/// policy for the project open before); with `keep_open` the imported project stays open (the
-/// control verb `import-kathara`), else it is closed once saved. A failed import leaves no
-/// project open and no `out` behind (unless `out` was there before).
+/// Import into `server`: `policy` as for `new`; with `keep_open` the imported project stays open
+/// (the control verb `import-kathara`), else it is closed once saved. A failed import leaves
+/// no project open and no `out` behind (unless `out` was there before).
 pub fn import_into(
     server: &crate::control::Server,
     inv: &std::sync::Arc<Inventory>,
     src: &Path,
     out: &Path,
     opts: &Options,
-    new_line: &str,
+    policy: Option<bool>,
     keep_open: bool,
 ) -> Result<Report, String> {
     // a fresh directory of ours (random name, mode 0700), removed when dropped: on a shared
     // computer nobody else can prepare it in advance
     let scratch_dir = tempfile::Builder::new()
         .prefix("marionnet-kathara-")
-        .tempdir()
+        .tempdir_in(crate::model::temporary_directory())
         .map_err(|e| format!("cannot make a temporary directory: {e}"))?;
     let scratch = scratch_dir.path().to_path_buf();
     let existed = out.exists();
     let result = (|| {
-        let dir = lab_folder(src, &scratch)?;
-        let loaded = super::load(&dir, opts.force_lab);
+        let source = source(src, &scratch, opts.force_lab)?;
+        let loaded = super::load(&source.lab, opts.force_lab);
         let lab = loaded.lab.map_err(|e| {
             format!(
                 "Kathará would refuse this lab too ({}): {}",
@@ -1020,7 +1005,7 @@ pub fn import_into(
                 crate::doctor::command_name()
             ));
         }
-        let plan = plan(&lab, &dir, inv, opts)?;
+        let plan = plan(&lab, &source, inv, opts)?;
         let mut readme = plan.report.text();
         readme.push_str("\nFrom the lab's lab.conf:\n");
         for (k, v) in [
@@ -1037,15 +1022,7 @@ pub fn import_into(
         for w in &loaded.warnings {
             readme.push_str(&format!("  Kathará's warning: {w}\n"));
         }
-        run(
-            server,
-            &plan,
-            out,
-            &scratch.join("scripts"),
-            &readme,
-            new_line,
-            keep_open,
-        )?;
+        run(server, &plan, out, &scratch, &readme, policy, keep_open)?;
         Ok(plan.report)
     })();
     drop(scratch_dir);
@@ -1149,7 +1126,11 @@ mod tests {
             ..Default::default()
         }];
         let lab = super::super::load(d.path(), false).lab.unwrap();
-        let p = plan(&lab, d.path(), &inv, &Options::default()).unwrap();
+        let here = Source {
+            lab: d.path().into(),
+            unpacked_in: None,
+        };
+        let p = plan(&lab, &here, &inv, &Options::default()).unwrap();
         let told: Vec<_> = p.report.items.iter().filter(|i| i.what == "ipv6").collect();
         if crate::container::has_ipv6() {
             assert!(told.is_empty());

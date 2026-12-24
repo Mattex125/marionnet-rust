@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
 flate2 = "1"
-tar = "0.4"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 base64 = "0.22"
 thiserror = "2"

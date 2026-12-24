@@ -7,6 +7,9 @@
 //! gets a complete form all the same. Every edit is a verb; a refusal is shown inline, on the
 //! field and in its group, with the core's own words.
 //!
+//! The pages are made for each component, and then follow it: what an edit or a script changes
+//! is shown in the fields that are there, but for those where something else is being written.
+//!
 //! Each editable value has a key (for the tests, `inspector_keys`): a field of the registry
 //! (`memory`, `distrib`, `rc_config`…), `crossover` for a cable, `ifconfig:<port>:<slug>`,
 //! `defects:<port>:<direction>:<slug>` (`defects::<direction>:<slug>` for a cable).
@@ -101,6 +104,11 @@ const NO_IPV6: &str = "The IPv6 fields are disabled because this computer has no
                        access it does not have itself.";
 
 impl Loaded {
+    fn value(&self, key: &str) -> &str {
+        let v = self.fields.get(key).and_then(Value::as_str);
+        v.unwrap_or_default()
+    }
+
     /// Can this field be changed now? As in the original's dialog of the NAT bridge: what is
     /// about IPv6 is shown, but fixed, where the computer has no IPv6 to share (the values stay
     /// in the project), and the address and its announcement where IPv6 is not asked for.
@@ -115,7 +123,8 @@ impl Loaded {
     }
 }
 
-fn load_job(s: &Server, name: &str) -> Option<Loaded> {
+/// `no_ipv6`: what is known of it already (to know it, a script runs).
+fn load_job(s: &Server, name: &str, no_ipv6: Option<bool>) -> Option<Loaded> {
     let get = s.dispatch(&format!("get {name}")).0.to_value();
     if get["ok"] != true {
         return None;
@@ -200,7 +209,8 @@ fn load_job(s: &Server, name: &str) -> Option<Loaded> {
     if d["ok"] == true {
         l.defects = d;
     }
-    l.no_ipv6 = kind == "nat_bridge" && !marionnet_core::host::has_ipv6_uplink();
+    l.no_ipv6 =
+        kind == "nat_bridge" && no_ipv6.unwrap_or_else(|| !marionnet_core::host::has_ipv6_uplink());
     Some(l)
 }
 
@@ -210,7 +220,7 @@ enum Editor {
     Entry(adw::EntryRow),
     Spin(adw::SpinRow),
     Switch(adw::SwitchRow),
-    Combo(adw::ComboRow, Vec<String>),
+    Combo(adw::ComboRow, Rc<RefCell<Vec<String>>>),
     /// The content of a script and whether it runs, edited in a dialog.
     Script(adw::ActionRow, Rc<RefCell<(bool, String)>>),
 }
@@ -231,7 +241,10 @@ impl Editor {
             Editor::Entry(r) => r.text().to_string(),
             Editor::Spin(r) => format!("{}", r.value() as i64),
             Editor::Switch(r) => r.is_active().to_string(),
-            Editor::Combo(r, opts) => opts.get(r.selected() as usize).cloned().unwrap_or_default(),
+            Editor::Combo(r, opts) => {
+                let chosen = opts.borrow().get(r.selected() as usize).cloned();
+                chosen.unwrap_or_default()
+            }
             Editor::Script(_, c) => c.borrow().1.clone(),
         }
     }
@@ -239,24 +252,194 @@ impl Editor {
     /// Show `v` (no edit is sent: the caller holds the loading flag).
     fn show(&self, v: &str) {
         match self {
-            Editor::Entry(r) => r.set_text(v),
+            Editor::Entry(r) => {
+                // (its button is there for what a person writes)
+                r.set_show_apply_button(false);
+                r.set_text(v);
+                r.set_show_apply_button(true);
+                if r.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN) {
+                    r.set_position(-1);
+                }
+            }
             Editor::Spin(r) => r.set_value(v.parse().unwrap_or(0.0)),
             Editor::Switch(r) => r.set_active(v == "true"),
             Editor::Combo(r, opts) => {
-                if let Some(i) = opts.iter().position(|o| o == v) {
+                let at = opts.borrow().iter().position(|o| o == v);
+                if let Some(i) = at {
                     r.set_selected(i as u32);
                 }
             }
             Editor::Script(_, c) => c.borrow_mut().1 = v.to_string(),
         }
     }
+
+    /// A value of the core as `value` gives it when it is what is shown.
+    fn as_shown(&self, v: &str) -> String {
+        match self {
+            Editor::Spin(_) => format!("{}", v.parse::<f64>().unwrap_or(0.0) as i64),
+            Editor::Switch(_) => (v == "true").to_string(),
+            _ => v.to_string(),
+        }
+    }
+
+    /// Can this value be shown? (A list has only its choices.)
+    fn has(&self, v: &str) -> bool {
+        match self {
+            Editor::Combo(_, opts) => opts.borrow().iter().any(|o| o == v),
+            _ => true,
+        }
+    }
+
+    /// The choices there are now (the caller then shows one).
+    fn offer(&self, choices: &[String]) {
+        if let Editor::Combo(r, opts) = self {
+            if *opts.borrow() != choices {
+                *opts.borrow_mut() = choices.to_vec();
+                r.set_model(Some(&choices_shown(choices)));
+            }
+        }
+    }
+
+    /// The script the core has now.
+    fn show_script(&self, enabled: bool, content: &str) {
+        if let Editor::Script(r, c) = self {
+            r.set_subtitle(&script_summary(enabled, content));
+            *c.borrow_mut() = (enabled, content.to_string());
+        }
+    }
+}
+
+fn choices_shown(choices: &[String]) -> gtk::StringList {
+    let none_for_empty = |o: &String| if o.is_empty() { "(none)" } else { o }.to_string();
+    let shown: Vec<String> = choices.iter().map(none_for_empty).collect();
+    gtk::StringList::new(&shown.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+fn script_summary(enabled: bool, content: &str) -> String {
+    let state = if enabled { "Enabled" } else { "Disabled" };
+    format!("{state} · {} line(s)", content.lines().count())
 }
 
 struct FieldEditor {
     key: String,
     label: String,
     editor: Editor,
-    group: adw::PreferencesGroup,
+    group: Rc<Group>,
+    /// The value the core had when it was last read: with another one here, it is a person who
+    /// is writing it.
+    read: RefCell<String>,
+}
+
+impl FieldEditor {
+    /// The core has the value `v` now, among these choices.
+    fn follow(&self, v: &str, choices: Option<&Vec<String>>) {
+        let here = self.editor.value();
+        let written = here != *self.read.borrow();
+        if let Some(c) = choices {
+            self.editor.offer(c);
+        }
+        let v = self.editor.as_shown(v);
+        let shown = if written && self.editor.has(&here) {
+            &here
+        } else {
+            &v
+        };
+        if self.editor.value() != *shown {
+            self.editor.show(shown);
+        }
+        *self.read.borrow_mut() = v;
+    }
+}
+
+struct Group {
+    widget: adw::PreferencesGroup,
+    /// What is written under its title, besides the refusals.
+    note: RefCell<String>,
+}
+
+impl Group {
+    fn new(title: &str) -> Rc<Group> {
+        Rc::new(Group {
+            widget: adw::PreferencesGroup::builder().title(title).build(),
+            note: RefCell::default(),
+        })
+    }
+}
+
+/// A group of fields that are texts, for a page made of them.
+struct Texts {
+    title: String,
+    note: String,
+    /// Key, label, value.
+    fields: Vec<(String, String, String)>,
+}
+
+/// The interfaces of a component, by port.
+fn interfaces_of(l: &Loaded) -> Vec<Texts> {
+    let ports = l.ifconfig["rows"][0]["children"].as_array();
+    let group = |p: &Value| {
+        let port = p["fields"]["Name"].as_str().unwrap_or_default();
+        let value = |column: &str| p["fields"][column].as_str().unwrap_or_default();
+        // taken, but not what a guest makes an address of: said here, where it is written
+        let (address, gateway) = (value("IPv6 address"), value("IPv6 gateway"));
+        let faults = marionnet_core::net::ipv6_at_fault(address, gateway, value("MTU"));
+        let field = |(slug, column): (&str, &str)| {
+            let key = format!("ifconfig:{port}:{slug}");
+            (key, column.to_string(), value(column).to_string())
+        };
+        Texts {
+            title: port.to_string(),
+            note: faults.join("\n"),
+            fields: SLUG_LABELS.into_iter().map(field).collect(),
+        }
+    };
+    ports.into_iter().flatten().map(group).collect()
+}
+
+/// The defects of a component, by port, or those of a cable.
+fn quality_of(l: &Loaded) -> Vec<Texts> {
+    let root = &l.defects["rows"][0];
+    let texts = |title: &str, port: &str, directions: &Value| {
+        let mut fields = vec![];
+        for d in directions.as_array().into_iter().flatten() {
+            let dir = d["fields"]["Type"].as_str().unwrap_or_default();
+            for (slug, column) in DEFECT_LABELS {
+                let v = d["fields"][column].as_str().unwrap_or_default();
+                fields.push((
+                    format!("defects:{port}:{dir}:{slug}"),
+                    format!("{dir} · {column}"),
+                    v.to_string(),
+                ));
+            }
+        }
+        Texts {
+            title: title.to_string(),
+            note: String::new(),
+            fields,
+        }
+    };
+    if l.kind == "cable" {
+        return vec![texts("Both directions", "", &root["children"])];
+    }
+    let ports = root["children"].as_array().into_iter().flatten();
+    ports
+        .map(|p| {
+            let port = p["fields"]["Name"].as_str().unwrap_or_default();
+            texts(port, port, &p["children"])
+        })
+        .collect()
+}
+
+/// The ends of a cable.
+fn ends_of(l: &Loaded) -> String {
+    let f = |k: &str| l.fields.get(k).and_then(Value::as_str).unwrap_or("?");
+    format!(
+        "From {} ({}) to {} ({}).",
+        f("leftnodename"),
+        f("leftreceptname"),
+        f("rightnodename"),
+        f("rightreceptname"),
+    )
 }
 
 /// The side panel.
@@ -273,13 +456,21 @@ pub struct Inspector {
     interfaces: adw::Bin,
     quality: adw::Bin,
     journals: gtk::Box,
-    actions: gtk::Box,
+    /// The journal chosen, and where it is shown.
+    journal: (gtk::DropDown, gtk::TextView),
+    /// The latest reading of a journal: an older one still on its way shows nothing.
+    journal_reading: Cell<u64>,
+    /// What can be done to the component: its verb (`console` for its terminal), its button.
+    actions: Vec<(&'static str, gtk::Button)>,
+    no_action: gtk::Label,
     target: RefCell<Option<String>>,
     loaded: RefCell<Option<Loaded>>,
     editors: RefCell<Vec<FieldEditor>>,
     errors: RefCell<BTreeMap<String, String>>,
     loading: Cell<bool>,
-    generation: Cell<u64>,
+    /// The readings of the component asked for so far, and the latest one shown.
+    asked: Cell<u64>,
+    shown: Cell<u64>,
     /// "Run it" as the script dialog says, for the edit it sends (the inspector may have been
     /// rebuilt while the dialog was open).
     script_enabled: Cell<Option<bool>>,
@@ -334,6 +525,13 @@ impl Inspector {
             .margin_start(6)
             .margin_end(6)
             .build();
+        let which = gtk::DropDown::from_strings(&JOURNALS);
+        let view = gtk::TextView::builder()
+            .editable(false)
+            .monospace(true)
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .vexpand(true)
+            .build();
         let actions = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
@@ -341,6 +539,26 @@ impl Inspector {
             .margin_start(12)
             .margin_end(12)
             .build();
+        let no_action = gtk::Label::builder()
+            .label("Nothing can be done to it now.")
+            .css_classes(["dim-label"])
+            .build();
+        let button = |(verb, label): (&'static str, &str)| {
+            let console = verb == "console";
+            let b = gtk::Button::with_label(label);
+            b.set_action_target_value(Some(&String::new().to_variant()));
+            b.set_action_name(Some(if console {
+                "win.console"
+            } else {
+                "win.node-action"
+            }));
+            actions.append(&b);
+            (verb, b)
+        };
+        let terminal = [("console", "Open Terminal")];
+        let buttons = NODE_ACTIONS.into_iter().chain(terminal).map(button);
+        let buttons = buttons.collect();
+        actions.append(&no_action);
         let i = Inspector {
             root,
             title,
@@ -351,13 +569,17 @@ impl Inspector {
             interfaces: adw::Bin::new(),
             quality: adw::Bin::new(),
             journals,
-            actions,
+            journal: (which, view),
+            journal_reading: Cell::new(0),
+            actions: buttons,
+            no_action,
             target: RefCell::default(),
             loaded: RefCell::default(),
             editors: RefCell::default(),
             errors: RefCell::default(),
             loading: Cell::new(false),
-            generation: Cell::new(0),
+            asked: Cell::new(0),
+            shown: Cell::new(0),
             script_enabled: Cell::new(None),
         };
         i.stack.add_titled_with_icon(
@@ -385,7 +607,7 @@ impl Inspector {
             "text-x-generic-symbolic",
         );
         i.stack.add_titled_with_icon(
-            &i.actions,
+            &actions,
             Some("actions"),
             "Actions",
             "media-playback-start-symbolic",
@@ -396,12 +618,59 @@ impl Inspector {
     pub fn target(&self) -> Option<String> {
         self.target.borrow().clone()
     }
+
+    /// The component shown has another name.
+    pub(super) fn renamed(&self, old: &str, new: &str) {
+        if let Some(l) = self.loaded.borrow_mut().as_mut().filter(|l| l.name == old) {
+            l.name = new.to_string();
+            *self.target.borrow_mut() = Some(new.to_string());
+        }
+    }
+
+    /// Write under the title of a group what was refused in it, then its note.
+    fn describe(&self, group: &Rc<Group>) {
+        let errors = self.errors.borrow();
+        let mut lines = vec![];
+        for e in self.editors.borrow().iter() {
+            if let Some(why) = errors.get(&e.key).filter(|_| Rc::ptr_eq(&e.group, group)) {
+                lines.push(format!("{}: {why}", e.label));
+            }
+        }
+        lines.extend(Some(group.note.borrow().clone()).filter(|n| !n.is_empty()));
+        // (a description is markup, and these are texts)
+        let text = glib::markup_escape_text(&lines.join("\n"));
+        group.widget.set_description(Some(&text));
+    }
+
+    fn note(&self, group: &Rc<Group>, note: &str) {
+        *group.note.borrow_mut() = note.to_string();
+        self.describe(group);
+    }
+
+    /// An edit went well: the field has this value now.
+    fn accepted(&self, key: &str, value: &str) {
+        self.errors.borrow_mut().remove(key);
+        let editors = self.editors.borrow();
+        let Some(e) = editors.iter().find(|e| e.key == key) else {
+            return;
+        };
+        *e.read.borrow_mut() = value.to_string();
+        e.editor.row().remove_css_class("error");
+        let group = e.group.clone();
+        drop(editors);
+        self.describe(&group);
+    }
 }
 
-fn clear(b: &gtk::Box) {
-    while let Some(c) = b.first_child() {
-        b.remove(&c);
+/// Put `content` in a page, in the place of what is there. (The keyboard's focus is taken off it
+/// first: GTK goes on giving the keys to what is no longer in the window.)
+fn fill(page: &adw::Bin, content: &adw::PreferencesPage) {
+    if let (Some(root), Some(old)) = (page.root(), page.child()) {
+        if root.focus().is_some_and(|f| f.is_ancestor(&old)) {
+            root.set_focus(None::<&gtk::Widget>);
+        }
     }
+    page.set_child(Some(content));
 }
 
 impl Ui {
@@ -418,84 +687,83 @@ impl Ui {
             };
             ui.inspect(target);
         });
+        let (which, view) = &self.inspector.journal;
+        let again = gtk::Button::from_icon_name("view-refresh-symbolic");
+        again.set_tooltip_text(Some("Read the journal again"));
+        let row = gtk::Box::builder().spacing(6).build();
+        row.append(which);
+        row.append(&again);
+        self.inspector.journals.append(&row);
+        self.inspector.journals.append(view);
+        let ui = Rc::downgrade(self);
+        let read = move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.read_journal();
+            }
+        };
+        let r = read.clone();
+        which.connect_selected_notify(move |_| r());
+        let r = read.clone();
+        again.connect_clicked(move |_| r());
+        self.inspector.journals.connect_map(move |_| read());
+        // hidden, it is no stop of the keyboard either
+        self.split
+            .bind_property("show-sidebar", &self.inspector.root, "can-focus")
+            .sync_create()
+            .build();
     }
 
     /// Show the inspector of a component or a cable (`None`: hide it).
     pub fn inspect(self: &Rc<Self>, target: Option<String>) {
-        let i = &self.inspector;
-        let g = i.generation.get() + 1;
-        i.generation.set(g);
-        *i.target.borrow_mut() = target.clone();
-        let Some(name) = target else {
+        let hide = target.is_none();
+        *self.inspector.target.borrow_mut() = target;
+        if hide {
+            *self.inspector.loaded.borrow_mut() = None;
             self.split.set_show_sidebar(false);
-            *i.loaded.borrow_mut() = None;
             return;
-        };
-        let ui = self.clone();
-        glib::spawn_future_local(async move {
-            let n = name.clone();
-            let loaded = ui
-                .link
-                .with_server(move |s| load_job(s, &n))
-                .await
-                .flatten();
-            if ui.inspector.generation.get() != g {
-                return; // another selection meanwhile
-            }
-            match loaded {
-                Some(l) => {
-                    ui.build_inspector(&l);
-                    *ui.inspector.loaded.borrow_mut() = Some(l);
-                    ui.split.set_show_sidebar(true);
-                }
-                None => ui.split.set_show_sidebar(false),
-            }
-        });
-    }
-
-    /// The inspected component changed state: its state line and its actions follow, the
-    /// editors stay as they are (text being typed, a refusal shown).
-    pub fn refresh_inspector_state(self: &Rc<Self>) {
-        let Some(name) = self.inspector.target() else {
-            return;
-        };
-        let ui = self.clone();
-        glib::spawn_future_local(async move {
-            let can = ui.link.read_verb(format!("can {name}")).await;
-            if ui.inspector.target().as_deref() != Some(name.as_str()) || can["ok"] != true {
-                return;
-            }
-            let l = {
-                let mut loaded = ui.inspector.loaded.borrow_mut();
-                let Some(l) = loaded.as_mut().filter(|l| l.name == name) else {
-                    return;
-                };
-                l.state = can["state"].as_str().unwrap_or_default().to_string();
-                l.can = can["can"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect();
-                l.clone()
-            };
-            let kind_title = registry::by_key(&l.kind)
-                .map(|d| d.title)
-                .unwrap_or("Cable");
-            ui.inspector
-                .subtitle
-                .set_label(&format!("{kind_title} · {}", l.state));
-            ui.build_actions(&l);
-            super::name_icon_buttons(ui.inspector.actions.upcast_ref());
-        });
-    }
-
-    /// Read the inspected component again (after an edit, or a change of its state).
-    pub fn reinspect(self: &Rc<Self>) {
-        let t = self.inspector.target();
-        if t.is_some() {
-            self.inspect(t);
         }
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            if ui.read_inspected().await {
+                ui.split.set_show_sidebar(true);
+            }
+        });
+    }
+
+    /// Read the inspected component, and show it as it is now. `false`: there is none.
+    pub(super) async fn read_inspected(self: &Rc<Self>) -> bool {
+        let i = &self.inspector;
+        let Some(name) = i.target() else {
+            return false;
+        };
+        let asked = i.asked.get() + 1;
+        i.asked.set(asked);
+        let known = {
+            let loaded = i.loaded.borrow();
+            loaded
+                .as_ref()
+                .filter(|l| l.name == name)
+                .map(|l| l.no_ipv6)
+        };
+        let n = name.clone();
+        let loaded = self
+            .link
+            .with_server(move |s| load_job(s, &n, known))
+            .await
+            .flatten();
+        if i.target().as_deref() != Some(&name) {
+            return false; // another selection meanwhile
+        }
+        if i.shown.get() < asked {
+            i.shown.set(asked);
+            match &loaded {
+                Some(l) => self.show_inspected(l),
+                None => self.split.set_show_sidebar(false),
+            }
+            *i.loaded.borrow_mut() = loaded;
+            self.read_journal();
+        }
+        self.inspector_ready(&name)
     }
 
     /// Inspected, and loaded (tests).
@@ -540,7 +808,7 @@ impl Ui {
     pub fn inspector_note(&self, key: &str) -> Option<String> {
         let editors = self.inspector.editors.borrow();
         let group = &editors.iter().find(|e| e.key == key)?.group;
-        let note: String = group.description()?.into();
+        let note: String = group.widget.description()?.into();
         (!note.is_empty()).then_some(note)
     }
 
@@ -604,8 +872,12 @@ impl Ui {
         });
     }
 
-    fn build_inspector(self: &Rc<Self>, l: &Loaded) {
+    /// Show what the core says of the inspected component. When it is the one already shown its
+    /// fields stay, with the keyboard's focus and what is being written in them.
+    fn show_inspected(self: &Rc<Self>, l: &Loaded) {
         let i = &self.inspector;
+        let before = i.loaded.borrow().clone();
+        let before = before.filter(|b| b.name == l.name && b.kind == l.kind);
         let ledgrid = registry::by_key(&l.kind).is_some_and(|d| d.caps.ledgrid);
         i.strip.set_visible(ledgrid);
         i.strip
@@ -613,6 +885,7 @@ impl Ui {
         i.strip.queue_draw();
         i.loading.set(true);
         i.title.set_label(&l.name);
+        i.title.set_tooltip_text(Some(&l.name));
         let kind_title = registry::by_key(&l.kind)
             .map(|d| d.title)
             .unwrap_or("Cable");
@@ -622,100 +895,25 @@ impl Ui {
             format!("{kind_title} · {}", l.state)
         });
         let page_now = i.stack.visible_child_name();
-        i.editors.borrow_mut().clear();
-        i.errors.borrow_mut().clear();
-
-        // properties, by group of the registry
-        let props = adw::PreferencesPage::new();
-        let mut groups: Vec<(&str, adw::PreferencesGroup)> = vec![];
-        for f in &l.specs {
-            let group = match groups.iter().find(|(g, _)| *g == f.group) {
-                Some((_, g)) => g.clone(),
-                None => {
-                    let g = adw::PreferencesGroup::builder().title(f.group).build();
-                    props.add(&g);
-                    groups.push((f.group, g.clone()));
-                    g
-                }
-            };
-            let value = l
-                .fields
-                .get(&f.key)
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let editor = self.editor_for(f, value, l);
-            editor.row().set_sensitive(l.can_change(&f.key));
-            if l.no_ipv6 {
-                group.set_description((f.group == "Network").then_some(NO_IPV6));
-            }
-            group.add(&editor.row());
-            i.editors.borrow_mut().push(FieldEditor {
-                key: f.key.clone(),
-                label: f.label.clone(),
-                editor,
-                group,
-            });
+        if before.is_none() {
+            i.editors.borrow_mut().clear();
+            i.errors.borrow_mut().clear();
+            i.journal.1.buffer().set_text("");
+            self.build_properties(l);
         }
-        if l.kind == "cable" {
-            let g = adw::PreferencesGroup::builder()
-                .title("Cable")
-                .description(format!(
-                    "From {} ({}) to {} ({}).",
-                    l.fields
-                        .get("leftnodename")
-                        .and_then(Value::as_str)
-                        .unwrap_or("?"),
-                    l.fields
-                        .get("leftreceptname")
-                        .and_then(Value::as_str)
-                        .unwrap_or("?"),
-                    l.fields
-                        .get("rightnodename")
-                        .and_then(Value::as_str)
-                        .unwrap_or("?"),
-                    l.fields
-                        .get("rightreceptname")
-                        .and_then(Value::as_str)
-                        .unwrap_or("?"),
-                ))
-                .build();
-            let sw = adw::SwitchRow::builder()
-                .title("Crossover")
-                .subtitle("Chosen from the endpoints; changing it makes the cable again")
-                .active(l.fields.get("crossover").and_then(Value::as_str) == Some("true"))
-                .build();
-            self.connect_switch(&sw, "crossover".into());
-            g.add(&sw);
-            props.add(&g);
-            i.editors.borrow_mut().push(FieldEditor {
-                key: "crossover".into(),
-                label: "Crossover".into(),
-                editor: Editor::Switch(sw),
-                group: g,
-            });
-        }
-        i.properties.set_child(Some(&props));
-
-        // interfaces
-        let ifc = adw::PreferencesPage::new();
-        let has_ifc = self.build_interfaces(&ifc, l);
-        i.interfaces.set_child(Some(&ifc));
-        i.stack.page(&i.interfaces).set_visible(has_ifc);
-
-        // link quality
-        let q = adw::PreferencesPage::new();
-        let has_q = self.build_quality(&q, l);
-        i.quality.set_child(Some(&q));
-        i.stack.page(&i.quality).set_visible(has_q);
+        self.follow_properties(l);
+        let ports = self.show_texts(&i.interfaces, "ifconfig:", interfaces_of(l));
+        let quality = self.show_texts(&i.quality, "defects:", quality_of(l));
 
         // journals (guests) and actions (components)
         let guest = registry::by_key(&l.kind).is_some_and(|d| d.caps.guest);
-        self.build_journals(&l.name, guest);
         if let Some(p) = i.stack.child_by_name("journals") {
             i.stack.page(&p).set_visible(guest);
         }
-        self.build_actions(l);
-        i.stack.page(&i.actions).set_visible(l.kind != "cable");
+        self.show_actions(l);
+        if let Some(p) = i.stack.child_by_name("actions") {
+            i.stack.page(&p).set_visible(l.kind != "cable");
+        }
 
         // the same page as before when it is still there
         let back = page_now
@@ -727,7 +925,141 @@ impl Ui {
             .unwrap_or_else(|| "properties".into());
         i.stack.set_visible_child_name(&back);
         i.loading.set(false);
-        super::name_icon_buttons(i.root.upcast_ref());
+        if before.is_none() || ports || quality {
+            super::name_icon_buttons(i.root.upcast_ref());
+        }
+    }
+
+    /// The properties, by group of the registry.
+    fn build_properties(self: &Rc<Self>, l: &Loaded) {
+        let i = &self.inspector;
+        let props = adw::PreferencesPage::new();
+        let mut groups: Vec<(&str, Rc<Group>)> = vec![];
+        for f in &l.specs {
+            let known = groups.iter().find(|(g, _)| *g == f.group);
+            let group = known.map(|(_, g)| g.clone()).unwrap_or_else(|| {
+                let g = Group::new(f.group);
+                props.add(&g.widget);
+                groups.push((f.group, g.clone()));
+                g
+            });
+            let editor = self.editor_for(f, l.value(&f.key), l);
+            group.widget.add(&editor.row());
+            i.editors.borrow_mut().push(FieldEditor {
+                key: f.key.clone(),
+                label: f.label.clone(),
+                read: RefCell::new(editor.value()),
+                editor,
+                group,
+            });
+        }
+        if l.kind == "cable" {
+            let g = Group::new("Cable");
+            let sw = adw::SwitchRow::builder()
+                .title("Crossover")
+                .subtitle("Chosen from the endpoints; changing it makes the cable again")
+                .active(l.value("crossover") == "true")
+                .build();
+            self.connect_switch(&sw, "crossover".into());
+            g.widget.add(&sw);
+            props.add(&g.widget);
+            i.editors.borrow_mut().push(FieldEditor {
+                key: "crossover".into(),
+                label: "Crossover".into(),
+                editor: Editor::Switch(sw),
+                group: g,
+                read: RefCell::new(l.value("crossover").to_string()),
+            });
+        }
+        fill(&i.properties, &props);
+    }
+
+    /// The properties as the core has them now, in the fields there are.
+    fn follow_properties(&self, l: &Loaded) {
+        let i = &self.inspector;
+        let mut notes: Vec<(Rc<Group>, String)> = vec![];
+        for e in i.editors.borrow().iter() {
+            let spec = l.specs.iter().find(|f| f.key == e.key);
+            if e.key == "crossover" {
+                notes.push((e.group.clone(), ends_of(l)));
+            } else if spec.is_none() {
+                continue; // of another page
+            }
+            if l.no_ipv6 && spec.is_some_and(|f| f.group == "Network") {
+                notes.push((e.group.clone(), NO_IPV6.to_string()));
+            }
+            if let Some((enabled, content)) = l.scripts.get(&e.key) {
+                e.editor.show_script(*enabled, content);
+            }
+            let value = match l.scripts.get(&e.key) {
+                Some((_, content)) => content,
+                None => l.value(&e.key),
+            };
+            e.follow(value, l.choices.get(&e.key));
+            e.editor.row().set_sensitive(l.can_change(&e.key));
+        }
+        for (group, note) in notes {
+            i.note(&group, &note);
+        }
+    }
+
+    /// Show a page of texts: its fields follow when they are those already there, else the page
+    /// is made again (`true`).
+    fn show_texts(self: &Rc<Self>, page: &adw::Bin, prefix: &str, groups: Vec<Texts>) -> bool {
+        let i = &self.inspector;
+        let mine = |e: &FieldEditor| e.key.starts_with(prefix);
+        let fields = || groups.iter().flat_map(|g| &g.fields);
+        let any = fields().next().is_some();
+        i.stack.page(page).set_visible(any);
+        let there = {
+            let editors = i.editors.borrow();
+            let keys = editors.iter().filter(|e| mine(e)).map(|e| &e.key);
+            any && keys.eq(fields().map(|(key, _, _)| key))
+        };
+        if !there {
+            i.editors.borrow_mut().retain(|e| !mine(e));
+            i.errors.borrow_mut().retain(|k, _| !k.starts_with(prefix));
+            let content = adw::PreferencesPage::new();
+            for t in &groups {
+                let group = Group::new(&t.title);
+                for (key, label, value) in &t.fields {
+                    let r = adw::EntryRow::builder()
+                        .title(label)
+                        .text(value)
+                        .show_apply_button(true)
+                        .build();
+                    self.connect_entry(&r, key.clone());
+                    group.widget.add(&r);
+                    i.editors.borrow_mut().push(FieldEditor {
+                        key: key.clone(),
+                        label: label.clone(),
+                        editor: Editor::Entry(r),
+                        group: group.clone(),
+                        read: RefCell::new(value.clone()),
+                    });
+                }
+                content.add(&group.widget);
+            }
+            fill(page, &content);
+        }
+        let mut notes = vec![];
+        {
+            let editors = i.editors.borrow();
+            let mut fields = editors.iter().filter(|e| mine(e));
+            for t in &groups {
+                for (n, (_, _, value)) in t.fields.iter().enumerate() {
+                    let Some(e) = fields.next() else { break };
+                    e.follow(value, None);
+                    if n == 0 {
+                        notes.push((e.group.clone(), &t.note));
+                    }
+                }
+            }
+        }
+        for (group, note) in notes {
+            i.note(&group, note);
+        }
+        !there
     }
 
     fn editor_for(self: &Rc<Self>, f: &FieldSpec, value: &str, l: &Loaded) -> Editor {
@@ -760,26 +1092,24 @@ impl Ui {
             }
             FieldType::Choice(_) => {
                 let opts = l.choices.get(&f.key).cloned().unwrap_or_default();
-                let shown: Vec<&str> = opts
-                    .iter()
-                    .map(|o| if o.is_empty() { "(none)" } else { o.as_str() })
-                    .collect();
                 let r = adw::ComboRow::builder()
                     .title(&f.label)
-                    .model(&gtk::StringList::new(&shown))
+                    .model(&choices_shown(&opts))
                     .tooltip_text(&f.help)
                     .build();
                 if let Some(i) = opts.iter().position(|o| o == value) {
                     r.set_selected(i as u32);
                 }
                 let ui = Rc::downgrade(self);
+                let opts = Rc::new(RefCell::new(opts));
                 let o2 = opts.clone();
                 r.connect_selected_notify(move |r| {
                     let Some(ui) = ui.upgrade() else { return };
                     if ui.inspector.loading.get() {
                         return;
                     }
-                    let v = o2.get(r.selected() as usize).cloned().unwrap_or_default();
+                    let v = o2.borrow().get(r.selected() as usize).cloned();
+                    let v = v.unwrap_or_default();
                     let k = key.clone();
                     glib::spawn_future_local(async move { ui.apply_edit(k, v).await });
                 });
@@ -787,14 +1117,9 @@ impl Ui {
             }
             FieldType::Script => {
                 let (enabled, content) = l.scripts.get(&f.key).cloned().unwrap_or_default();
-                let lines = content.lines().count();
                 let r = adw::ActionRow::builder()
                     .title(&f.label)
-                    .subtitle(if enabled {
-                        format!("Enabled · {lines} line(s)")
-                    } else {
-                        format!("Disabled · {lines} line(s)")
-                    })
+                    .subtitle(script_summary(enabled, &content))
                     .activatable(true)
                     .build();
                 r.add_suffix(&gtk::Image::from_icon_name("document-edit-symbolic"));
@@ -845,175 +1170,66 @@ impl Ui {
         });
     }
 
-    fn entry_editor(
-        self: &Rc<Self>,
-        group: &adw::PreferencesGroup,
-        key: String,
-        label: &str,
-        value: &str,
-    ) {
-        let r = adw::EntryRow::builder()
-            .title(label)
-            .text(value)
-            .show_apply_button(true)
-            .build();
-        self.connect_entry(&r, key.clone());
-        group.add(&r);
-        self.inspector.editors.borrow_mut().push(FieldEditor {
-            key,
-            label: label.to_string(),
-            editor: Editor::Entry(r),
-            group: group.clone(),
-        });
-    }
-
-    fn build_interfaces(self: &Rc<Self>, page: &adw::PreferencesPage, l: &Loaded) -> bool {
-        let ports = l.ifconfig["rows"][0]["children"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        for p in &ports {
-            let port = p["fields"]["Name"].as_str().unwrap_or_default().to_string();
-            let g = adw::PreferencesGroup::builder().title(&port).build();
-            let value = |column: &str| p["fields"][column].as_str().unwrap_or_default();
-            for (slug, column) in SLUG_LABELS {
-                self.entry_editor(&g, format!("ifconfig:{port}:{slug}"), column, value(column));
-            }
-            // taken, but not what a guest makes an address of: said here, where it is written
-            let (address, gateway) = (value("IPv6 address"), value("IPv6 gateway"));
-            let faults = marionnet_core::net::ipv6_at_fault(address, gateway, value("MTU"));
-            if !faults.is_empty() {
-                g.set_description(Some(&faults.join("\n")));
-            }
-            page.add(&g);
-        }
-        !ports.is_empty()
-    }
-
-    fn build_quality(self: &Rc<Self>, page: &adw::PreferencesPage, l: &Loaded) -> bool {
-        let root = &l.defects["rows"][0];
-        let mut any = false;
-        let mut direction = |g: &adw::PreferencesGroup, port: &str, d: &Value| {
-            let dir = d["fields"]["Type"].as_str().unwrap_or_default().to_string();
-            for (slug, column) in DEFECT_LABELS {
-                let v = d["fields"][column].as_str().unwrap_or_default();
-                self.entry_editor(
-                    g,
-                    format!("defects:{port}:{dir}:{slug}"),
-                    &format!("{dir} · {column}"),
-                    v,
-                );
-            }
-            any = true;
-        };
-        if l.kind == "cable" {
-            let g = adw::PreferencesGroup::builder()
-                .title("Both directions")
-                .build();
-            for d in root["children"].as_array().into_iter().flatten() {
-                direction(&g, "", d);
-            }
-            page.add(&g);
-        } else {
-            for p in root["children"].as_array().into_iter().flatten() {
-                let port = p["fields"]["Name"].as_str().unwrap_or_default().to_string();
-                let g = adw::PreferencesGroup::builder().title(&port).build();
-                for d in p["children"].as_array().into_iter().flatten() {
-                    direction(&g, &port, d);
-                }
-                page.add(&g);
-            }
-        }
-        any
-    }
-
-    fn build_journals(self: &Rc<Self>, name: &str, guest: bool) {
-        let b = &self.inspector.journals;
-        clear(b);
-        if !guest {
-            return;
-        }
-        let which = gtk::DropDown::from_strings(&JOURNALS);
-        let view = gtk::TextView::builder()
-            .editable(false)
-            .monospace(true)
-            .wrap_mode(gtk::WrapMode::WordChar)
-            .vexpand(true)
-            .build();
-        let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
-        refresh.set_tooltip_text(Some("Read the journal again"));
-        let row = gtk::Box::builder().spacing(6).build();
-        row.append(&which);
-        row.append(&refresh);
-        b.append(&row);
-        b.append(&view);
-        let load = {
-            let (ui, name, which, view) = (
-                Rc::downgrade(self),
-                name.to_string(),
-                which.clone(),
-                view.clone(),
-            );
-            move || {
+    /// Read the journal chosen, while its page is the one shown. One the guest has not written
+    /// yet is looked for again, until it is there.
+    fn read_journal(self: &Rc<Self>) {
+        let i = &self.inspector;
+        let g = i.journal_reading.get() + 1;
+        i.journal_reading.set(g);
+        let ui = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            loop {
                 let Some(ui) = ui.upgrade() else { return };
+                let i = &ui.inspector;
+                let Some(name) = i.target().filter(|_| i.journals.is_mapped()) else {
+                    return;
+                };
+                let (which, view) = &i.journal;
                 let file = JOURNALS
                     .get(which.selected() as usize)
                     .copied()
                     .unwrap_or("boot");
                 let line = format!("log {name} --file={file} --tail=300");
-                let view = view.clone();
-                glib::spawn_future_local(async move {
-                    let r = ui.link.request(line).await;
-                    let text = if r["ok"] == true {
-                        r["content"]
-                            .as_str()
-                            .or(r["text"].as_str())
-                            .unwrap_or_default()
-                            .to_string()
-                    } else {
-                        r["detail"].as_str().unwrap_or_default().to_string()
-                    };
-                    view.buffer().set_text(&text);
-                });
+                let r = ui.link.read_verb(line).await;
+                if i.journal_reading.get() != g {
+                    return;
+                }
+                let there = r["ok"] == true;
+                let text = if there {
+                    r["content"].as_str().or(r["text"].as_str())
+                } else {
+                    r["detail"].as_str()
+                };
+                let (text, buffer) = (text.unwrap_or_default(), view.buffer());
+                let now = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+                if now != text {
+                    buffer.set_text(text);
+                }
+                if there {
+                    return;
+                }
+                drop(ui);
+                glib::timeout_future_seconds(1).await;
             }
-        };
-        let l2 = load.clone();
-        which.connect_selected_notify(move |_| l2());
-        let l3 = load.clone();
-        refresh.connect_clicked(move |_| l3());
-        load();
+        });
     }
 
-    fn build_actions(self: &Rc<Self>, l: &Loaded) {
-        let b = &self.inspector.actions;
-        clear(b);
-        for (verb, label) in NODE_ACTIONS {
-            if l.can.iter().any(|a| a == verb) {
-                let btn = gtk::Button::builder()
-                    .label(label)
-                    .action_name("win.node-action")
-                    .action_target(&format!("{verb} {}", l.name).to_variant())
-                    .build();
-                b.append(&btn);
-            }
+    /// The buttons of what can be done to it now.
+    fn show_actions(&self, l: &Loaded) {
+        let i = &self.inspector;
+        let terminal =
+            l.state == "on" && matches!(l.kind.as_str(), "machine" | "router" | "switch");
+        let mut any = false;
+        for (verb, b) in &i.actions {
+            let (can, target) = match *verb {
+                "console" => (terminal, l.name.clone()),
+                v => (l.can.iter().any(|a| a == v), format!("{v} {}", l.name)),
+            };
+            b.set_action_target_value(Some(&target.to_variant()));
+            b.set_visible(can);
+            any |= can;
         }
-        if l.state == "on" && matches!(l.kind.as_str(), "machine" | "router" | "switch") {
-            b.append(
-                &gtk::Button::builder()
-                    .label("Open Terminal")
-                    .action_name("win.console")
-                    .action_target(&l.name.to_variant())
-                    .build(),
-            );
-        }
-        if b.first_child().is_none() {
-            b.append(
-                &gtk::Label::builder()
-                    .label("Nothing can be done to it now.")
-                    .css_classes(["dim-label"])
-                    .build(),
-            );
-        }
+        i.no_action.set_visible(!any);
     }
 
     fn edit_script(self: &Rc<Self>, key: String, title: String, cell: Rc<RefCell<(bool, String)>>) {
@@ -1072,8 +1288,11 @@ impl Ui {
                     .build();
                 let (buf, pop2) = (buffer.clone(), pop.clone());
                 b.connect_clicked(move |_| {
+                    // (added, not set: Ctrl+Z takes it back)
                     let now = buf.text(&buf.start_iter(), &buf.end_iter(), false);
-                    buf.set_text(&crate::snippets::insert(&now, &sn));
+                    buf.begin_user_action();
+                    buf.insert(&mut buf.end_iter(), &crate::snippets::addition(&now, &sn));
+                    buf.end_user_action();
                     pop2.popdown();
                 });
                 list.append(&b);
@@ -1188,10 +1407,8 @@ impl Ui {
             self.link.request(line).await
         } else if key == "crossover" {
             let (n, cross) = (name.clone(), value == "true");
-            self.link
-                .with_server(move |s| super::edit::recable_job(s, &n, cross))
+            self.project_call(move |s| s.remake_cable(&n, &n, cross))
                 .await
-                .unwrap_or_else(|| json!({"ok": false}))
         } else if key == "name" {
             self.canvas.expect_rename(&name, &value, true);
             let (o, n) = (name.clone(), value.clone());
@@ -1214,24 +1431,19 @@ impl Ui {
             // the dialog's choice when it sent this edit, else the field's
             let enabled = self.inspector.script_enabled.take().unwrap_or(enabled);
             let (n, k, v) = (name.clone(), key.clone(), value.clone());
-            self.link
-                .with_server(move |s| crate::templates::rc_set_job(s, &n, &k, &v, enabled))
+            self.project_call(move |s| s.write_script(&n, Some(&k), v, enabled))
                 .await
-                .unwrap_or_else(|| json!({"ok": false, "detail": "the core is gone"}))
         } else {
             // not through the request line: an empty value, spaces, a leading `--` stay
             let (n, k, v) = (name.clone(), key.clone(), value.clone());
-            self.link
-                .with_server(move |s| s.set_field(&n, &k, &v).to_value())
-                .await
-                .unwrap_or_else(|| json!({"ok": false, "detail": "the core is gone"}))
+            self.project_call(move |s| s.set_field(&n, &k, &v)).await
         };
         let ok = reply["ok"] == true;
         let detail = reply["detail"].as_str().unwrap_or("refused").to_string();
         if ok {
-            self.inspector.errors.borrow_mut().remove(&key);
+            self.inspector.accepted(&key, &value);
             if key == "name" {
-                *self.inspector.target.borrow_mut() = Some(value.clone());
+                self.inspector.renamed(&name, &value);
                 if l.kind == "cable" {
                     self.canvas.select_cable(Some(&value));
                 } else {
@@ -1240,7 +1452,7 @@ impl Ui {
             } else if key == "crossover" {
                 self.canvas.select_cable(Some(&name));
             }
-            self.reinspect();
+            self.read_inspected().await;
         } else {
             if key == "name" {
                 self.canvas.expect_rename(&name, &value, false);
@@ -1251,23 +1463,16 @@ impl Ui {
 
     /// A refused value: on its field, and in its group's description.
     fn show_refusal(&self, key: &str, detail: String) {
-        let fe = self
-            .inspector
-            .editors
-            .borrow()
-            .iter()
-            .find(|e| e.key == key)
-            .map(|e| (e.editor.row(), e.group.clone(), e.label.clone()));
-        if let Some((row, group, label)) = fe {
+        let i = &self.inspector;
+        i.errors.borrow_mut().insert(key.to_string(), detail);
+        let field = {
+            let editors = i.editors.borrow();
+            let e = editors.iter().find(|e| e.key == key);
+            e.map(|e| (e.editor.row(), e.group.clone()))
+        };
+        if let Some((row, group)) = field {
             row.add_css_class("error");
-            // the description is markup: the refusal is text
-            group.set_description(Some(&glib::markup_escape_text(&format!(
-                "{label}: {detail}"
-            ))));
+            i.describe(&group);
         }
-        self.inspector
-            .errors
-            .borrow_mut()
-            .insert(key.to_string(), detail);
     }
 }

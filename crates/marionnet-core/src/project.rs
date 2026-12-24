@@ -8,7 +8,7 @@
 //! document there and re-creates the archive with `tar`.
 
 use crate::inventory::Inventory;
-use crate::model::{temporary_directory, Network, Severity};
+use crate::model::{temporary_directories, why_not_temporary, Network, Severity};
 use crate::ocaml::{self, now, Rng};
 use crate::persist::{counters, mar, treeview as ptv, xforest};
 use std::path::{Path, PathBuf};
@@ -68,6 +68,8 @@ pub struct State {
     pub root_basename: Option<String>,
     pub working_dir: Option<PathBuf>,
     pub dirty: bool,
+    /// The four tables when the project was last saved, or opened.
+    registered: Option<Tables>,
     pub notes: Notifications,
     pub inv: Arc<Inventory>,
     rng: Rng,
@@ -81,11 +83,31 @@ pub struct State {
     pub revision: u64,
 }
 
+/// What is left of a project whose file could not be unpacked: its name.
+pub const NOT_LOADED: &str = "the project was not loaded";
+
+/// The rows of the interfaces, of the defects, of the history and of the documents.
+type Tables = [Vec<crate::treeview::Row>; 4];
+
 fn well_formed_body(filename: &Path) -> String {
     format!(
         "<tt><small>{}</small></tt>\n\nPlease ensure that the file be well-formed.",
         filename.display()
     )
+}
+
+fn nothing_to_save() -> SaveError {
+    SaveError(format!("{NOT_LOADED}: there is nothing to save"))
+}
+
+/// Why `tar` could not unpack a file, when it is not the fault of the file.
+fn why_not_unpacked(file: &Path, dir: &Path) -> Option<String> {
+    if let Err(e) = std::fs::File::open(file) {
+        return Some(format!("{} cannot be read ({e}).", file.display()));
+    }
+    let room = std::fs::write(dir.join("room"), [1; 65536]);
+    let why = room.err()?;
+    Some(format!("{} cannot hold it ({why}).", dir.display()))
 }
 
 impl State {
@@ -96,6 +118,7 @@ impl State {
             root_basename: None,
             working_dir: None,
             dirty: true,
+            registered: None,
             notes: Notifications::default(),
             inv,
             rng: Rng::new(),
@@ -122,12 +145,29 @@ impl State {
         self.active() && !self.net.nodes.is_empty()
     }
 
+    /// `project_already_saved`: nothing was edited, and the tables are as they were when the
+    /// project was saved or opened. A machine that starts adds a disk state to the history, and
+    /// an exam adds documents: the project is to be saved again.
     pub fn saved(&self) -> bool {
-        self.active() && !self.dirty
+        let now = self.net.tables();
+        let as_saved = |then: &Tables| then.iter().zip(now).all(|(then, now)| *then == now.rows);
+        self.active() && !self.dirty && self.registered.as_ref().is_some_and(as_saved)
     }
 
     pub fn changed(&mut self) {
         self.dirty = true;
+    }
+
+    /// `register_state_after_save_or_open`.
+    fn register(&mut self) {
+        self.dirty = false;
+        self.registered = Some(self.net.tables().map(|t| t.rows.clone()));
+    }
+
+    /// Is there a project to work on? Not after a file that could not be unpacked: the project
+    /// has its name, and nothing else (as in the oracle).
+    pub fn loaded(&self) -> bool {
+        self.active() && self.root_basename.is_some()
     }
 
     pub fn root_pathname(&self) -> Option<PathBuf> {
@@ -137,16 +177,55 @@ impl State {
         }
     }
 
-    fn create_working_directory(&mut self) -> PathBuf {
-        let parent = temporary_directory();
+    /// The working directory of a project, in the first temporary folder that will take it. When
+    /// that is not the first of them the user is told, once; why, when there is none.
+    fn create_working_directory(&mut self) -> Result<PathBuf, String> {
+        let mut refused = vec![];
+        for parent in temporary_directories() {
+            let made = match why_not_temporary(&parent) {
+                None => self.new_directory(&parent).map_err(|e| e.to_string()),
+                Some(why) => Err(why),
+            };
+            match made {
+                Ok(d) => {
+                    self.tell_of_another_folder(&refused, &parent);
+                    self.working_dir = Some(d.clone());
+                    return Ok(d);
+                }
+                Err(why) => refused.push(format!("{}: {why}", parent.display())),
+            }
+        }
+        refused.dedup();
+        Err(refused.join("\n"))
+    }
+
+    /// `UnixExtra.temp_dir`.
+    fn new_directory(&mut self, parent: &Path) -> std::io::Result<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
         loop {
             let d = parent.join(format!("marionnet-{}.dir", self.rng.int(1_000_000_000)));
-            if std::fs::create_dir(&d).is_ok() {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755));
-                self.working_dir = Some(d.clone());
-                return d;
+            match std::fs::create_dir(&d) {
+                Ok(()) => {
+                    let mode = std::fs::Permissions::from_mode(0o755);
+                    let _ = std::fs::set_permissions(&d, mode);
+                    return Ok(d);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
             }
+        }
+    }
+
+    fn tell_of_another_folder(&mut self, refused: &[String], used: &Path) {
+        let title = "Another temporary folder is used";
+        let body = format!(
+            "{}\n\nThe project is unpacked in {} instead.",
+            crate::host::markup_escape(&refused.join("\n")),
+            crate::host::markup_escape(&used.display().to_string())
+        );
+        let mut told = self.notes.list.iter();
+        if !refused.is_empty() && !told.any(|n| n.title == title && n.body == body) {
+            self.notes.push("warning", title, &body, vec![]);
         }
     }
 
@@ -163,44 +242,55 @@ impl State {
         self.net.reset();
         self.filename = None;
         self.root_basename = None;
+        self.registered = None;
+        self.remove_working_directory();
+        self.point_network_at_root();
+    }
+
+    /// `reset_and_remove_the_project_working_directory`.
+    fn remove_working_directory(&mut self) {
         if let Some(w) = self.working_dir.take() {
-            // `reset_and_remove_the_project_working_directory`
             crate::uml::reopen(&w);
             crate::uml::system(&format!(
                 "rm -rf {}",
                 crate::uml::quote(&w.display().to_string())
             ));
         }
-        self.point_network_at_root();
     }
 
     /// `new`: an empty project, unsaved.
-    pub fn new_project(&mut self, filename: &Path) {
+    pub fn new_project(&mut self, filename: &Path) -> Result<(), String> {
         self.close();
         self.net.reset();
-        self.filename = Some(filename.to_path_buf());
-        self.create_working_directory();
-        self.root_basename = Some(mar::root_basename_of(filename));
-        self.point_network_at_root();
-        if let (Some(root), Some(wd), Some(base)) = (
-            self.root_pathname(),
-            self.working_dir.as_ref(),
-            self.root_basename.as_ref(),
-        ) {
-            let paths = mar::ProjectPaths::new(wd, base);
-            let _ = paths.create_skeleton();
-            let _ = std::fs::create_dir_all(root.join("tmp"));
+        let wd = self.create_working_directory()?;
+        let base = mar::root_basename_of(filename);
+        if let Err(e) = mar::ProjectPaths::new(&wd, &base).create_skeleton() {
+            self.remove_working_directory();
+            return Err(e.0);
         }
+        self.filename = Some(filename.to_path_buf());
+        self.root_basename = Some(base);
+        self.point_network_at_root();
         self.dirty = true;
+        Ok(())
     }
 
     /// `open`: unpack, read the treeviews (silently tolerant), rebuild the network (a failure
     /// there closes the project), then the drawing options.
     pub fn open_project(&mut self, filename: &Path) {
         self.close();
+        let pwd = match self.create_working_directory() {
+            Ok(d) => d,
+            Err(why) => {
+                let body = format!("There is no folder to unpack it in:\n{why}");
+                let body = crate::host::markup_escape(&body);
+                self.notes
+                    .push("error", "Failed loading the project", &body, vec![]);
+                return;
+            }
+        };
         self.filename = Some(filename.to_path_buf());
         self.dirty = true;
-        let pwd = self.create_working_directory();
         // extraction
         let untar = std::process::Command::new("tar")
             .arg("-xSvzf")
@@ -211,12 +301,13 @@ impl State {
             .stderr(std::process::Stdio::null())
             .status();
         if !matches!(untar, Ok(s) if s.success()) {
-            self.notes.push(
-                "error",
-                "Failed loading the project",
-                &well_formed_body(filename),
-                vec![],
-            );
+            let body = match why_not_unpacked(filename, &pwd) {
+                Some(why) => crate::host::markup_escape(&why),
+                None => well_formed_body(filename),
+            };
+            self.remove_working_directory();
+            self.notes
+                .push("error", "Failed loading the project", &body, vec![]);
             return;
         }
         if let Err(e) = mar::only_its_own(&pwd) {
@@ -273,19 +364,32 @@ impl State {
             );
         }
         let files = ProjectFiles::of(&paths, legacy.as_deref());
-        // treeviews: each one on its own, failures leave it empty
+        // treeviews: each one on its own; one that cannot be read is empty, and the user is told
+        // (the oracle does it for that of the interfaces only, and only when it is not there)
         self.net.reset();
         let mut rng = Rng::new();
-        let tv = |p: PathBuf| -> Option<ptv::Document> {
-            let b = std::fs::read(&p).ok()?;
-            match legacy {
-                Some(_) => crate::persist::marshal::read(&b)
-                    .and_then(|v| crate::persist::marshal::treeview_of(&v))
-                    .ok(),
-                None => ptv::of_text(&b).ok(),
+        let mut unread: Vec<String> = vec![];
+        let mut tv = |what: &str, p: &Path| -> Option<ptv::Document> {
+            let content = std::fs::read(p).map_err(|e| e.to_string());
+            let read = content.and_then(|b| {
+                let read = match legacy {
+                    Some(_) => crate::persist::marshal::read(&b)
+                        .and_then(|v| crate::persist::marshal::treeview_of(&v)),
+                    None => ptv::of_text(&b),
+                };
+                read.map_err(|e| e.0)
+            });
+            // (the oldest formats do not have them all)
+            let expected = legacy.is_none() || p.exists();
+            let name = p.strip_prefix(&paths.root).unwrap_or(p).display();
+            match read {
+                Err(e) if expected => unread.push(format!("- {what} ({name}: {e})")),
+                Err(_) => {}
+                Ok(d) => return Some(d),
             }
+            None
         };
-        if let Some(d) = tv(files.ifconfig.clone()) {
+        if let Some(d) = tv("the settings of the interfaces", &files.ifconfig) {
             self.net.ifconfig.load_document(&d, &mut rng);
             if let Some(c) = std::fs::read(&files.ifconfig_counters)
                 .ok()
@@ -300,13 +404,13 @@ impl State {
                 self.net.ifconfig.next_ipv6 = c.next_ipv6_address_as_int;
             }
         }
-        if let Some(d) = tv(files.states_forest.clone()) {
+        if let Some(d) = tv("the saved disks of the machines", &files.states_forest) {
             self.net.history.load_document(&d, &mut rng);
         }
-        if let Some(d) = tv(files.defects.clone()) {
+        if let Some(d) = tv("the defects of the cables", &files.defects) {
             self.net.defects.load_document(&d, &mut rng);
         }
-        if let Some(d) = tv(files.texts.clone()) {
+        if let Some(d) = tv("the documents", &files.texts) {
             self.net.documents.load_document(&d, &mut rng);
         }
         let xf = |b: &[u8]| match legacy {
@@ -351,6 +455,8 @@ impl State {
             Ok(forest) => {
                 self.net.import_in_progress = true;
                 self.net.import_warnings.clear();
+                // (saved, it is no longer of its old format: the user is told, and decides)
+                self.net.incomplete = legacy.is_some() || !unread.is_empty();
                 for child in forest[0].children.clone() {
                     self.net.import_child(&child);
                 }
@@ -383,6 +489,20 @@ impl State {
         self.net.layout = std::fs::read(paths.layout())
             .ok()
             .and_then(|b| crate::layout::Layout::parse(&b));
+        if !unread.is_empty() {
+            let body = format!(
+                "The network is there, but not:\n{}\n\nThe file is as it was. If you save the \
+                 project, do it with another name: what could not be read would be lost.",
+                unread.join("\n")
+            );
+            let body = crate::host::markup_escape(&body);
+            self.notes.push(
+                "warning",
+                "Part of the project could not be read",
+                &body,
+                vec![],
+            );
+        }
         // drawing options (after the network: they name cables)
         match std::fs::read(&files.dotoptions)
             .ok()
@@ -411,7 +531,7 @@ impl State {
                 items,
             );
         }
-        self.dirty = false;
+        self.register();
     }
 
     /// `copy_project_into` (the "Copy to" menu): the project is saved under another name,
@@ -419,14 +539,14 @@ impl State {
     /// not change (the copy is not the project).
     pub fn copy_project_to(&mut self, filename: &Path) -> Result<(), SaveError> {
         let (Some(own), Some(root)) = (self.filename.clone(), self.root_basename.clone()) else {
-            return Ok(());
+            return Err(nothing_to_save());
         };
-        let dirty = self.dirty;
+        let was = (self.dirty, self.registered.clone(), self.net.incomplete);
         let r = self.save_project(Some(filename));
         if self.filename.as_ref() != Some(&own) {
             let _ = self.take_name(own, root);
         }
-        self.dirty = dirty;
+        (self.dirty, self.registered, self.net.incomplete) = was;
         r
     }
 
@@ -454,7 +574,7 @@ impl State {
     /// After a failure the project is as it was, its name too.
     pub fn save_project(&mut self, new_filename: Option<&Path>) -> Result<(), SaveError> {
         let (Some(own), Some(root)) = (self.filename.clone(), self.root_basename.clone()) else {
-            return Ok(());
+            return Err(nothing_to_save());
         };
         if let Some(f) = new_filename {
             self.take_name(f.to_path_buf(), mar::root_basename_of(f))?;
@@ -472,7 +592,7 @@ impl State {
             self.root_basename.clone(),
             self.filename.clone(),
         ) else {
-            return Ok(());
+            return Err(nothing_to_save());
         };
         let paths = mar::ProjectPaths::new(&pwd, &root);
         // the progress bar of the oracle measures the project first
@@ -534,7 +654,8 @@ impl State {
             let title = "Some files are not in the saved project";
             self.notes.push("warning", title, &body, vec![]);
         }
-        self.dirty = false;
+        self.net.incomplete = false;
+        self.register();
         Ok(())
     }
 }
@@ -657,7 +778,7 @@ mod tests {
             let what = format!("{from} -> {to}");
             let file = d.path().join(format!("{from}-{to}-{}.mar", disk.len()));
             let mut st = State::new(computer(d.path(), from, kernel_of(from)));
-            st.new_project(&file);
+            st.new_project(&file).unwrap();
             st.net.new_node(Kind::Machine, "m1", None).unwrap();
             let cow = st.net.history_add_state("m1").unwrap();
             std::fs::write(st.net.states_dir().join(cow), disk).unwrap();
@@ -672,6 +793,8 @@ mod tests {
             };
             if stays {
                 assert!(said("the saved disks are left out"), "{what}");
+                let mut items = st.notes.list.iter().flat_map(|n| &n.items);
+                assert!(!items.any(|i| i.detail.contains("no saved disk")), "{what}");
                 assert_eq!(history(&st), (1, format!("machine-{to}"), 0), "{what}");
                 assert_eq!(st.net.nodes[0].epithet, to, "{what}");
             } else {
@@ -695,7 +818,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("p.mar");
         let mut st = State::new(computer(d.path(), "trixie-1", "6.12.95"));
-        st.new_project(&file);
+        st.new_project(&file).unwrap();
         st.net.new_node(Kind::Machine, "m1", None).unwrap();
         st.net.new_node(Kind::Switch, "s1", None).unwrap();
         st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));

@@ -8,6 +8,7 @@
 pub mod app;
 pub mod canvas;
 pub mod commands;
+mod installer;
 pub mod link;
 pub mod scene;
 pub mod snippets;

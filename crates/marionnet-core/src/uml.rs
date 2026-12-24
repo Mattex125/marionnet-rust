@@ -12,6 +12,7 @@
 use crate::ocaml::Rng;
 use crate::sim::{Process, Spawner};
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -62,6 +63,26 @@ pub fn run(cmd: &str) -> (String, bool) {
     }
 }
 
+/// Copy the disk that a machine starts from: whole, or not at all. On a part of it (the
+/// temporary folder is full) the machine would run, and what is missing would be lost.
+fn copy_disk(from: &Path, to: &Path) -> Result<(), NotStarted> {
+    let [from, new] = [from, to].map(|p| quote(&p.display().to_string()));
+    let (said, copied) = run(&format!("cp --sparse=always {from} {new} 2>&1"));
+    if copied {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(to);
+    Err(NotStarted::Disk(to.to_path_buf(), said.trim().to_string()))
+}
+
+/// The bytes that this user can still write in a folder.
+pub fn room_left(folder: &Path) -> Option<u64> {
+    let folder = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    let known = unsafe { libc::statvfs(folder.as_ptr(), &mut st) } == 0;
+    known.then(|| st.f_bavail as u64 * st.f_frsize as u64)
+}
+
 pub(crate) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -99,30 +120,51 @@ pub fn fresh_tap_name() -> String {
     )
 }
 
-/// `make_eth42_tap`: the ghost tap that routes the guest's eth42 address.
-pub fn make_eth42_tap(ip42: &str) -> Result<String, TapError> {
-    if !ip42.starts_with("172.23.") {
-        return Err(TapError(format!(
-            "refusing to route {ip42}: outside the 172.23.0.0/16 ghost network"
-        )));
-    }
+/// `make_eth42_tap`: the ghost tap that routes the guest's eth42 address. The second member of a
+/// failure: is the address routed already?
+fn make_eth42_tap(ip42: &str) -> Result<String, (TapError, bool)> {
     let tap = fresh_tap_name();
     match tap_command(&format!("create-ghost {tap} {ip42}")) {
         Ok(_) => Ok(tap),
         Err(e) => {
             let _ = tap_command(&format!("delete {tap}"));
             // who routes the address already? (`colliding_session_of_address`)
-            let _ = run(&format!(
+            let (route, _) = run(&format!(
                 "LC_ALL=C LANGUAGE= ip -o route show {ip42}/32 2>&1"
             ));
-            Err(e)
+            Err((e, route.contains(" dev ")))
         }
     }
 }
 
+const NO_TAP: &str = "wrong-tap-name";
+
+/// The eth42 address of a component, and the tap that routes it. Every Marionnet gives the same
+/// addresses, from the first one on: when another one is open and has it, this one takes the
+/// next that is free. (The original leaves the machine without, and says it.)
+fn ghost_network(id: u64) -> (String, String) {
+    let own = ip42_of_id(id);
+    let mut address = own.clone();
+    for others in 1.. {
+        match make_eth42_tap(&address) {
+            Ok(tap) => return (address, tap),
+            Err((_, true)) if others < 200 => address = ip42_of_id(id + 254 * others),
+            Err(_) => break,
+        }
+    }
+    (own, NO_TAP.into())
+}
+
 pub fn destroy_tap(tap: &str) {
-    if tap != "wrong-tap-name" {
+    if tap != NO_TAP {
         let _ = tap_command(&format!("delete {tap}"));
+    }
+}
+
+/// `purge_orphan_taps`: remove the taps of the Marionnet that were killed.
+pub fn purge_orphan_taps() {
+    for tap in crate::host::left_by_the_dead("mtap") {
+        destroy_tap(&tap);
     }
 }
 
@@ -244,8 +286,20 @@ pub struct Uml {
     pub debug: bool,
     /// See [`Guest::container`]: no tap, no swap, no X server's access.
     pub container: bool,
-    /// What [`mconsole`] calls it: its umid, or the path of a container's control socket.
-    pub address: String,
+    /// The folder of a container ([`crate::container::control_dir`]).
+    pub folder: PathBuf,
+}
+
+/// Where a guest that runs listens to what Marionnet asks of it (mconsole).
+#[derive(Debug, Clone)]
+pub enum Console {
+    /// A container's control socket.
+    Container(PathBuf),
+    /// A kernel's: it is in the folder that the kernel makes for itself, called as its umid.
+    /// But two Marionnet that are open may each have a machine called m1: the second kernel,
+    /// like one whose umid is too long, gives its folder another name. What says whose a folder
+    /// is, is the pid in it.
+    Kernel { umid: String, pid: u32 },
 }
 
 fn split_terminal(spec: &str) -> Option<(String, String, String)> {
@@ -389,11 +443,10 @@ impl Uml {
             (None, Some((r, t, e))) => format!("{},{t},{e}", r.display()),
             (None, None) => terminal,
         };
-        let ip42 = ip42_of_id(g.id);
-        let tap = if g.container {
-            String::new()
+        let (ip42, tap) = if g.container {
+            (ip42_of_id(g.id), String::new())
         } else {
-            make_eth42_tap(&ip42).unwrap_or_else(|_| "wrong-tap-name".into())
+            ghost_network(g.id)
         };
         let mut args: Vec<String> = g
             .ifaces
@@ -515,24 +568,16 @@ impl Uml {
             process: None,
             debug: o.debug,
             container: g.container,
-            address: if g.container {
-                control.join("mconsole").display().to_string()
-            } else {
-                g.umid.clone()
-            },
+            folder: control,
         };
         make_hostfs_content(g, &ip42, &tap);
         uml
     }
 
     /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel.
-    pub fn spawn(&mut self, sp: &Spawner) -> std::io::Result<Process> {
-        if let Some((src, dst)) = &self.cow_copy {
-            system(&format!(
-                "cp --sparse=always {} {}",
-                quote(&src.display().to_string()),
-                quote(&dst.display().to_string())
-            ));
+    pub fn spawn(&mut self, sp: &Spawner) -> Result<Process, NotStarted> {
+        if let Some((from, to)) = &self.cow_copy {
+            copy_disk(from, to)?;
         }
         if !self.container {
             let redirection = if self.debug {
@@ -562,19 +607,33 @@ impl Uml {
             &self.env,
             stdout,
             !self.container,
-        )?;
+        );
+        let p = p.map_err(NotStarted::Kernel)?;
         // Not in the oracle, whose GUI thread is slow enough to hide it: the device is
         // declared `on' only once the kernel serves its mconsole (early in the boot), so a
         // `stop' right after a `start' reaches it at the first try (quirk Q-28).
         let t0 = std::time::Instant::now();
+        self.process = Some(p.clone());
         while p.is_alive()
-            && mconsole_socket(&self.address).is_none()
+            && self.console().is_some_and(|c| c.socket().is_none())
             && t0.elapsed() < Duration::from_secs_f64(MCONSOLE_READY_DEADLINE)
         {
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.process = Some(p.clone());
         Ok(p)
+    }
+
+    /// `None`: it does not run.
+    pub fn console(&self) -> Option<Console> {
+        let pid = self.process.as_ref()?.pid;
+        Some(if self.container {
+            Console::Container(self.folder.join("mconsole"))
+        } else {
+            Console::Kernel {
+                umid: self.umid.clone(),
+                pid,
+            }
+        })
     }
 
     /// What follows `xterm … -e` for a terminal on a daemon of the guest (Quagga's).
@@ -582,8 +641,8 @@ impl Uml {
         if self.container {
             // its network is reached from inside: it has no eth42
             let program = self.kernel.display().to_string();
-            let control = self.address.trim_end_matches("/mconsole");
-            [&program, "telnet", control, &port.to_string(), "45"]
+            let folder = self.folder.display().to_string();
+            [&program, "telnet", &folder, &port.to_string(), "45"]
                 .map(String::from)
                 .to_vec()
         } else {
@@ -594,13 +653,13 @@ impl Uml {
     /// Freeze the guest, or thaw it. A UML kernel is a process like another; a container is
     /// not, and is asked to do it.
     pub fn suspend(&self, on: bool) {
-        match &self.process {
-            Some(_) if self.container => {
-                let _ = mconsole(&self.address, if on { "stop" } else { "go" }, 5.0);
+        match (&self.process, self.console()) {
+            (Some(_), Some(c)) if self.container => {
+                let _ = c.ask(if on { "stop" } else { "go" }, 5.0);
             }
-            Some(p) if on => p.stop(),
-            Some(p) => p.cont(),
-            None => {}
+            (Some(p), _) if on => p.stop(),
+            (Some(p), _) => p.cont(),
+            (None, _) => {}
         }
     }
 
@@ -619,6 +678,9 @@ impl Uml {
     /// 1 s apart), else `halt` (3 tries, 2 s apart), else kill; wait for the end; clean up.
     /// Blocking: call it without holding the session lock.
     pub fn gracefully_terminate(&mut self) {
+        let Some(console) = self.console() else {
+            return;
+        };
         let Some(p) = self.process.take() else { return };
         let pid = p.pid;
         let start = starttime(pid);
@@ -640,8 +702,7 @@ impl Uml {
             });
         }
         p.stop_monitoring();
-        let ok = mconsole_retry(&self.address, "cad", 5, 1.0, 2.0)
-            || mconsole_retry(&self.address, "halt", 3, 2.0, 2.0);
+        let ok = console.ask_again("cad", 5, 1.0, 2.0) || console.ask_again("halt", 3, 2.0, 2.0);
         if !ok {
             kill_descendants_then(pid);
         }
@@ -653,12 +714,15 @@ impl Uml {
 
     /// `terminate` (poweroff): `sysrq e`, `sysrq i`, `halt`, then signals.
     pub fn terminate(&mut self) {
+        let Some(console) = self.console() else {
+            return;
+        };
         let Some(p) = self.process.take() else { return };
         let pid = p.pid;
         p.stop_monitoring();
-        let _ = mconsole_retry(&self.address, "sysrq e", 1, 1.0, 2.0);
-        let _ = mconsole_retry(&self.address, "sysrq i", 1, 1.0, 2.0);
-        if !mconsole_retry(&self.address, "halt", 1, 1.0, 2.0) {
+        let _ = console.ask_again("sysrq e", 1, 1.0, 2.0);
+        let _ = console.ask_again("sysrq i", 1, 1.0, 2.0);
+        if !console.ask_again("halt", 1, 1.0, 2.0) {
             kill_descendants_then(pid);
         }
         let allow = |secs: f64| {
@@ -806,6 +870,14 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
 
 // ---- processes ---------------------------------------------------------------------------
 
+/// Why a guest did not start.
+pub enum NotStarted {
+    /// The disk that it starts from could not be copied to this file: why.
+    Disk(PathBuf, String),
+    /// Its kernel could not be run.
+    Kernel(std::io::Error),
+}
+
 /// The start time of a process (`/proc/<pid>/stat`, field 22): identifies it against pid
 /// recycling.
 pub fn starttime(pid: u32) -> Option<u64> {
@@ -886,29 +958,57 @@ pub enum McError {
 #[error("{0}")]
 pub struct TapError(pub String);
 
-/// The control socket of a guest: in the directory of its umid, or where `umid`, a path, says.
-fn mconsole_socket(umid: &str) -> Option<PathBuf> {
-    if umid.starts_with('/') {
-        return Some(PathBuf::from(umid)).filter(|p| p.exists());
+/// Where the kernels of this user make their folders (`uml_mconsole` looks there too).
+fn folders_of_kernels() -> impl Iterator<Item = PathBuf> {
+    let of = |variable| std::env::var_os(variable).map(PathBuf::from);
+    let homes = [of("UML_DIR"), of("HOME").map(|h| h.join(".uml"))];
+    let homes = homes.into_iter().flatten();
+    homes.chain([PathBuf::from("/tmp/uml")])
+}
+
+/// The folder of the kernel `pid`, that was given this umid.
+fn folder_of_kernel(umid: &str, pid: u32) -> Option<PathBuf> {
+    let its_own = |f: &PathBuf| {
+        let written = std::fs::read_to_string(f.join("pid"));
+        written.is_ok_and(|t| t.trim().parse() == Ok(pid))
+    };
+    let named = folders_of_kernels().map(|d| d.join(umid)).find(its_own);
+    named.or_else(|| {
+        let all = folders_of_kernels().filter_map(|d| d.read_dir().ok());
+        all.flatten().flatten().map(|e| e.path()).find(its_own)
+    })
+}
+
+impl Console {
+    fn socket(&self) -> Option<PathBuf> {
+        let path = match self {
+            Console::Container(path) => path.clone(),
+            Console::Kernel { umid, pid } => folder_of_kernel(umid, *pid)?.join("mconsole"),
+        };
+        Some(path).filter(|p| p.exists())
     }
-    let mut c = vec![];
-    if let Ok(d) = std::env::var("UML_DIR") {
-        c.push(PathBuf::from(d).join(umid).join("mconsole"));
+
+    /// One request, and its answer.
+    pub fn ask(&self, cmd: &str, timeout: f64) -> Result<String, McError> {
+        mconsole(&self.socket().ok_or(McError::NoSocket)?, cmd, timeout)
     }
-    if let Ok(h) = std::env::var("HOME") {
-        c.push(PathBuf::from(h).join(".uml").join(umid).join("mconsole"));
+
+    /// `gracefully_terminate_with_mconsole`: up to `tries` attempts, `delay` apart.
+    fn ask_again(&self, cmd: &str, tries: u32, delay: f64, timeout: f64) -> bool {
+        for _ in 0..tries {
+            if self.ask(cmd, timeout).is_ok() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_secs_f64(delay));
+        }
+        false
     }
-    c.push(PathBuf::from("/tmp/uml").join(umid).join("mconsole"));
-    c.into_iter().find(|p| p.exists())
 }
 
 /// `Mconsole.command`: one request, one (possibly multi-part) answer.
-pub fn mconsole(umid: &str, cmd: &str, timeout: f64) -> Result<String, McError> {
+fn mconsole(socket: &Path, cmd: &str, timeout: f64) -> Result<String, McError> {
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::net::{SocketAddr, UnixDatagram};
-    let Some(path) = mconsole_socket(umid) else {
-        return Err(McError::NoSocket);
-    };
     let n = BIND_COUNTER.fetch_add(1, Ordering::SeqCst) + 1;
     let name = format!("marionnet-mconsole-{}-{n}", std::process::id());
     let addr = SocketAddr::from_abstract_name(name.as_bytes())
@@ -920,7 +1020,7 @@ pub fn mconsole(umid: &str, cmd: &str, timeout: f64) -> Result<String, McError> 
     req[4..8].copy_from_slice(&VERSION.to_ne_bytes());
     req[8..12].copy_from_slice(&(len as u32).to_ne_bytes());
     req[HEADER..HEADER + len].copy_from_slice(&cmd.as_bytes()[..len]);
-    sock.send_to(&req, &path)
+    sock.send_to(&req, socket)
         .map_err(|e| McError::System(format!("sendto: {e}")))?;
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     let mut failed = false;
@@ -954,17 +1054,6 @@ pub fn mconsole(umid: &str, cmd: &str, timeout: f64) -> Result<String, McError> 
     } else {
         Ok(answer)
     }
-}
-
-/// `gracefully_terminate_with_mconsole`: up to `tries` attempts, `delay` apart.
-pub fn mconsole_retry(umid: &str, cmd: &str, tries: u32, delay: f64, timeout: f64) -> bool {
-    for _ in 0..tries {
-        if mconsole(umid, cmd, timeout).is_ok() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_secs_f64(delay));
-    }
-    false
 }
 
 #[cfg(test)]

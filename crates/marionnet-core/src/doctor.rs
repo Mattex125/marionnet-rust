@@ -389,6 +389,48 @@ fn check_arch(containers: bool) -> Check {
     }
 }
 
+/// The kernels and the disk images of `inv` that are cut short, with what there is of each.
+fn cut_short_images(inv: &Inventory) -> Vec<(PathBuf, String)> {
+    let mut files: Vec<PathBuf> = [&inv.machine, &inv.router]
+        .into_iter()
+        .flat_map(|i| {
+            let kernels = i.kernels.iter().map(|k| i.kernel_realpath(k));
+            let images = i.filesystems.iter().filter(|f| !i.is_container(&f.epithet));
+            kernels.chain(images.filter_map(|f| f.path.canonicalize().ok()))
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+        .into_iter()
+        .filter_map(|f| crate::inventory::cut_short(&f).map(|left| (f, left)))
+        .collect()
+}
+
+/// The command that downloads `file` again, a kernel or an image that is cut short.
+fn download_again(file: &Path) -> String {
+    let place = file.parent().and_then(Path::parent);
+    let all = if file.to_string_lossy().contains("wheezy") {
+        " --all"
+    } else {
+        ""
+    };
+    let fetch = format!("{} images fetch", command_name());
+    let mine = std::env::var_os("HOME").and_then(|h| {
+        Path::new(&h)
+            .join(".local/share/marionnet")
+            .canonicalize()
+            .ok()
+    });
+    if place.is_some() && place == mine.as_deref() {
+        format!("{fetch}{all}")
+    } else if place == Some(Path::new("/usr/local/share/marionnet")) {
+        format!("sudo {fetch} --system{all}")
+    } else {
+        "remove it, and install it again".into()
+    }
+}
+
 /// The User-Mode Linux images.
 fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
     let place = inv.place.display();
@@ -454,6 +496,19 @@ fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
             ),
         ));
     }
+    let cut = cut_short_images(inv);
+    out.extend(cut.into_iter().map(|(file, left)| {
+        let what = format!(
+            "{}: there is only {left}, its download stopped halfway",
+            file.display()
+        );
+        Check::bad(
+            Level::Fail,
+            "Guest images",
+            what,
+            Some(download_again(&file)),
+        )
+    }));
     if inv.router.filesystems.is_empty() {
         out.push(Check::bad(
             Level::Warn,
@@ -528,13 +583,17 @@ pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
     }
     let root = unsafe { libc::geteuid() } == 0;
     // one question for all: does Podman work, may this user make namespaces, with how many ids?
-    match crate::container::podman(&["unshare", "cat", "/proc/self/uid_map"]) {
+    match crate::container::ask_podman(&["unshare", "cat", "/proc/self/uid_map"]) {
         _ if root => out.push(Check::ok(title, "Podman, as root")),
         Err(e) => {
             // it names the remedy itself, when all that it ran was killed behind its back
             let remedy = "podman system migrate";
             let fix = e.contains(remedy).then(|| remedy.to_string());
-            let what = format!("Podman cannot make one for you: {e}");
+            let what = if e.starts_with(crate::container::NO_ANSWER) {
+                format!("{e}. Until it does, no machine that is a container starts")
+            } else {
+                format!("Podman cannot make one for you: {e}")
+            };
             out.push(Check::bad(level, title, what, fix))
         }
         Ok(map) if crate::container::ids_of(&map) < 65536 => {
@@ -808,23 +867,33 @@ fn check_shadowing() -> Option<Check> {
 }
 
 fn check_working_directory() -> Check {
-    let tmp = crate::model::temporary_directory();
     let title = "Working directory";
-    let probe = tempfile_probe(&tmp);
-    if !probe {
-        return Check::bad(
-            Level::Fail,
-            title,
-            format!("{} is not writable", tmp.display()),
-            Some("export MARIONNET_TMPDIR=/tmp".into()),
-        );
+    let mut refused = vec![];
+    for tmp in crate::model::temporary_directories() {
+        let why = crate::model::why_not_temporary(&tmp).or_else(|| why_not_a_file(&tmp));
+        match why {
+            Some(why) => refused.push(format!("{}: {why}", tmp.display())),
+            None if refused.is_empty() => return check_sparse_files(title, &tmp),
+            None => {
+                let instead = format!("projects are unpacked in {} instead", tmp.display());
+                refused.push(instead);
+                let fix = "export MARIONNET_TMPDIR=/tmp".into();
+                return Check::bad(Level::Warn, title, refused.join("; "), Some(fix));
+            }
+        }
     }
+    refused.dedup();
+    let fix = "export MARIONNET_TMPDIR=FOLDER   (a writable one, with free space)".into();
+    Check::bad(Level::Fail, title, refused.join("; "), Some(fix))
+}
+
+fn check_sparse_files(title: &str, tmp: &Path) -> Check {
     let sparse = quiet_status(
         Command::new("bash")
             .arg("-c")
             .arg(include_str!("scripts/can-directory-host-sparse-files.sh"))
             .arg("can-directory-host-sparse-files")
-            .arg(&tmp),
+            .arg(tmp),
     );
     if sparse == Some(0) {
         Check::ok(title, format!("{} (sparse files)", tmp.display()))
@@ -842,11 +911,12 @@ fn check_working_directory() -> Check {
     }
 }
 
-fn tempfile_probe(dir: &Path) -> bool {
+/// Why nothing can be written there, when it cannot.
+fn why_not_a_file(dir: &Path) -> Option<String> {
     let p = dir.join(format!(".marionnet-doctor-{}", std::process::id()));
-    let ok = std::fs::write(&p, b"").is_ok();
+    let written = std::fs::write(&p, [1; 4096]);
     let _ = std::fs::remove_file(&p);
-    ok
+    written.err().map(|e| e.to_string())
 }
 
 fn check_display() -> Check {
@@ -883,8 +953,14 @@ pub fn run() -> Vec<Check> {
         out.extend(check_images(f, &inv));
     }
     if needed || containers {
-        out.extend(check_containers(f, needed));
-        out.extend(check_container_images(&inv, needed));
+        let podman = check_containers(f, needed);
+        // the same question again would wait as much
+        let answers = |c: &Check| !c.detail.starts_with(crate::container::NO_ANSWER);
+        let it_answers = podman.iter().all(answers);
+        out.extend(podman);
+        if it_answers {
+            out.extend(check_container_images(&inv, needed));
+        }
     }
     out.extend(check_programs(f));
     out.push(check_tun(needed || containers));

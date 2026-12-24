@@ -20,6 +20,8 @@ pub const SPACING: f64 = 150.0;
 pub const GRID: f64 = 10.0;
 /// Snapping to another component's axis, in screen pixels.
 pub const SNAP_PX: f64 = 8.0;
+/// Between two cables that join the same two components, at most.
+pub const BESIDE: f64 = 22.0;
 pub const MIN_ZOOM: f64 = 0.1;
 pub const MAX_ZOOM: f64 = 4.0;
 
@@ -182,6 +184,80 @@ pub fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
         (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
     };
     dist2(p, (a.0 + t * dx, a.1 + t * dy)).sqrt()
+}
+
+/// The line a cable is drawn along, from its left end to its right one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Path {
+    pub points: Vec<(f64, f64)>,
+    /// How much of it, at each end, the component covers.
+    covered: f64,
+}
+
+impl Path {
+    /// A loop from the top of a component back to it, wider than the `under` ones under it.
+    fn over((x, y): (f64, f64), under: f64) -> Path {
+        let foot = (10.0 + 9.0 * under).min(HALF - 2.0);
+        let (wide, high) = (48.0 + 18.0 * under, 60.0 + 26.0 * under);
+        let point = |i: u32| {
+            let t = f64::from(i) / 24.0;
+            let (near, far) = ((1.0 - t).powi(3), t.powi(3));
+            let (up, down) = (3.0 * (1.0 - t).powi(2) * t, 3.0 * (1.0 - t) * t.powi(2));
+            (
+                x + (far - near) * foot + (down - up) * wide,
+                y - HALF - (up + down) * high,
+            )
+        };
+        Path {
+            points: (0..=24).map(point).collect(),
+            covered: 0.0,
+        }
+    }
+
+    fn steps(&self) -> impl Iterator<Item = ((f64, f64), (f64, f64))> + '_ {
+        self.points.windows(2).map(|w| (w[0], w[1]))
+    }
+
+    pub fn length(&self) -> f64 {
+        self.steps().map(|(a, b)| dist2(a, b).sqrt()).sum()
+    }
+
+    /// The point at a distance from the beginning, along the line (and past its end).
+    fn at(&self, mut far: f64) -> (f64, f64) {
+        let mut to = self.points[0];
+        let mut steps = self.steps().peekable();
+        while let Some((a, b)) = steps.next() {
+            let l = dist2(a, b).sqrt().max(1e-9);
+            if far <= l || steps.peek().is_none() {
+                to = (a.0 + (b.0 - a.0) * far / l, a.1 + (b.1 - a.1) * far / l);
+                break;
+            }
+            far -= l;
+        }
+        to
+    }
+
+    /// The point at a distance from the component at one end.
+    pub fn near(&self, left: bool, far: f64) -> (f64, f64) {
+        let far = self.covered + far;
+        self.at(if left { far } else { self.length() - far })
+    }
+
+    /// The point in the middle, or `aside` of it along the line.
+    pub fn middle(&self, aside: f64) -> (f64, f64) {
+        self.at(self.length() / 2.0 + aside)
+    }
+
+    pub fn distance(&self, p: (f64, f64)) -> f64 {
+        let each = self.steps().map(|(a, b)| segment_distance(p, a, b));
+        each.fold(f64::INFINITY, f64::min)
+    }
+}
+
+/// The two components a cable joins, whichever way it was connected.
+fn joined(c: &SceneCable) -> (&str, &str) {
+    let (l, r) = (c.left.0.as_str(), c.right.0.as_str());
+    (l.min(r), l.max(r))
 }
 
 impl Model {
@@ -390,7 +466,14 @@ impl Model {
 
     /// Left, top, right, bottom of everything placed.
     pub fn placed_bounds(&self) -> Option<(f64, f64, f64, f64)> {
-        Model::bounds_of(self.nodes.iter().filter(|n| n.placed))
+        let nodes = Model::bounds_of(self.nodes.iter().filter(|n| n.placed))?;
+        // a loop goes out of its component
+        let loops = self.cables.iter().filter(|c| c.left.0 == c.right.0);
+        let points = loops.filter_map(|c| self.cable_path(c));
+        let points = points.flat_map(|p| p.points);
+        Some(points.fold(nodes, |b, p| {
+            (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1))
+        }))
     }
 
     /// The topmost component under a world point.
@@ -406,11 +489,37 @@ impl Model {
             .map(|n| n.name.as_str())
     }
 
-    /// The ends of a cable, when both components are placed.
-    pub fn cable_ends(&self, c: &SceneCable) -> Option<((f64, f64), (f64, f64))> {
-        let a = self.node(&c.left.0).filter(|n| n.placed)?;
-        let b = self.node(&c.right.0).filter(|n| n.placed)?;
-        Some((a.pos, b.pos))
+    /// The line along which a cable is drawn, when both components are placed: straight between
+    /// them, beside the other cables of the same two; a loop when it joins two ports of one.
+    pub fn cable_path(&self, c: &SceneCable) -> Option<Path> {
+        let a = self.node(&c.left.0).filter(|n| n.placed)?.pos;
+        let b = self.node(&c.right.0).filter(|n| n.placed)?.pos;
+        let ends = joined(c);
+        let group = self.cables.iter().filter(|x| joined(x) == ends);
+        let (mut many, mut place) = (0.0, 0.0);
+        for x in group {
+            if x.name == c.name {
+                place = many;
+            }
+            many += 1.0;
+        }
+        if ends.0 == ends.1 {
+            return Some(Path::over(a, place));
+        }
+        let far = dist2(a, b).sqrt();
+        if far < 1.0 {
+            return None;
+        }
+        // side by side, all in front of the components
+        let gap = BESIDE.min(2.0 * (HALF - 8.0) / f64::max(many - 1.0, 1.0));
+        let aside = (place - (f64::max(many, 1.0) - 1.0) / 2.0) * gap;
+        // on the same side, whichever way each was connected
+        let k = if c.left.0 == ends.0 { aside } else { -aside } / far;
+        let (dx, dy) = ((a.1 - b.1) * k, (b.0 - a.0) * k);
+        Some(Path {
+            points: vec![(a.0 + dx, a.1 + dy), (b.0 + dx, b.1 + dy)],
+            covered: HALF,
+        })
     }
 
     /// The LEDs of a cable: at its left end, at its right end.
@@ -432,14 +541,15 @@ impl Model {
         (end(&c.left), end(&c.right))
     }
 
-    /// The cable nearest to a world point, within `pixels` on the screen.
+    /// The cable nearest to a world point, within `pixels` on the screen (the last drawn, at
+    /// the same distance).
     pub fn cable_at(&self, p: (f64, f64), pixels: f64) -> Option<&str> {
         let tol = pixels / self.zoom;
         self.cables
             .iter()
+            .rev()
             .filter_map(|c| {
-                let (a, b) = self.cable_ends(c)?;
-                let d = segment_distance(p, a, b);
+                let d = self.cable_path(c)?.distance(p);
                 (d <= tol).then_some((d, c.name.as_str()))
             })
             .min_by(|x, y| x.0.total_cmp(&y.0))
@@ -694,6 +804,53 @@ mod tests {
         assert_eq!(m.cable_at((100.0, 30.0), 5.0), Some("c1"));
         let r = m.in_rect((-10.0, -10.0), (50.0, 50.0));
         assert_eq!(r.into_iter().collect::<Vec<_>>(), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn cables_of_the_same_components_are_apart() {
+        for (many, at) in [(2, (160.0, 0.0)), (3, (0.0, -160.0)), (8, (120.0, 120.0))] {
+            let mut s = scene(&["a", "b"]);
+            for i in 1..=many {
+                // connected from one end or from the other
+                let (l, r) = if i % 2 == 0 { ("a", "b") } else { ("b", "a") };
+                s.cables.push(cable(&format!("c{i}"), l, r));
+            }
+            let mut m = Model::default();
+            m.apply(&s, true);
+            m.nodes[1].pos = at;
+            m.nodes.iter_mut().for_each(|n| n.placed = true);
+            let paths: Vec<Path> = m.cables.iter().filter_map(|c| m.cable_path(c)).collect();
+            assert_eq!(paths.len(), many);
+            for (i, p) in paths.iter().enumerate() {
+                // each is found where it is drawn, and its ends are in front of the components
+                let name = m.cables[i].name.as_str();
+                assert_eq!(m.cable_at(p.middle(0.0), 5.0), Some(name));
+                for (j, q) in paths.iter().enumerate().filter(|(j, _)| *j != i) {
+                    assert!(q.distance(p.middle(0.0)) > 6.0, "{i} and {j} of {many}");
+                }
+                for (n, end) in [(&m.cables[i].left.0, 0), (&m.cables[i].right.0, 1)] {
+                    let far = dist2(m.node(n).unwrap().pos, p.points[end]).sqrt();
+                    assert!(far < HALF, "{far}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cable_between_two_ports_of_a_component_is_a_loop_over_it() {
+        let mut s = scene(&["a", "b"]);
+        s.cables.push(cable("x1", "a", "a"));
+        s.cables.push(cable("x2", "a", "a"));
+        let mut m = Model::default();
+        m.apply(&s, true);
+        m.nodes[1].pos = (200.0, 0.0);
+        m.nodes.iter_mut().for_each(|n| n.placed = true);
+        for c in &m.cables {
+            let top = m.cable_path(c).unwrap().middle(0.0);
+            assert!(top.1 < -HALF - 30.0 && m.node_at(top).is_none(), "{top:?}");
+            assert_eq!(m.cable_at(top, 5.0), Some(c.name.as_str()));
+            assert!(m.placed_bounds().unwrap().1 <= top.1);
+        }
     }
 
     #[test]

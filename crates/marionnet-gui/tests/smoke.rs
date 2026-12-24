@@ -54,7 +54,7 @@ fn project_with_a_machine(file: &Path) {
         ..Default::default()
     }];
     let mut st = State::new(Arc::new(inv));
-    st.new_project(file);
+    st.new_project(file).unwrap();
     st.net.new_node(Kind::Machine, "m1", None).unwrap();
     st.net.new_node(Kind::Switch, "s1", None).unwrap();
     st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));
@@ -125,21 +125,18 @@ async fn while_running(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
         ui.set_answer(Some(answer));
         ui.inspector_edit("defects:port1:inward:loss", loss).await;
         ui.set_answer(None);
-        let went_off = std::cell::Cell::new(false);
-        let was_off = || {
-            while let Ok(e) = events.try_recv() {
-                if matches!(e, Event::NodeState { name, state: DevState::Off } if name == "s1") {
-                    went_off.set(true);
-                }
-            }
-            went_off.get()
+        // (from the events: what the window shows comes a moment later)
+        let becomes = |wanted: DevState| {
+            let is_it = |e: Event| matches!(e, Event::NodeState { name, state } if name == "s1" && state == wanted);
+            std::iter::from_fn(|| events.try_recv().ok()).any(is_it)
         };
         if answer == "restart" {
-            until("s1 off, to restart", was_off).await?;
-            until("s1 on again", || running(true)).await?;
+            until("s1 off, to restart", || becomes(DevState::Off)).await?;
+            until("s1 on again", || becomes(DevState::On)).await?;
+            until("s1 shown on again", || running(true)).await?;
         } else {
             glib::timeout_future(Duration::from_secs(1)).await;
-            if was_off() {
+            if becomes(DevState::Off) {
                 return Err("s1 was restarted, and \"Later\" was chosen".into());
             }
         }
@@ -149,7 +146,10 @@ async fn while_running(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
         }
     }
 
-    let _ = ui.link.request("poweroff s1").await;
+    let r = ui.link.request("poweroff s1").await;
+    if r["ok"] != true {
+        return Err(format!("poweroff: {r}"));
+    }
     until("s1 off", || running(false)).await
 }
 
@@ -185,7 +185,8 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
     until("the refusal and its button", || {
         button_of_toast(ui, &start).is_some()
     })
-    .await?;
+    .await
+    .map_err(|e| format!("{e}; what was said: {:?}", ui.toasts_shown()))?;
     shot("refusal").await;
     if let Some(b) = button_of_toast(ui, &start) {
         b.emit_clicked();

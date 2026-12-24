@@ -14,6 +14,7 @@
 //! the UTF-8 errors) are in [`py`].
 
 pub mod depgen;
+pub mod files;
 pub mod import;
 pub mod py;
 pub mod script;

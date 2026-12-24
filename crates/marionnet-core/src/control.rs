@@ -10,9 +10,9 @@
 use crate::events::StateGuard;
 use crate::inventory::Inventory;
 use crate::life::{self, SimState, Task};
-use crate::model::{DevState, Kind, Network, KNOWN_KINDS, RECONNECTION_DELAY};
+use crate::model::{cable_icon, DevState, Kind, Network, KNOWN_KINDS, RECONNECTION_DELAY};
 use crate::ocaml::{self, now, q, Exn};
-use crate::project::{Notification, State};
+use crate::project::{Notification, State, NOT_LOADED};
 use crate::treeview::{defects_edit_side_effects, slug_of_header, Item, Row, Treeview, Verdict};
 use crate::uml::{guest_file, new_guest_file};
 use std::io::{Read, Seek, SeekFrom};
@@ -566,7 +566,10 @@ impl Server {
             "history-set" => {
                 self.cmd_history_set(&r.arg(0), &r.arg(1), &r.arg_opt(2).unwrap_or_default())
             }
-            "open" => self.cmd_open(&r.arg(0)),
+            "open" => match r.arg(0) {
+                f if f.is_empty() => bad("open expects a file name"),
+                f => self.open(Path::new(&f)),
+            },
             "new" | "close" => match (r.has("save"), r.has("no-save")) {
                 (true, true) => bad("--save and --no-save cannot be given together"),
                 (s, n) => {
@@ -578,9 +581,9 @@ impl Server {
                         None
                     };
                     if r.verb == "close" {
-                        self.cmd_close(policy)
+                        self.close(policy)
                     } else {
-                        self.cmd_new(policy, &r.arg(0), timeout)
+                        self.new_project(Path::new(&r.arg(0)), policy)
                     }
                 }
             },
@@ -598,18 +601,12 @@ impl Server {
                         &r.arg(1),
                         r.has("force-lab"),
                         r.has("force"),
-                        if sv {
-                            " --save"
-                        } else if ns {
-                            " --no-save"
-                        } else {
-                            ""
-                        },
+                        (sv || ns).then_some(sv),
                     ),
                 },
             },
-            "save" => self.cmd_save(None),
-            "save-as" => self.cmd_save(Some(r.arg(0))),
+            "save" => self.save(None, false),
+            "save-as" => self.save_as(Path::new(&r.arg(0))),
             "notifications" => self.cmd_notifications(r.opt("since"), r.has("clear")),
             v if TRANSITIONS.contains(&v) => self.cmd_transition(v, &r.arg(0)),
             v if TRANSITIONS_ALL.contains(&v) => self.cmd_transition_all(v),
@@ -952,17 +949,16 @@ impl Server {
                 return bad(format!("a {kind} cannot have fewer than {min} port(s): this is the minimum of this kind of component"));
             }
         }
+        if !st.loaded() {
+            return bad(format!("creating {} failed: {NOT_LOADED}", q(name)));
+        }
         st.changed();
-        let i = match st.net.new_node(k, name, ports) {
-            Ok(i) => i,
-            Err(e) => {
-                if st.net.node_index(name).is_some() {
-                    st.net.destroy_node(name);
-                }
-                return bad(format!("creating {} failed: {e}", q(name)));
+        if let Err(e) = st.net.new_node(k, name, ports) {
+            if st.net.node_index(name).is_some() {
+                st.net.destroy_node(name);
             }
-        };
-        let _ = i;
+            return bad(format!("creating {} failed: {e}", q(name)));
+        }
         let fields = st.net.fields_of(name).map(|(_, f)| f).unwrap_or_default();
         let rollback = |st: &mut State, d: String| -> Reply {
             st.net.destroy_node(name);
@@ -1112,6 +1108,49 @@ impl Server {
         }
     }
 
+    /// A cable under another name or of the other kind: what the dialog of the original does by
+    /// making a new cable (`cable.ml`, `Update.reaction`), and the channel with `del` and
+    /// `connect`. Here its label, its defects and its place among the others stay, and a cable
+    /// that is unplugged stays so.
+    pub fn remake_cable(&self, name: &str, new: &str, crossover: bool) -> Reply {
+        let mut st = self.st();
+        if !st.active() {
+            return no_project();
+        }
+        let Some(i) = st.net.cable_index(name) else {
+            return unknown_node(name);
+        };
+        if new != name && !ocaml::identifierp(new, false) {
+            return bad(format!("{} is not a well-formed name: admissible characters are letters, digits and underscores", q(new)));
+        }
+        if new != name && st.net.name_exists(new) {
+            return bad(format!(
+                "the name {} is already used in this network",
+                q(new)
+            ));
+        }
+        life::destroy_cable(&mut st, name);
+        let c = &mut st.net.cables[i];
+        if !c.connected && c.reconnection_in_flight() {
+            // (what was to plug it in again looks for it by its name)
+            c.connected = true;
+            c.alive = (c.alive + 1).min(3);
+        }
+        c.name = new.to_string();
+        c.ctor_name = new.to_string();
+        c.crossover = crossover;
+        let runs = c.alive == 3;
+        st.net.defects.rename_root(name, new);
+        if let Some(row) = st.net.defects.root_mut(new) {
+            row.set("Type", Item::Icon(cable_icon(crossover).into()));
+        }
+        if runs {
+            life::startup_cable(&mut st, new);
+        }
+        st.changed();
+        ok(fields!["component" => js(new), "kind" => js("cable")])
+    }
+
     // ---- startup configurations --------------------------------------------------------
 
     fn cmd_rc(&self, r: &Request) -> Reply {
@@ -1207,6 +1246,27 @@ impl Server {
             "hostfs" => jopt(hostfs_of(&st.net, name)),
         ]);
         ok(f)
+    }
+
+    /// `rc-set <component> --field=<field> --from=<file> --enable|--disable`, for a script that
+    /// is in no file (`field`: `None`, the only one).
+    pub fn write_script(
+        &self,
+        component: &str,
+        field: Option<&str>,
+        script: String,
+        enabled: bool,
+    ) -> Reply {
+        let field = field.map(String::from);
+        self.cmd_rc_set(
+            component,
+            field,
+            None,
+            Some(script),
+            Some(enabled),
+            None,
+            None,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1589,18 +1649,22 @@ impl Server {
             defects_edit_side_effects(&mut st.net.defects, &drow.id, header, &value);
         st.changed();
         let applied = if is_cable {
-            match st.net.cable_index(&target) {
-                Some(c)
-                    if st.net.cables[c].is_connected()
-                        && !st.net.cables[c].reconnection_in_flight() =>
-                {
-                    st.net.cables[c].reconnect_at = Some(now() + RECONNECTION_DELAY);
+            let cable = st.net.cable_index(&target).map(|c| &mut st.net.cables[c]);
+            match cable.filter(|c| c.is_connected()) {
+                Some(c) if c.reconnection_in_flight() => {
+                    // it may have been started again already, with the value of before
+                    let name = target.clone();
+                    life::enqueue(&st, life::task(move |st| life::renew_cable(st, &name)));
+                    false
+                }
+                Some(c) => {
+                    c.reconnect_at = Some(now() + RECONNECTION_DELAY);
                     let (a, b) = (target.clone(), target.clone());
                     life::enqueue(&st, life::task(move |st| life::disconnect_cable(st, &a)));
                     life::enqueue(&st, life::task(move |st| life::connect_cable(st, &b)));
                     true
                 }
-                _ => false,
+                None => false,
             }
         } else if running.is_some() && restart == Some(true) {
             life::gracefully_restart(&st, &target);
@@ -1845,37 +1909,32 @@ impl Server {
 
     // ---- projects ----------------------------------------------------------------------
 
-    fn cmd_open(&self, filename: &str) -> Reply {
-        if filename.is_empty() {
-            return bad("open expects a file name");
+    /// The verb `open`. (The functions that take a path take it as it is; in the line of a
+    /// request two spaces are one, and a word that begins with `--` is an option.)
+    pub fn open(&self, filename: &Path) -> Reply {
+        let name = filename.display().to_string();
+        if !filename.is_absolute() {
+            return absolute_path_required(&name);
         }
-        if !filename.starts_with('/') {
-            return bad(format!(
-                "an absolute path is required (got {})",
-                q(filename)
-            ));
-        }
-        if !Path::new(filename).exists() {
-            return bad(format!("no such file: {}", q(filename)));
+        if !filename.exists() {
+            return bad(format!("no such file: {}", q(&name)));
         }
         let mut st = up_to_date(self.settled(|_| false));
         let since = st.notes.last_seq;
-        st.open_project(Path::new(filename));
+        st.open_project(filename);
         let extra = fields!["notifications" => jnotifications(&st.notes.since(since))];
-        let actual = st.filename.as_ref().map(|f| f.display().to_string());
-        match (st.active(), actual) {
-            (true, Some(f)) if f == filename && st.saved() => {
+        match &st.filename {
+            Some(f) if f == filename && st.saved() => {
                 let mut fs = fields![
-                    "file" => js(&f),
+                    "file" => js(&name),
                     "nodes" => J::I(st.net.nodes.len() as i64),
                     "runnable" => J::B(st.runnable()),
                 ];
                 fs.extend(extra);
                 ok(fs)
             }
-            (true, Some(f)) if f == filename => err_with("internal", format!("loading {} did not complete: the project is flagged as unsaved right after opening (malformed file? see the log)", q(filename)), extra),
-            (true, Some(f)) => err_with("internal", format!("the active project is still {}: loading {} failed (see the log)", q(&f), q(filename)), extra),
-            _ => err_with("internal", format!("no active project after opening {} (see the log)", q(filename)), extra),
+            Some(_) => err_with("internal", format!("loading {} did not complete: the project is flagged as unsaved right after opening (malformed file? see the log)", q(&name)), extra),
+            None => err_with("internal", format!("no active project after opening {} (see the log)", q(&name)), extra),
         }
     }
 
@@ -1891,7 +1950,7 @@ impl Server {
         if !st.active() {
             return Ok((st, None));
         }
-        if crate::config::options().exam && policy == Some(false) {
+        if crate::config::options().exam && policy == Some(false) && st.loaded() {
             return Err(err_with("forbidden_in_exam_mode", "--no-save is refused in exam mode: the session archives (report, command history, recorded consoles) reach the .mar through the save only. Use --save.", extra(&st)));
         }
         if policy.is_none() && !st.saved() {
@@ -1915,6 +1974,11 @@ impl Server {
         }
         let want_save = policy == Some(true);
         if want_save {
+            let new = st.notes.since(since);
+            if let Some(n) = new.iter().find(|n| n.title.ends_with(crate::vm::LOST)) {
+                let detail = format!("{}: nothing was closed ({})", n.title, n.body);
+                return Err(err_with("internal", detail, extra(&st)));
+            }
             if let Err(e) = st.save_project(None) {
                 let detail = format!("saving the project failed: nothing was closed ({e})");
                 return Err(err_with("internal", detail, extra(&st)));
@@ -1924,7 +1988,8 @@ impl Server {
         Ok((st, Some(want_save)))
     }
 
-    fn cmd_close(&self, policy: Option<bool>) -> Reply {
+    /// The verb `close`; `policy` as for `new`.
+    pub fn close(&self, policy: Option<bool>) -> Reply {
         let since = self.st().notes.last_seq;
         let (st, left) = match self.leave(policy, since) {
             Ok(x) => x,
@@ -1945,12 +2010,11 @@ impl Server {
         }
     }
 
-    fn cmd_new(&self, policy: Option<bool>, filename: &str, _timeout: f64) -> Reply {
-        if !filename.starts_with('/') {
-            return bad(format!(
-                "an absolute path is required (got {})",
-                q(filename)
-            ));
+    /// The verb `new`; `policy`: `--save`, `--no-save` or neither, for the project open before.
+    pub fn new_project(&self, filename: &Path, policy: Option<bool>) -> Reply {
+        let name = filename.display().to_string();
+        if !filename.is_absolute() {
+            return absolute_path_required(&name);
         }
         let since = self.st().notes.last_seq;
         let mut st = match self.leave(policy, since) {
@@ -1958,12 +2022,20 @@ impl Server {
             Err(r) => return r,
         };
         let t0 = now();
-        st.new_project(Path::new(filename));
+        let created = st.new_project(filename);
+        let notifications = jnotifications(&st.notes.since(since));
+        if let Err(why) = created {
+            return err_with(
+                "internal",
+                format!("creating {} failed: {why}", q(&name)),
+                fields!["notifications" => notifications],
+            );
+        }
         ok(fields![
-            "file" => js(filename),
+            "file" => js(&name),
             "created" => J::B(true),
             "waited" => J::F(now() - t0),
-            "notifications" => jnotifications(&st.notes.since(since)),
+            "notifications" => notifications,
         ])
     }
 
@@ -1973,30 +2045,21 @@ impl Server {
     }
 
     /// Import a Kathará lab (its folder, or a .zip of one) as the new project `out`, saved and
-    /// left open, as after `new`; `policy` (`""`, `" --save"`, `" --no-save"`) leaves the open
-    /// project as `new` does. `out` is replaced if it exists. The verb `import-kathara` and the
-    /// window's File menu.
+    /// left open, as after `new`; `policy` leaves the project open before as `new` does. `out`
+    /// is replaced if it exists. The verb `import-kathara` and the window's File menu.
     pub fn import_kathara(
         &self,
         src: &Path,
         out: &Path,
         force_lab: bool,
-        policy: &str,
+        policy: Option<bool>,
     ) -> Result<crate::kathara::import::Report, String> {
         let inv = self.installed();
         let opts = crate::kathara::import::Options {
             force_lab,
             images: crate::kathara::import::user_images(),
         };
-        crate::kathara::import::import_into(
-            self,
-            &inv,
-            src,
-            out,
-            &opts,
-            &format!("new {}{policy}", out.display()),
-            true,
-        )
+        crate::kathara::import::import_into(self, &inv, src, out, &opts, policy, true)
     }
 
     /// `import-kathara`: see [`Server::import_kathara`]; the reply carries the import report.
@@ -2006,11 +2069,11 @@ impl Server {
         out: &str,
         force_lab: bool,
         force: bool,
-        policy: &str,
+        policy: Option<bool>,
     ) -> Reply {
         for p in [src, out] {
             if !p.starts_with('/') {
-                return bad(format!("an absolute path is required (got {})", q(p)));
+                return absolute_path_required(p);
             }
         }
         if !Path::new(src).exists() {
@@ -2033,20 +2096,19 @@ impl Server {
         }
     }
 
-    fn cmd_save(&self, filename: Option<String>) -> Reply {
-        self.save(filename, false)
+    /// The verb `save-as`.
+    pub fn save_as(&self, filename: &Path) -> Reply {
+        self.save(Some(filename), false)
     }
 
     /// "Copy to" of the window: the project saved as another file; it keeps its own name.
     pub fn copy_to(&self, filename: &Path) -> Reply {
-        self.save(Some(filename.display().to_string()), true)
+        self.save(Some(filename), true)
     }
 
-    fn save(&self, filename: Option<String>, copy: bool) -> Reply {
-        if let Some(f) = &filename {
-            if !f.starts_with('/') {
-                return bad(format!("an absolute path is required (got {})", q(f)));
-            }
+    fn save(&self, filename: Option<&Path>, copy: bool) -> Reply {
+        if let Some(f) = filename.filter(|f| !f.is_absolute()) {
+            return absolute_path_required(&f.display().to_string());
         }
         // something is on (refused), or nothing is and nothing is about to be
         let mut st = self.settled(|st| !running(st).is_empty());
@@ -2061,8 +2123,7 @@ impl Server {
             let x = extra(&st);
             return err_with("components_running", components_running(&running), x);
         }
-        let file = filename.as_deref().map(Path::new);
-        let r = match file {
+        let r = match filename {
             Some(f) if copy => st.copy_project_to(f),
             f => st.save_project(f),
         };
@@ -2112,7 +2173,7 @@ impl Server {
             return None;
         }
         let st = self.st();
-        if !st.active() {
+        if !st.loaded() {
             return None;
         }
         let running = st
@@ -2233,9 +2294,10 @@ impl Server {
                 return not_simulated("start-all");
             }
             // `virgin_project_needs_saving`: the work drawn so far is put away before anything
-            // runs, when it costs next to nothing; the network starts even if it cannot be
+            // runs, when it costs next to nothing; the network starts even if it cannot be. Not
+            // over a file of which something would be lost: that is the user's choice
             let virgin = self.runner.is_idle() && !st.net.nodes.iter().any(|n| st.net.has_run(n));
-            if st.active() && !st.saved() && virgin {
+            if st.loaded() && !st.saved() && virgin && !st.net.incomplete {
                 if let Err(e) = st.save_project(None) {
                     let title = "The project could not be saved";
                     st.notes.push("error", title, &e.to_string(), vec![]);
@@ -2819,6 +2881,10 @@ fn not_simulated(name: &str) -> Reply {
 
 fn no_project() -> Reply {
     err("no_active_project", "no project is open")
+}
+
+fn absolute_path_required(got: &str) -> Reply {
+    bad(format!("an absolute path is required (got {})", q(got)))
 }
 
 fn unknown_node(name: &str) -> Reply {

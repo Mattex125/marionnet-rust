@@ -26,6 +26,21 @@ pub const NODE_ACTIONS: [(&str, &str); 6] = [
     ("poweroff", "Power Off"),
 ];
 
+/// Open a menu over a widget, at a point of it.
+pub(super) fn popup_menu(over: &gtk::Widget, menu: &gio::Menu, at: (f64, f64)) {
+    let pop = gtk::PopoverMenu::from_model(Some(menu));
+    pop.set_parent(over);
+    pop.set_has_arrow(false);
+    pop.set_pointing_to(Some(&gdk::Rectangle::new(at.0 as i32, at.1 as i32, 1, 1)));
+    pop.connect_closed(|p| {
+        let p = p.clone();
+        glib::idle_add_local_once(move || p.unparent());
+    });
+    // (a menu gets the lines between its parts in a moment of rest: measured before, it would be
+    // too short for its last entry)
+    glib::idle_add_local_once(move || pop.popup());
+}
+
 impl Ui {
     pub(super) fn install_simulation(self: &Rc<Self>) {
         let string = Some(glib::VariantTy::STRING);
@@ -158,20 +173,8 @@ impl Ui {
             }
             edit.append(Some("Save as Template…"), Some("win.template-save"));
             menu.append_section(None, &edit);
-            ui.popup_menu(&menu, at);
+            popup_menu(ui.canvas.area.upcast_ref(), &menu, at);
         });
-    }
-
-    pub(super) fn popup_menu(&self, menu: &gio::Menu, at: (f64, f64)) {
-        let pop = gtk::PopoverMenu::from_model(Some(menu));
-        pop.set_parent(&self.canvas.area);
-        pop.set_has_arrow(false);
-        pop.set_pointing_to(Some(&gdk::Rectangle::new(at.0 as i32, at.1 as i32, 1, 1)));
-        pop.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
-        pop.popup();
     }
 
     pub(super) fn is_node_target(t: &Target) -> Option<String> {

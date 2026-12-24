@@ -16,8 +16,10 @@ libc = "0.2"
 thiserror = { workspace = true }
 unicode-general-category = "1"
 async-channel = { workspace = true }
-# the Kathará import's scratch directory (random name, 0700)
+# the Kathará import: its scratch directory (random name, 0700), a device's files packed
 tempfile = { workspace = true }
+tar = { workspace = true }
+flate2 = { workspace = true }
 
 [[bin]]
 name = "marionnet-rs"
@@ -34,7 +36,5 @@ name = "marionnet-container"
 path = "src/bin/marionnet-container.rs"
 
 [dev-dependencies]
-tar = { workspace = true }
-flate2 = { workspace = true }
 proptest = { workspace = true }
 libc = "0.2"

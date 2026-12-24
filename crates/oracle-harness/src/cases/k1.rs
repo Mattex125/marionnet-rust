@@ -61,13 +61,15 @@ pub fn script(args: &[&str]) -> Result<Vec<String>, Fault> {
         .collect())
 }
 
-/// Kathará's canonical model of each lab of a list of `DIR[<TAB>--force-lab]`, in order.
-pub fn kathara_dump(list: &[String]) -> Result<Vec<Value>, Fault> {
+/// Kathará's canonical model of each lab of a list of `DIR[<TAB>--force-lab]`, in order; with
+/// `files`, what it puts in each device's container too.
+pub fn kathara_dump(list: &[String], files: bool) -> Result<Vec<Value>, Fault> {
     let py = kathara_python().ok_or_else(|| Fault::Skip("no MRN_KATHARA_PYTHON".into()))?;
     let mut child = Command::new(py)
         .arg("-I")
         .arg(tools().join("dump_model.py"))
         .arg("--batch")
+        .args(files.then_some("--files"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -99,7 +101,7 @@ pub fn kathara_dump(list: &[String]) -> Result<Vec<Value>, Fault> {
 
 /// Compare the two readers on a list of `DIR[<TAB>--force-lab]`.
 fn compare(ctx: &mut Ctx, list: &[String]) -> R {
-    let theirs = kathara_dump(list)?;
+    let theirs = kathara_dump(list, false)?;
     let mut diffs = vec![];
     let mut ok = 0;
     for (line, want) in list.iter().zip(&theirs) {

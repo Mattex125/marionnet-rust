@@ -2,23 +2,22 @@
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! `marionnet images` drives the original Marionnet's own installer (`host/marionnet-install.sh`,
-//! carried inside this executable, unmodified): it reads the catalogue of marionnet.org (or of
-//! a local mirror, `--from DIR`), checks every artefact against its `SHA256SUMS` while
-//! extracting, and lays the kernels and filesystems under `<prefix>/share/marionnet/`, one of
-//! the places `marionnet` looks in (`inventory::installation_prefixes`). The container images
-//! (all there is on a processor that is not x86) are `marionnet_core::container::images`'s.
+//! `marionnet images` drives the original Marionnet's own installer ([`crate::installer`]): it
+//! reads the catalogue of marionnet.org (or of a local mirror, `--from DIR`), checks every
+//! artefact against its `SHA256SUMS` while extracting, and lays the kernels and filesystems
+//! under `<prefix>/share/marionnet/`, one of the places `marionnet` looks in
+//! (`inventory::installation_prefixes`). The container images (all there is on a processor that
+//! is not x86) are `marionnet_core::container::images`'s.
 
+use crate::installer::Installer;
 use marionnet_core::container::{self, UML_RUNS_HERE};
 use marionnet_core::doctor;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-const INSTALLER: &str = include_str!("../../../host/marionnet-install.sh");
 
 pub const USAGE: &str = "usage: marionnet doctor
        marionnet images list [--from URL|DIR]
-       marionnet images fetch [--system] [--all] [--only PATTERN]... [--from URL|DIR] [--dry-run]
+       marionnet images fetch [--system] [--all] [--only PATTERN]... [--from URL|DIR]
+                              [--force] [--no-verify] [--dry-run]
        marionnet images fetch --containers | IMAGE...
        marionnet import-kathara LAB_FOLDER|LAB.zip [-o PROJECT.mar] [--force-lab] [--force]
        marionnet --version";
@@ -45,6 +44,8 @@ const IMAGES_HELP: &str = "marionnet images: the UML kernels and guest filesyste
                        `--only kernels_` for the kernels alone; names as `list` shows them)
     --from URL|DIR     another release directory, or a local mirror of it (a classroom
                        without Internet access)
+    --force            download again also what is in place
+    --no-verify        install also what does not match its published checksum
     --dry-run          say what would be done, change nothing
   fetch --containers   instead, machines that are containers, run by Podman without root:
                        Kathará's base, frr and quagga images (about 600 MB on the disk, for
@@ -204,7 +205,7 @@ pub fn installer_args(args: &[String]) -> Result<Vec<String>, String> {
         match a.as_str() {
             "--system" => system = true,
             "--all" => all = true,
-            "--dry-run" => out.push("--dry-run".into()),
+            "--dry-run" | "--force" | "--no-verify" => out.push(a.clone()),
             "--only" => {
                 let p = it.next().ok_or("--only needs a pattern")?;
                 out.extend(["--only".into(), p.clone()]);
@@ -346,37 +347,28 @@ fn images(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let dir = match tempfile::Builder::new()
-        .prefix("marionnet-images-")
-        .tempdir()
-    {
-        Ok(d) => d,
+    // the last of the arguments, which names it
+    let prefix = iargs.last().map(PathBuf::from).unwrap_or_default();
+    let installer = match Installer::new(&iargs, &prefix) {
+        Ok(i) => i,
         Err(e) => {
-            eprintln!("marionnet images: no temporary directory: {e}");
+            eprintln!("marionnet images: {e}");
             return 1;
         }
     };
-    // under the name the installer gives its own messages
-    let script = dir.path().join("marionnet-install.sh");
-    if let Err(e) = std::fs::write(&script, INSTALLER) {
-        eprintln!("marionnet images: {e}");
-        return 1;
-    }
-    match Command::new("bash").arg(&script).args(&iargs).status() {
-        Ok(s) if s.success() => {
-            if args[0] == "fetch" && !iargs.iter().any(|a| a == "--dry-run") {
-                println!("{}", fetched());
-            } else if args[0] == "list" {
-                print!("\n{}", container::images::list());
-            }
-            0
+    let dry_run = iargs.iter().any(|a| a == "--dry-run");
+    if args[0] == "list" {
+        let code = installer.list();
+        if code == 0 {
+            print!("\n{}", container::images::list());
         }
-        Ok(s) => s.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("marionnet images: bash: {e}");
-            1
-        }
+        return code;
     }
+    let code = installer.fetch(dry_run);
+    if code == 0 && !dry_run {
+        println!("{}", fetched());
+    }
+    code
 }
 
 #[cfg(test)]
@@ -416,6 +408,9 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["--only", "kernels_"]));
         assert!(a.windows(2).any(|w| w == ["--only", "router"]));
         assert!(installer_args(&v(&["fetch", "--only"])).is_err());
+        // what the installer itself advises
+        let a = installer_args(&v(&["fetch", "--force", "--no-verify"])).unwrap();
+        assert!(a.contains(&"--force".to_string()) && a.contains(&"--no-verify".to_string()));
     }
 
     #[test]
@@ -446,11 +441,5 @@ mod tests {
         ] {
             assert!(matches!(of(bad, false), Some(Err(_))), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn the_installer_is_the_original_one() {
-        assert!(INSTALLER.contains("--fetch-only"));
-        assert!(INSTALLER.contains("SHA256SUMS"));
     }
 }

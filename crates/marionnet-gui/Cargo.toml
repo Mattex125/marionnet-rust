@@ -31,12 +31,12 @@ pangocairo = "0.22"
 sourceview5 = { version = "0.11", features = ["v5_12"] }
 async-channel = { workspace = true }
 tempfile = { workspace = true }
+libc = "0.2"
 serde_json = { workspace = true }
 
 [dev-dependencies]
 # the editing test hands its project to a real oracle session when one is installed
 oracle-harness = { path = "../oracle-harness" }
-libc = "0.2"
 
 # GTK keeps to one thread: the smoke test has its own main (skipped without a display).
 [[test]]

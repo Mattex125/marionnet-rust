@@ -20,8 +20,9 @@ use crate::model::{DevState, Kind};
 use crate::project::State;
 use crate::sim::{self, Defects, Process, Spawner};
 use crate::treeview::{defect, Row, Treeview};
+use crate::uml::NotStarted;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -127,6 +128,10 @@ pub fn start_unlocked(sh: &Shared, name: &str) {
     let spawned = uml.spawn(&sp);
     let kernel = file_name_of(&uml.kernel.display().to_string());
     let mut st = lock(sh);
+    if let Err(NotStarted::Disk(state, why)) = &spawned {
+        without_its_disk(&mut st, name, state, why);
+        return;
+    }
     if !crate::vm::finish_spawn(&mut st, name, uml) {
         return;
     }
@@ -138,12 +143,34 @@ pub fn start_unlocked(sh: &Shared, name: &str) {
     // monitor found nobody to tell
     match spawned {
         Ok(p) if !p.is_alive() => on_death(&mut st, p.pid),
-        Ok(_) => {}
-        Err(e) => {
+        Ok(_) => crate::vm::tell_of_little_room(&mut st),
+        Err(NotStarted::Disk(..)) => {}
+        Err(NotStarted::Kernel(e)) => {
             let what = format!("could not be started ({e})");
             unexpected_end(&mut st, name, &kernel, &what)
         }
     }
+}
+
+/// The disk of a guest that was starting could not be copied to its new state: it does not
+/// start, and that state never was, so that the next start takes the same disk.
+fn without_its_disk(st: &mut State, name: &str, state: &Path, why: &str) {
+    if let Some(file) = state.file_name() {
+        st.net.history_forget(&file.to_string_lossy());
+    }
+    let is_off = |n: &crate::model::Node| n.name == name && n.state == DevState::Off;
+    if !st.net.nodes.iter().any(is_off) {
+        return;
+    }
+    destroy_node(st, name);
+    let body = format!(
+        "Its disk could not be copied for this start ({}). Nothing is lost: once there is room in \
+         {}, it starts from the state where it was left.",
+        crate::host::markup_escape(why),
+        crate::host::markup_escape(&crate::model::temporary_directory().display().to_string()),
+    );
+    let title = format!("\"{name}\" was not started");
+    st.notes.push("error", &title, &body, vec![]);
 }
 
 /// The task of `stop` / `poweroff`. A guest told to shut down is seen `on` for a while.
@@ -342,27 +369,25 @@ pub fn create_node(st: &mut State, name: &str) {
     }
 }
 
-/// `startup_right_now` of a node.
-pub fn startup_node(st: &mut State, name: &str) {
+/// `startup_right_now` of a component that is no guest.
+fn startup_node(st: &mut State, name: &str) {
     let Some(i) = st.net.node_index(name) else {
         return;
     };
     if !supported(st.net.nodes[i].kind) {
         return;
     }
-    match st.net.nodes[i].state {
-        DevState::NoDevice => {
-            create_node(st, name);
-            startup_node(st, name);
-        }
-        DevState::Off => {
-            spawn_node_processes(st, name);
-            if let Some(i) = st.net.node_index(name) {
-                st.net.nodes[i].state = DevState::On;
-                st.net.nodes[i].ever_started = true;
-            }
-        }
-        _ => {}
+    if st.net.nodes[i].state == DevState::NoDevice {
+        create_node(st, name);
+    }
+    let is_off = |n: &crate::model::Node| n.name == name && n.state == DevState::Off;
+    if !st.net.nodes.iter().any(is_off) {
+        return;
+    }
+    spawn_node_processes(st, name);
+    if let Some(i) = st.net.node_index(name) {
+        st.net.nodes[i].state = DevState::On;
+        st.net.nodes[i].ever_started = true;
     }
 }
 
@@ -371,10 +396,6 @@ fn spawn_node_processes(st: &mut State, name: &str) {
         return;
     };
     let n = st.net.nodes[i].clone();
-    if n.kind.is_vm() {
-        crate::vm::spawn(st, name);
-        return;
-    }
     if crate::bridge::is_bridge(n.kind) {
         crate::bridge::spawn(st, name);
         return;
@@ -705,7 +726,7 @@ pub fn decrement_cable(st: &mut State, name: &str) {
     }
 }
 
-fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String, (i64, i64))> {
+fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String, Led)> {
     let i = st.net.node_index(node)?;
     let n = &st.net.nodes[i];
     let index = st.net.user_port_names(n).iter().position(|p| p == port)?;
@@ -726,38 +747,54 @@ fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String,
     Some((socket, blink, key))
 }
 
+/// A port, as the leds know it: its component's id, and its index.
+type Led = (i64, i64);
+
+/// The command line of a cable's wirefilter, as the tables are now, and its two ports.
+/// `None`: its ends do not run.
+fn wirefilter_of(st: &State, name: &str) -> Option<(Vec<String>, [Led; 2])> {
+    let cable = &st.net.cables[st.net.cable_index(name)?];
+    let (ls, lb, lk) = hublet_socket(st, &cable.left.0, &cable.left.1)?;
+    let (rs, rb, rk) = hublet_socket(st, &cable.right.0, &cable.right.1)?;
+    let blinker = st.sim.as_ref()?.blinker.path.clone();
+    let (leftward, rightward) = cable_defects(&st.net.defects, name);
+    let id = format!("({lb}{rb})");
+    let args = sim::wirefilter_args(Some((&blinker, &id)), &rightward, &leftward, &ls, &rs);
+    Some((args, [lk, rk]))
+}
+
 /// `startup_right_now` of a cable: only a correct cable runs.
 pub fn startup_cable(st: &mut State, name: &str) {
     let Some(c) = st.net.cable_index(name) else {
         return;
     };
-    let cable = st.net.cables[c].clone();
-    if !st.net.cable_is_correct(&cable) || cable.state == DevState::On {
+    let cable = &st.net.cables[c];
+    if !st.net.cable_is_correct(cable) || cable.state == DevState::On {
         return;
     }
-    let (Some((ls, lb, lk)), Some((rs, rb, rk))) = (
-        hublet_socket(st, &cable.left.0, &cable.left.1),
-        hublet_socket(st, &cable.right.0, &cable.right.1),
-    ) else {
+    let (Some((args, ports)), Some(sp)) = (wirefilter_of(st, name), spawner(st)) else {
         return;
     };
-    let Some(sp) = spawner(st) else { return };
-    let blinker = st
-        .sim
-        .as_ref()
-        .map(|s| s.blinker.path.clone())
-        .unwrap_or_default();
-    let (leftward, rightward) = cable_defects(&st.net.defects, name);
-    let id = format!("({lb}{rb})");
-    let args = sim::wirefilter_args(Some((&blinker, &id)), &rightward, &leftward, &ls, &rs);
     if let Ok(p) = sp.spawn(&format!("{}wirefilter", sim::vde_prefix()), &args) {
         if let Some(s) = sim_of(st) {
-            s.blinker.register(name, &[lk, rk]);
+            s.blinker.register(name, &ports);
             s.cables.insert(name.to_string(), p);
         }
     }
     if let Some(c) = st.net.cable_index(name) {
         st.net.cables[c].state = DevState::On;
+    }
+}
+
+/// Reconnect a cable that runs with other defects than those its table has now.
+pub fn renew_cable(st: &mut State, name: &str) {
+    let running = st.sim.as_ref().and_then(|s| s.cables.get(name));
+    let Some(running) = running.map(|p| p.args.clone()) else {
+        return;
+    };
+    if wirefilter_of(st, name).is_some_and(|(args, _)| args != running) {
+        disconnect_cable(st, name);
+        connect_cable(st, name);
     }
 }
 
@@ -867,6 +904,27 @@ fn file_name_of(program: &str) -> String {
     program.rsplit('/').next().unwrap_or(program).to_string()
 }
 
+/// What of this computer can be the reason why the kernel of `name` ended.
+fn why_a_kernel_ends(st: &State, name: &str, kernel: &Path) -> Option<String> {
+    let node = &st.net.nodes[st.net.node_index(name)?];
+    let image = st
+        .net
+        .installations(node.kind)
+        .filesystem_realpath(&node.epithet);
+    let cut = std::iter::once(kernel.to_path_buf())
+        .chain(image)
+        .find_map(|f| crate::inventory::cut_short(&f).map(|left| (f, left)));
+    match cut {
+        Some((file, left)) => Some(format!(
+            "of {} there is only {left}, its download stopped halfway; {} doctor says how to \
+             download it again",
+            file.display(),
+            crate::doctor::command_name()
+        )),
+        None => crate::doctor::kernel_trouble(kernel),
+    }
+}
+
 /// A process that `name` needs is not there any more: stop the component, and say it.
 fn unexpected_end(st: &mut State, name: &str, process: &str, what: &str) {
     let kind = st
@@ -880,7 +938,7 @@ fn unexpected_end(st: &mut State, name: &str, process: &str, what: &str) {
             let uml = st.sim.as_ref()?.nodes.get(name)?.uml.as_ref()?;
             let kernel = file_name_of(&uml.kernel.display().to_string());
             let it_ended = !uml.container && process.starts_with(&kernel);
-            it_ended.then(|| crate::doctor::kernel_trouble(&uml.kernel))?
+            it_ended.then(|| why_a_kernel_ends(st, name, &uml.kernel))?
         })
         .map(|r| format!(" The reason: {r}."))
         .unwrap_or_default();

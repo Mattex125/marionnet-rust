@@ -470,6 +470,9 @@ fn write_beside(file: &Path, write: impl Fn() -> Written) -> Written {
 /// The same without room for the two of them there (`why`: a full disk, a quota): what the
 /// file was waits in the project's temporary folder.
 fn write_over(file: &Path, dir: &Path, write: impl Fn() -> Written, why: String) -> Written {
+    // (`tar` would leave it as it is, and it would pass for the new one)
+    let writable = fs::OpenOptions::new().write(true).open(file);
+    writable.map_err(|e| e.to_string())?;
     let copy = dir.join("previous.mar");
     let written = match fs::copy(file, &copy) {
         Ok(_) => write().inspect_err(|_| drop(fs::copy(&copy, file))),

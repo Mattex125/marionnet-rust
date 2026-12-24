@@ -266,44 +266,6 @@ pub fn finish_spawn(st: &mut State, name: &str, mut uml: Uml) -> bool {
     }
 }
 
-/// `spawn_processes` of a guest: the kernel and the interface wirefilters (in parallel in
-/// the oracle), then the accessories.
-pub fn spawn(st: &mut State, name: &str) {
-    let Some(i) = st.net.node_index(name) else {
-        return;
-    };
-    let half = st.net.nodes[i].port_no as usize;
-    let Some(sp) = st.sim.as_ref().map(|s| s.spawner.clone()) else {
-        return;
-    };
-    let defects: Vec<(Defects, Defects)> = (0..half)
-        .map(|k| crate::life::port_defects(&st.net.defects, name, k))
-        .collect();
-    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
-        return;
-    };
-    let wirefilter = format!("{}wirefilter", sim::vde_prefix());
-    let sockets = d.hublet_sockets.clone();
-    let mut internals = vec![];
-    for (k, (inward, outward)) in defects.iter().enumerate() {
-        // left end: the inner hublet; right end: the outer one
-        let args = sim::wirefilter_args(None, outward, inward, &sockets[half + k], &sockets[k]);
-        if let Ok(p) = sp.spawn(&wirefilter, &args) {
-            internals.push(p);
-        }
-    }
-    if let Some(u) = d.uml.as_mut() {
-        let _ = u.spawn(&sp);
-    }
-    d.internals = internals;
-    for (prog, args) in d.pending_accessories.clone() {
-        if let Ok(p) = sp.spawn(&prog, &args) {
-            p.stop_monitoring();
-            d.accessories.push(p);
-        }
-    }
-}
-
 fn take_processes(st: &mut State, name: &str) -> Option<(Option<Uml>, Vec<Process>, Vec<Process>)> {
     let d = st.sim.as_mut()?.nodes.get_mut(name)?;
     Some((
@@ -339,12 +301,39 @@ fn terminate(uml: Option<Uml>, internals: Vec<Process>, accessories: Vec<Process
     let _ = h.join();
 }
 
+/// How the title of the message ends.
+pub const LOST: &str = ": something was lost";
+
 /// A container writes its disk state when it ends: say so if it could not.
 fn tell_what_was_lost(st: &mut State, name: &str) {
-    if let Some(e) = crate::container::error_of(&st.net.working_dir, name) {
-        let title = format!("{name}: something was lost");
-        st.notes.push("warning", &title, &format!("{e}."), vec![]);
+    if let Some(e) = crate::container::lost_of(&st.net.working_dir, name) {
+        let e = crate::host::markup_escape(&e);
+        let body = format!("{e}. At its next start it has the disk that it had at this one.");
+        st.notes
+            .push("warning", &format!("{name}{LOST}"), &body, vec![]);
     }
+}
+
+/// What the machines write is in the temporary folder: say it when it is about to be full.
+pub fn tell_of_little_room(st: &mut State) {
+    const LITTLE: u64 = 100 << 20;
+    let title = "Little room is left for the disks of the machines";
+    let left = crate::uml::room_left(&st.net.working_dir);
+    let Some(left) = left.filter(|left| *left < LITTLE) else {
+        return;
+    };
+    if st.notes.list.iter().any(|n| n.title == title) {
+        return;
+    }
+    let folder = crate::model::temporary_directory();
+    let body = format!(
+        "{} MB in {}. When there is none, what the machines write is lost. To have more: delete \
+         files of yours there, delete the old states of the disks (the Snapshots view), or save \
+         the project, choose another temporary folder and open the project again.",
+        left >> 20,
+        crate::host::markup_escape(&folder.display().to_string()),
+    );
+    st.notes.push("warning", title, &body, vec![]);
 }
 
 /// Stop (or power off) a guest, with the session locked all along (closing a project).

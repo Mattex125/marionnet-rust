@@ -20,10 +20,16 @@
 # Output: {"ok": true, "lab": ..., "devices": [...], "collision_domains": [...],
 #          "dependencies": [...] | null, "warnings": [...]}
 #      or {"ok": false, "error": {"class": ..., "message": ...}, "warnings": [...]}
+# With --files (the K2 cases) each device has its "files" too, those Kathará puts in the
+# container (Machine.pack_data): {path: "MODE CONTENT IN BASE64"}, or {"error": the Python
+# exception's class}.
+import base64
+import io
 import json
 import logging
 import re
 import sys
+import tarfile
 
 
 def canonical_message(m):
@@ -108,7 +114,21 @@ def load(path, force_lab):
     return lab, dependencies
 
 
-def dump(lab_dir, force_lab):
+def files(machine):
+    """What Kathará puts under /hostlab in the container of `machine`."""
+    try:
+        data = machine.pack_data()
+    except Exception as e:  # noqa: BLE001 -- then lstart stops with it
+        return {"error": type(e).__name__}
+    if data is None:
+        return {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        return {m.name.removeprefix("hostlab/"):
+                f"{m.mode:o} {base64.b64encode(tar.extractfile(m).read()).decode()}"
+                for m in tar.getmembers() if m.isfile()}
+
+
+def dump(lab_dir, force_lab, with_files=False):
     """The canonical JSON of one lab (as a dict)."""
     import os
     handler = Collect()
@@ -130,6 +150,7 @@ def dump(lab_dir, force_lab):
             "interfaces": [{"num": n, "cd": i.link.name, "mac": i.mac_address}
                            for n, i in m.interfaces.items()],
             "meta": plain(m.meta),
+            **({"files": files(m)} if with_files else {}),
         } for m in lab.machines.values()]
         out["collision_domains"] = [{
             "name": l.name,
@@ -152,14 +173,15 @@ def dump(lab_dir, force_lab):
 
 def main():
     # dump_model.py LAB_DIR [--force-lab]        one lab, pretty-printed
-    # dump_model.py --batch < LIST               one `DIR[<TAB>--force-lab]` per line in,
+    # dump_model.py --batch [--files] < LIST     one `DIR[<TAB>--force-lab]` per line in,
     #                                            one JSON per line out (the fuzzing)
-    if sys.argv[1:] == ["--batch"]:
+    if sys.argv[1:2] == ["--batch"]:
         for line in sys.stdin:
             if not line.strip():
                 continue
             d, *flags = line.rstrip("\n").split("\t")
-            sys.stdout.write(json.dumps(dump(d, "--force-lab" in flags), ensure_ascii=False) + "\n")
+            out = dump(d, "--force-lab" in flags, "--files" in sys.argv[2:])
+            sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
         return
     out = dump(sys.argv[1], "--force-lab" in sys.argv[2:])
     json.dump(out, sys.stdout, indent=2, ensure_ascii=False, sort_keys=False)

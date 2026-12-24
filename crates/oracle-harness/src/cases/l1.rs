@@ -145,15 +145,24 @@ fn l1_01(ctx: &mut Ctx) -> R {
             .unwrap_or_default();
         let opened = st.json["active"] == true;
         let mut n = normalizer(&s);
-        observed.insert(
-            name.into(),
-            n.json(&json!({
-                "open": if opened { r.json.clone() } else { json!("<refused>") },
-                "status_active": st.json["active"],
-                "nodes": ls.json.get("count"),
-                "notification_titles": titles,
-            })),
-        );
+        let mut seen = n.json(&json!({
+            "open": if opened { r.json.clone() } else { json!("<refused>") },
+            "status_active": st.json["active"],
+            "nodes": ls.json.get("count"),
+            "notification_titles": titles,
+        }));
+        let unread = ["ifconfig-wrong-format", "defects-malformed"].contains(&name);
+        if unread && ctx.backend != crate::session::Backend::Oracle {
+            // the original leaves the table empty without a word; the port says which one, and
+            // the rest is the same (COMPATIBILITY.md)
+            let said = std::mem::replace(&mut seen["notification_titles"], json!([]));
+            ensure!(
+                said == json!(["Part of the project could not be read"]),
+                "{name}: nothing was said of the table that cannot be read: {said}"
+            );
+            seen["open"]["notifications"] = json!([]);
+        }
+        observed.insert(name.into(), seen);
         let _ = s.ctl("close --no-save");
     }
     ctx.golden("envelope-variants", &Value::Object(observed.clone()))?;

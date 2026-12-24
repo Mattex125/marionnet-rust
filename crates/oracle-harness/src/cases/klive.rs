@@ -305,13 +305,13 @@ fn lab_model(model: &Value, lab: &Path) -> Result<LabModel, Fault> {
     Ok(m)
 }
 
-/// The regular files under `dir` (relative paths), captures excluded.
+/// The files under `dir` (relative paths).
 fn files_under(dir: &Path) -> Result<Vec<String>, Fault> {
     if !dir.is_dir() {
         return Ok(vec![]);
     }
     let out = sh(&format!(
-        "cd '{}' && find . -type f ! -name '*.pcap' ! -name '*.pcapng' | sed 's|^\\./||' | sort",
+        "cd '{}' && find -L . -type f | sed 's|^\\./||' | sort",
         dir.display()
     ))?;
     Ok(out.lines().map(String::from).collect())
@@ -727,7 +727,7 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     if !lab_src.join("lab.conf").is_file() {
         return fail(format!("no lab in {}", lab_src.display()));
     }
-    let models = k1::kathara_dump(&[lab_src.display().to_string()])?;
+    let models = k1::kathara_dump(&[lab_src.display().to_string()], false)?;
     let model = &models[0];
     if model["ok"] != Value::Bool(true) {
         return fail(format!("Kathará refuses the lab: {}", model["error"]));

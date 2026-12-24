@@ -130,6 +130,26 @@ fn strings(xs: &[&str]) -> Vec<String> {
     xs.iter().map(|s| s.to_string()).collect()
 }
 
+/// The network interfaces that a Marionnet makes have its pid in their names,
+/// `<prefix><pid>-<n>`: those of the ones that are dead, which were killed.
+pub(crate) fn left_by_the_dead(prefix: &str) -> Vec<String> {
+    let owner = |name: &str| -> Option<i32> {
+        let rest = name.strip_prefix(prefix)?;
+        rest.split('-').next()?.parse().ok().filter(|p| *p > 0)
+    };
+    let is_dead = |pid: i32| {
+        let sent = unsafe { libc::kill(pid, 0) };
+        sent != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    };
+    std::fs::read_dir("/sys/class/net")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| owner(name).is_some_and(is_dead))
+        .collect()
+}
+
 /// `Glib.Markup.escape_text`.
 pub fn markup_escape(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
@@ -218,6 +238,14 @@ fn nat_up(r: &NatRequest, instance: Option<i64>) -> Result<NatBridge, GateError>
     nat_of_json(&call(&natbridge_script(), &args)?)
 }
 
+/// Remove the NAT bridges of the Marionnet that were killed, with their rules and their DHCP
+/// servers: the next one to ask for the same network would find it taken.
+pub fn purge_orphan_bridges() {
+    if !left_by_the_dead("mnbr").is_empty() {
+        let _ = call(&natbridge_script(), &strings(&["gc"]));
+    }
+}
+
 fn nat_down(instance: Option<i64>) -> Result<(), GateError> {
     let mut args = vec!["down".to_string()];
     args.extend(owner_pid_arguments());
@@ -282,6 +310,7 @@ pub fn nat_ensure(
     if let Some(b) = mine.get(&n) {
         return (Some(n), Ok(b.clone()));
     }
+    purge_orphan_bridges();
     match nat_up(r, Some(n)) {
         Ok(b) => {
             mine.insert(n, b.clone());

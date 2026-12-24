@@ -7,10 +7,15 @@
 //! them may be edited. An edit ends in the callback with the row, the column and the text;
 //! the table never changes a value by itself: the window sends the verb, and the next
 //! refresh shows what the core kept.
+//!
+//! A refresh changes the rows that are different and leaves the others where they are: the
+//! selection and the keyboard's focus stay on what the user chose. And a row never goes while
+//! it has the focus: GTK (4.14) keeps it as the window's focus until the next frame, and if the
+//! window becomes the active one before that, the program dies.
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -20,30 +25,50 @@ pub struct Row {
     pub editable: Vec<bool>,
     /// What the row is (e.g. node, port, direction), for the verbs.
     pub key: Vec<String>,
+    /// What tells the row from any other (two states of a machine have the same key).
+    pub id: String,
 }
 
 type EditFn = Box<dyn Fn(&Row, usize, String)>;
 type MenuFn = Box<dyn Fn(&Row, f64, f64)>;
+type MissedFn = Box<dyn Fn()>;
+/// The cells that show a row at this moment, with their column.
+type Shown = Rc<RefCell<Vec<(glib::WeakRef<gtk::ListItem>, usize)>>>;
 
 pub struct Table {
     pub root: gtk::ScrolledWindow,
     pub view: gtk::ColumnView,
+    /// The rows, each in an object of its own.
     store: gio::ListStore,
     selection: gtk::SingleSelection,
-    rows: Rc<RefCell<Vec<Row>>>,
+    shown: Shown,
     on_edit: Rc<RefCell<Option<EditFn>>>,
     on_menu: Rc<RefCell<Option<MenuFn>>>,
     /// A cell is being edited: a refresh is skipped (it would rebind the cell and lose the
-    /// text); the edit, once sent, reads the table again.
-    editing: Rc<std::cell::Cell<bool>>,
+    /// text), and asked for again when the cell is left.
+    editing: Rc<Cell<bool>>,
+    missed: Rc<Cell<bool>>,
+    on_missed: Rc<RefCell<Option<MissedFn>>>,
 }
 
-fn row_of(item: Option<glib::Object>, rows: &RefCell<Vec<Row>>) -> Option<Row> {
-    let i = *item?
-        .downcast::<glib::BoxedAnyObject>()
-        .ok()?
-        .borrow::<usize>();
-    rows.borrow().get(i).cloned()
+fn row_of(item: Option<glib::Object>) -> Option<Row> {
+    let boxed = item?.downcast::<glib::BoxedAnyObject>().ok()?;
+    let row = boxed.try_borrow::<Row>().ok()?.clone();
+    Some(row)
+}
+
+/// Write in a cell what its row says.
+fn fill(item: &gtk::ListItem, col: usize) {
+    let label = item.child().and_downcast::<gtk::EditableLabel>();
+    let (Some(label), Some(row)) = (label, row_of(item.item())) else {
+        return;
+    };
+    let text = row.cells.get(col).map(String::as_str).unwrap_or("");
+    if label.text() != text {
+        label.set_text(text);
+    }
+    label.set_editable(row.editable.get(col).copied().unwrap_or(false));
+    label.set_margin_start(if col == 0 { 18 * row.depth as i32 } else { 0 });
 }
 
 impl Table {
@@ -56,20 +81,22 @@ impl Table {
             .show_row_separators(true)
             .css_classes(["data-table"])
             .build();
-        let rows: Rc<RefCell<Vec<Row>>> = Rc::default();
+        let shown = Shown::default();
         let on_edit: Rc<RefCell<Option<EditFn>>> = Rc::default();
         let on_menu: Rc<RefCell<Option<MenuFn>>> = Rc::default();
-        let editing: Rc<std::cell::Cell<bool>> = Rc::default();
+        let editing: Rc<Cell<bool>> = Rc::default();
+        let missed: Rc<Cell<bool>> = Rc::default();
+        let on_missed: Rc<RefCell<Option<MissedFn>>> = Rc::default();
         for (col, title) in columns.iter().enumerate() {
             let factory = gtk::SignalListItemFactory::new();
-            let (r2, e2, m2, sel2, ed2, view2) = (
-                rows.clone(),
+            let (e2, m2, sel2, ed2, view2) = (
                 on_edit.clone(),
                 on_menu.clone(),
                 selection.clone(),
                 editing.clone(),
                 view.downgrade(),
             );
+            let (missed, on_missed) = (missed.clone(), on_missed.clone());
             factory.connect_setup(move |_, item| {
                 let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
                     return;
@@ -78,16 +105,11 @@ impl Table {
                 label.set_editable(false);
                 // a secondary click: the menu of THIS row (selected first)
                 let click = gtk::GestureClick::builder().button(3).build();
-                let (weak, rows, menu, sel, view) = (
-                    item.downgrade(),
-                    r2.clone(),
-                    m2.clone(),
-                    sel2.clone(),
-                    view2.clone(),
-                );
+                let (weak, menu, sel, view) =
+                    (item.downgrade(), m2.clone(), sel2.clone(), view2.clone());
                 click.connect_pressed(move |g, _, x, y| {
                     let Some(item) = weak.upgrade() else { return };
-                    let Some(row) = row_of(item.item(), &rows) else {
+                    let Some(row) = row_of(item.item()) else {
                         return;
                     };
                     sel.set_selected(item.position());
@@ -105,14 +127,18 @@ impl Table {
                 });
                 label.add_controller(click);
                 let weak = item.downgrade();
-                let (rows, edit, editing) = (r2.clone(), e2.clone(), ed2.clone());
+                let (edit, editing) = (e2.clone(), ed2.clone());
+                let (missed, on_missed) = (missed.clone(), on_missed.clone());
                 label.connect_editing_notify(move |l| {
                     editing.set(l.is_editing());
                     if l.is_editing() {
                         return;
                     }
+                    if let (true, Some(f)) = (missed.take(), &*on_missed.borrow()) {
+                        f();
+                    }
                     let Some(item) = weak.upgrade() else { return };
-                    let Some(row) = row_of(item.item(), &rows) else {
+                    let Some(row) = row_of(item.item()) else {
                         return;
                     };
                     let text = l.text().to_string();
@@ -125,20 +151,17 @@ impl Table {
                 });
                 item.set_child(Some(&label));
             });
-            let r3 = rows.clone();
+            let cells = shown.clone();
             factory.connect_bind(move |_, item| {
-                let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
-                    return;
-                };
-                let Some(label) = item.child().and_downcast::<gtk::EditableLabel>() else {
-                    return;
-                };
-                let Some(row) = row_of(item.item(), &r3) else {
-                    return;
-                };
-                label.set_text(row.cells.get(col).map(String::as_str).unwrap_or(""));
-                label.set_editable(row.editable.get(col).copied().unwrap_or(false));
-                label.set_margin_start(if col == 0 { 18 * row.depth as i32 } else { 0 });
+                if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+                    fill(item, col);
+                    cells.borrow_mut().push((item.downgrade(), col));
+                }
+            });
+            let cells = shown.clone();
+            factory.connect_unbind(move |_, item| {
+                let mut cells = cells.borrow_mut();
+                cells.retain(|(i, _)| i.upgrade().is_some_and(|i| i != *item));
             });
             let c = gtk::ColumnViewColumn::builder()
                 .title(*title)
@@ -158,10 +181,12 @@ impl Table {
             view,
             store,
             selection,
-            rows,
+            shown,
             on_edit,
             on_menu,
             editing,
+            missed,
+            on_missed,
         })
     }
 
@@ -173,40 +198,94 @@ impl Table {
         *self.on_menu.borrow_mut() = Some(Box::new(f));
     }
 
-    /// Show `rows`, keeping the selection on the same row (same key) when it is still there.
+    /// When a cell is left, and the table should have changed while it was being edited.
+    pub fn on_missed(&self, f: impl Fn() + 'static) {
+        *self.on_missed.borrow_mut() = Some(Box::new(f));
+    }
+
+    /// Show `rows`.
     pub fn set_rows(&self, rows: Vec<Row>) {
-        if *self.rows.borrow() == rows {
-            return; // nothing changed: the cells stay as they are
-        }
-        if self.editing.get() {
+        if self.rows() == rows {
             return;
         }
-        let selected_key = self.selected().map(|r| r.key);
-        *self.rows.borrow_mut() = rows;
-        let n = self.rows.borrow().len();
-        let items: Vec<glib::BoxedAnyObject> = (0..n).map(glib::BoxedAnyObject::new).collect();
-        self.store.splice(0, self.store.n_items(), &items);
-        if let Some(k) = selected_key {
-            if let Some(i) = self.rows.borrow().iter().position(|r| r.key == k) {
+        if self.editing.get() {
+            self.missed.set(true);
+            return;
+        }
+        let selected = self.selected().map(|r| r.id);
+        // those that are gone
+        for i in (0..self.store.n_items()).rev() {
+            let gone = row_of(self.store.item(i)).is_none_or(|o| rows.iter().all(|r| r.id != o.id));
+            if gone {
+                self.remove(i);
+            }
+        }
+        // the others in their places, and the new ones
+        let id_at = |i: u32| row_of(self.store.item(i)).map(|r| r.id);
+        for (i, row) in (0..).zip(&rows) {
+            if id_at(i).as_ref() != Some(&row.id) {
+                let moved =
+                    (i + 1..self.store.n_items()).find(|j| id_at(*j).as_ref() == Some(&row.id));
+                if let Some(j) = moved {
+                    self.remove(j);
+                }
+                self.store
+                    .insert(i, &glib::BoxedAnyObject::new(row.clone()));
+            } else if let Some(o) = self.store.item(i).and_downcast::<glib::BoxedAnyObject>() {
+                o.replace(row.clone());
+            }
+        }
+        for i in (rows.len() as u32..self.store.n_items()).rev() {
+            self.remove(i);
+        }
+        for (item, col) in &*self.shown.borrow() {
+            if let Some(item) = item.upgrade() {
+                fill(&item, *col);
+            }
+        }
+        if let Some(i) = rows.iter().position(|r| Some(&r.id) == selected.as_ref()) {
+            if self.selection.selected() != i as u32 {
                 self.selection.set_selected(i as u32);
             }
         }
     }
 
+    /// Take a row away; the keyboard's focus, if the row has it, goes to its neighbour.
+    fn remove(&self, i: u32) {
+        let root = self.view.root();
+        let focus = root.as_ref().and_then(|r| r.focus());
+        let has_it = focus.is_some_and(|f| {
+            f != self.view
+                && f.is_ancestor(&self.view)
+                && self.shown.borrow().iter().any(|(item, _)| {
+                    let item = item.upgrade().filter(|item| item.position() == i);
+                    let cell = item.and_then(|item| item.child());
+                    cell.is_some_and(|c| c == f || c.is_ancestor(&f) || f.is_ancestor(&c))
+                })
+        });
+        if let (true, Some(root)) = (has_it, root) {
+            root.set_focus(None::<&gtk::Widget>);
+        }
+        self.store.remove(i);
+        let left = self.store.n_items();
+        if has_it && left > 0 {
+            let to = i.min(left - 1);
+            self.view
+                .scroll_to(to, None, gtk::ListScrollFlags::FOCUS, None);
+        }
+    }
+
     pub fn rows(&self) -> Vec<Row> {
-        self.rows.borrow().clone()
+        let items = 0..self.store.n_items();
+        items.filter_map(|i| row_of(self.store.item(i))).collect()
     }
 
     pub fn selected(&self) -> Option<Row> {
-        let i = self.selection.selected();
-        if i == gtk::INVALID_LIST_POSITION {
-            return None;
-        }
-        self.rows.borrow().get(i as usize).cloned()
+        row_of(self.selection.selected_item())
     }
 
     pub fn select_key(&self, key: &[String]) {
-        if let Some(i) = self.rows.borrow().iter().position(|r| r.key == key) {
+        if let Some(i) = self.rows().iter().position(|r| r.key == key) {
             self.selection.set_selected(i as u32);
         }
     }

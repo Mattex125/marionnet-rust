@@ -243,6 +243,14 @@ pub fn run(args: Vec<String>) -> i32 {
             .expect("a thread for the control socket");
     }
     let app = application(CoreLink::new(server), cli.project, |_| {});
+    // as the button that closes the window: what is not saved is asked about
+    serve::on_ending_signals(|_| {
+        glib::MainContext::default().invoke(|| {
+            if let Some(app) = gio::Application::default() {
+                app.activate_action("quit", None);
+            }
+        });
+    });
     // GTK must not see our options
     let code = app.run_with_args(&["marionnet"]);
     serve::at_exit();
@@ -528,22 +536,29 @@ pub fn preferences_dialog(ui: &Rc<Ui>) -> adw::PreferencesDialog {
         .tooltip_text("Choose where the next project is unpacked")
         .css_classes(["flat"])
         .build();
-    let (w, row) = (ui.window.clone(), tmp.clone());
+    let (weak, row) = (Rc::downgrade(ui), tmp.clone());
     choose.connect_clicked(move |_| {
-        let (w, row) = (w.clone(), row.clone());
+        let (Some(ui), row) = (weak.upgrade(), row.clone()) else {
+            return;
+        };
         glib::spawn_future_local(async move {
             let d = gtk::FileDialog::builder()
                 .title("Temporary Working Directory")
                 .modal(true)
                 .build();
             if let Some(p) = d
-                .select_folder_future(Some(&w))
+                .select_folder_future(Some(&ui.window))
                 .await
                 .ok()
                 .and_then(|f| f.path())
             {
-                row.set_subtitle(&p.display().to_string());
-                api::set_temporary_directory(Some(p));
+                match marionnet_core::model::why_not_temporary(&p) {
+                    Some(why) => ui.toast(&format!("{} is not used: {why}", p.display())),
+                    None => {
+                        row.set_subtitle(&p.display().to_string());
+                        api::set_temporary_directory(Some(p));
+                    }
+                }
             }
         });
     });
@@ -551,21 +566,20 @@ pub fn preferences_dialog(ui: &Rc<Ui>) -> adw::PreferencesDialog {
     general.add(&tmp);
     page.add(&general);
 
-    let exam = adw::PreferencesGroup::builder()
-        .title("Exam")
-        .description(if opts.exam {
-            "The session runs in exam mode."
-        } else {
-            "Effective when the session runs in exam mode (--exam)."
-        })
-        .build();
-    let forbid = adw::SwitchRow::builder()
-        .title("Forbid removing components which have run")
-        .active(!opts.exam_allow_delete)
-        .build();
-    forbid.connect_active_notify(|r| api::set_exam_forbids_deletion(r.is_active()));
-    exam.add(&forbid);
-    page.add(&exam);
+    if opts.exam {
+        // a witness, not a command: the lock is lifted by who starts the session, not by who
+        // sits the exam
+        let exam = adw::PreferencesGroup::builder().title("Exam").build();
+        exam.add(
+            &adw::SwitchRow::builder()
+                .title("Forbid removing components which have run")
+                .subtitle("Chosen when Marionnet starts (--exam-allow-delete)")
+                .active(!opts.exam_allow_delete)
+                .sensitive(false)
+                .build(),
+        );
+        page.add(&exam);
+    }
 
     let d = adw::PreferencesDialog::new();
     d.set_title("Preferences");

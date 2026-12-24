@@ -20,7 +20,7 @@ pub mod draw;
 pub mod model;
 
 use crate::scene::Scene;
-use draw::{Overlay, Palette};
+use draw::{Overlay, Palette, Says};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use marionnet_core::layout::View;
@@ -55,6 +55,7 @@ enum Drag {
     },
     Wire {
         from: String,
+        start: (f64, f64),
         to: (f64, f64),
     },
 }
@@ -360,6 +361,18 @@ impl Canvas {
         }
     }
 
+    /// The cable at a world point: the one whose label is read there, else the nearest line.
+    fn cable_at(&self, w: (f64, f64)) -> Option<String> {
+        let m = self.model.borrow();
+        let labels = draw::measuring().map(|cr| draw::cable_labels(&cr, &m, &self.palette()));
+        let labels = labels.unwrap_or_default();
+        let read = |t: &&draw::Tag| t.says != Says::Addresses && t.has(w);
+        match labels.iter().rev().find(read) {
+            Some(t) => Some(t.cable.clone()),
+            None => m.cable_at(w, 6.0).map(String::from),
+        }
+    }
+
     /// Redraw, and report the view once it has not changed for a moment.
     fn view_changed(self: &Canvas) {
         self.area.queue_draw();
@@ -379,19 +392,19 @@ impl Canvas {
 
     fn install(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.area.set_draw_func(move |_, cr, w, h| {
+        self.area.set_draw_func(move |area, cr, w, h| {
             if let Some(c) = weak.upgrade() {
                 let p = c.palette();
-                draw::draw(
-                    cr,
-                    &c.model.borrow(),
-                    &p,
-                    &c.overlay.borrow(),
-                    f64::from(w),
-                    f64::from(h),
-                );
+                let (w, h) = (f64::from(w), f64::from(h));
+                draw::draw(cr, &c.model.borrow(), &p, &c.overlay.borrow(), w, h);
+                if area.has_visible_focus() {
+                    draw::focus_ring(cr, &p, w, h);
+                }
             }
         });
+        // (the keyboard's focus comes and goes)
+        self.area
+            .connect_state_flags_changed(|area, _| area.queue_draw());
         let weak = Rc::downgrade(self);
         self.area.connect_resize(move |_, _, _| {
             if let Some(c) = weak.upgrade() {
@@ -553,15 +566,13 @@ impl Canvas {
         menu.connect_pressed(move |_, _, x, y| {
             let Some(c) = weak.upgrade() else { return };
             let w = c.model.borrow().to_world((x, y));
-            let target = {
-                let m = c.model.borrow();
-                if let Some(n) = m.node_at(w) {
-                    Target::Node(n.to_string())
-                } else if let Some(k) = m.cable_at(w, 6.0) {
-                    Target::Cable(k.to_string())
-                } else {
-                    Target::Background(w)
-                }
+            let node = c.model.borrow().node_at(w).map(String::from);
+            let target = if let Some(n) = node {
+                Target::Node(n)
+            } else if let Some(k) = c.cable_at(w) {
+                Target::Cable(k)
+            } else {
+                Target::Background(w)
             };
             match &target {
                 Target::Node(n) => {
@@ -602,15 +613,14 @@ impl Canvas {
         let hit = self.model.borrow().node_at(w).map(String::from);
         if self.wire_mode.get() {
             if let Some(from) = hit {
-                *self.drag.borrow_mut() = Drag::Wire { from, to: w };
+                let (start, to) = (w, w);
+                *self.drag.borrow_mut() = Drag::Wire { from, start, to };
             }
             return;
         }
-        let cable = if hit.is_none() {
-            let m = self.model.borrow();
-            m.cable_at(w, 6.0).map(String::from)
-        } else {
-            None
+        let cable = match hit {
+            None => self.cable_at(w),
+            Some(_) => None,
         };
         if let Some(c) = cable {
             self.select_cable(Some(&c));
@@ -685,11 +695,10 @@ impl Canvas {
                 self.model.borrow_mut().selection = base.union(&inside).cloned().collect();
                 self.overlay.borrow_mut().rubber = Some((*start, end));
             }
-            Drag::Wire { from, to } => {
-                let start = self.model.borrow().node(from).map(|n| n.pos).unwrap_or(*to);
-                let begin = self.model.borrow().to_screen(start);
-                *to = self.model.borrow().to_world((begin.0 + dx, begin.1 + dy));
-                self.overlay.borrow_mut().wire = Some((start, *to));
+            Drag::Wire { from, start, to } => {
+                *to = (start.0 + dx / zoom, start.1 + dy / zoom);
+                let centre = self.model.borrow().node(from).map(|n| n.pos);
+                self.overlay.borrow_mut().wire = Some((centre.unwrap_or(*start), *to));
             }
             Drag::Pan { start } => {
                 self.model.borrow_mut().pan = (start.0 + dx, start.1 + dy);
@@ -710,7 +719,7 @@ impl Canvas {
             o.wire = None;
         }
         match d {
-            Drag::Wire { from, to } => {
+            Drag::Wire { from, to, .. } => {
                 let target = self.model.borrow().node_at(to).map(String::from);
                 if let Some(b) = target.filter(|b| *b != from) {
                     let at = self.model.borrow().to_screen(to);
@@ -737,8 +746,8 @@ impl Canvas {
                     .cables
                     .iter()
                     .find(|x| x.name == c)
-                    .and_then(|x| m.cable_ends(x))
-                    .map(|(a, b)| m.to_screen(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)))
+                    .and_then(|x| m.cable_path(x))
+                    .map(|p| m.to_screen(p.middle(0.0)))
                     .unwrap_or((w / 2.0, h / 2.0));
                 (Target::Cable(c), at)
             } else if let Some(n) = m.selection.iter().next().and_then(|n| m.node(n)) {

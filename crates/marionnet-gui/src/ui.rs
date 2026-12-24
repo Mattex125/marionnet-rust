@@ -21,6 +21,7 @@ use crate::link::CoreLink;
 use crate::scene::Scene;
 use adw::prelude::*;
 use gtk::{gio, glib};
+use marionnet_core::control::{Reply, Server};
 use marionnet_core::events::Event;
 use marionnet_core::project::Notification;
 use serde_json::Value;
@@ -73,6 +74,7 @@ fn text_dialog(heading: Option<&str>, markup: &str) -> adw::AlertDialog {
     let d = adw::AlertDialog::new(heading, None);
     d.set_extra_child(Some(&sw));
     d.add_responses(&[("ok", "OK")]);
+    d.set_default_response(Some("ok"));
     d
 }
 
@@ -107,6 +109,11 @@ pub struct Ui {
     answer: RefCell<Option<String>>,
     /// The actions that need an open project.
     project_actions: RefCell<Vec<gio::SimpleAction>>,
+    /// It is quitting, or asking whether to.
+    leaving: Cell<bool>,
+    /// What keeps the desktop from ending the user's session without a word, while there is
+    /// something to save.
+    unsaved: Cell<u32>,
 }
 
 /// Every button that shows only an icon gets its tooltip as accessible name (a screen reader
@@ -290,8 +297,13 @@ fn canvas_toolbar() -> gtk::Box {
     bar
 }
 
-const EXAM_BANNER: &str =
-    "Exam mode: powering off, and removing components which have run, are disabled";
+fn exam_banner(delete_allowed: bool) -> &'static str {
+    if delete_allowed {
+        "Exam mode: powering off is disabled"
+    } else {
+        "Exam mode: powering off, and removing components which have run, are disabled"
+    }
+}
 
 fn status_page(icon: &str, title: &str, description: &str) -> adw::StatusPage {
     adw::StatusPage::builder()
@@ -423,8 +435,9 @@ impl Ui {
                 .build(),
         ));
 
-        let banner = adw::Banner::new(EXAM_BANNER);
-        banner.set_revealed(marionnet_core::config::options().exam);
+        let options = marionnet_core::config::options();
+        let banner = adw::Banner::new(exam_banner(options.delete_allowed()));
+        banner.set_revealed(options.exam);
 
         // no guest image: nothing but switches, hubs and cables can start
         let no_images = adw::Banner::builder()
@@ -509,6 +522,8 @@ impl Ui {
             refresh_again: Cell::new(false),
             answer: RefCell::default(),
             project_actions: RefCell::default(),
+            leaving: Cell::new(false),
+            unsaved: Cell::new(0),
         });
         ui.install_actions();
         ui.install_canvas();
@@ -615,11 +630,6 @@ impl Ui {
                     );
                 }
             }
-            Event::NodeState { name, .. } if self.inspector.target().as_deref() == Some(&name) => {
-                // its actions and its state line follow (not its editors)
-                self.refresh_inspector_state();
-                self.schedule_refresh();
-            }
             _ => self.schedule_refresh(),
         }
     }
@@ -642,6 +652,16 @@ impl Ui {
                 (Some(f), true, true) => f.display().to_string(),
                 _ => "No project".into(),
             });
+        let to_save = p.active && !p.saved;
+        if to_save && self.unsaved.get() == 0 {
+            self.unsaved.set(self.app.inhibit(
+                Some(&self.window),
+                gtk::ApplicationInhibitFlags::LOGOUT,
+                Some("The project has unsaved changes"),
+            ));
+        } else if !to_save && self.unsaved.get() != 0 {
+            self.app.uninhibit(self.unsaved.take());
+        }
         self.topology
             .set_visible_child_name(if p.active { "project" } else { "empty" });
         for a in self.project_actions.borrow().iter() {
@@ -659,7 +679,6 @@ impl Ui {
         *self.project.borrow_mut() = p;
     }
 
-    /// Refetch what is shown, at most once per main-loop turn (events come in bursts).
     /// Show a view: `topology`, `interfaces`, `defects`, `snapshots`, `documents`.
     pub fn show_view(&self, name: &str) {
         self.views.set_visible_child_name(name);
@@ -690,6 +709,7 @@ impl Ui {
                 if ui.table_shown() {
                     ui.load_tables().await;
                 }
+                ui.read_inspected().await;
                 if !ui.refresh_again.get() {
                     break;
                 }
@@ -1130,12 +1150,12 @@ impl Ui {
         matches!(self.ask(d).await.as_str(), "ok" | "save" | "discard")
     }
 
-    /// What to do with unsaved changes before leaving the project: `Some(" --save")`,
-    /// `Some(" --no-save")`, `Some("")` (nothing to save), `None` (cancelled).
-    async fn leave_policy(&self) -> Option<&'static str> {
+    /// What to do with unsaved changes before leaving the project: `Some(Some(true))` to save
+    /// them, `Some(Some(false))` to lose them, `Some(None)` (there are none), `None` (cancelled).
+    async fn leave_policy(&self) -> Option<Option<bool>> {
         let p = self.project();
         if !p.active || p.saved {
-            return Some("");
+            return Some(None);
         }
         let d = adw::AlertDialog::new(
             Some("Save changes?"),
@@ -1151,8 +1171,8 @@ impl Ui {
         d.set_default_response(Some("save"));
         d.set_close_response("cancel");
         match self.ask(d).await.as_str() {
-            "save" => Some(" --save"),
-            "discard" => Some(" --no-save"),
+            "save" => Some(Some(true)),
+            "discard" => Some(Some(false)),
             _ => None,
         }
     }
@@ -1202,21 +1222,18 @@ impl Ui {
         let Some(policy) = self.leave_policy().await else {
             return;
         };
-        let r = self
-            .link
-            .request(format!("new {}{policy}", path.display()))
-            .await;
-        self.report(&r);
+        let p = path.to_path_buf();
+        self.report(&self.project_call(move |s| s.new_project(&p, policy)).await);
     }
 
     /// Close the current project before leaving it. The window's view of the project may be
     /// a moment behind the core (a script may just have closed it): a `close` refused because
     /// no project is open any more is what was wanted. `false`: the close was refused.
-    async fn close_current(&self, policy: &str) -> bool {
+    async fn close_current(&self, policy: Option<bool>) -> bool {
         if !self.project().active {
             return true;
         }
-        let r = self.link.request(format!("close{policy}")).await;
+        let r = self.project_call(move |s| s.close(policy)).await;
         r["ok"] == true || r["error"] == "no_active_project" || self.report(&r)
     }
 
@@ -1227,8 +1244,24 @@ impl Ui {
         if !self.close_current(policy).await {
             return;
         }
-        let r = self.link.request(format!("open {}", path.display())).await;
-        self.report(&r);
+        let p = path.to_path_buf();
+        let opened = move |s: &Server| {
+            let r = s.open(&p);
+            // of a file that could not be unpacked the core keeps the name: nothing to show
+            let mut st = s.lock();
+            if st.active() && !st.loaded() {
+                st.close();
+            }
+            r
+        };
+        self.report(&self.project_call(opened).await);
+    }
+
+    /// An operation on the project, as the verb of its name; the paths go as they are.
+    async fn project_call(&self, f: impl FnOnce(&Server) -> Reply + Send + 'static) -> Value {
+        let gone = || serde_json::json!({"ok": false, "detail": "the core is gone"});
+        let r = self.link.with_server(move |s| f(s).to_value()).await;
+        r.unwrap_or_else(gone)
     }
 
     /// File → Import Kathará Lab: the lab (a folder or a .zip), the project to make of it, then
@@ -1303,6 +1336,7 @@ impl Ui {
             Some(Err(e)) => {
                 let d = adw::AlertDialog::new(Some("The lab was not imported"), Some(&e));
                 d.add_responses(&[("ok", "OK")]);
+                d.set_default_response(Some("ok"));
                 let _ = self.ask(d).await;
             }
             None => self.toast("the core is gone"),
@@ -1310,22 +1344,15 @@ impl Ui {
     }
 
     pub async fn save_as(&self, path: &Path) {
-        let r = self
-            .link
-            .request(format!("save-as {}", path.display()))
-            .await;
-        if self.report(&r) {
+        let p = path.to_path_buf();
+        if self.report(&self.project_call(move |s| s.save_as(&p)).await) {
             self.toast("Project saved");
         }
     }
 
     pub async fn copy_to(&self, path: &Path) {
         let p = path.to_path_buf();
-        let r = self
-            .link
-            .with_server(move |s| s.copy_to(&p).to_value())
-            .await;
-        if r.is_some_and(|r| self.report(&r)) {
+        if self.report(&self.project_call(move |s| s.copy_to(&p)).await) {
             self.toast(&format!("Project copied to {}", path.display()));
         }
     }
@@ -1334,18 +1361,27 @@ impl Ui {
         let Some(policy) = self.leave_policy().await else {
             return;
         };
-        let r = self.link.request(format!("close{policy}")).await;
-        self.report(&r);
+        self.report(&self.project_call(move |s| s.close(policy)).await);
     }
 
     /// Leave: the project is closed (saved or not, as the user says; its components are
     /// powered off), what the close did not give back is released, and the application ends.
-    /// `false`: the user cancelled, or the close was refused (the application goes on).
+    /// `false`: the user cancelled, or the close was refused (the application goes on), or the
+    /// question is there already.
     pub async fn quit(&self) -> bool {
+        if self.leaving.replace(true) {
+            return false;
+        }
+        let left = self.close_and_quit().await;
+        self.leaving.set(left);
+        left
+    }
+
+    async fn close_and_quit(&self) -> bool {
         let Some(policy) = self.leave_policy().await else {
             return false;
         };
-        if policy == " --no-save" {
+        if policy == Some(false) {
             // nothing will be kept: no wait for a clean shutdown
             let _ = self.link.request("poweroff-all").await;
         }

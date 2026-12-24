@@ -106,7 +106,7 @@ fn state() -> State {
 fn valid_mar(dir: &Path) -> PathBuf {
     let p = dir.join("valid.mar");
     let mut st = state();
-    st.new_project(&p);
+    st.new_project(&p).unwrap();
     st.net.new_node(Kind::Switch, "s1", None).unwrap();
     st.net.new_node(Kind::Hub, "h1", None).unwrap();
     st.net
@@ -792,7 +792,7 @@ fn the_typed_operations_take_weird_names_and_numbers() {
             move || {
                 let mut st = state();
                 let dir = fresh_dir("api");
-                st.new_project(&dir.join("api.mar"));
+                st.new_project(&dir.join("api.mar")).unwrap();
                 st.net
                     .new_node(Kind::Switch, "s1", None)
                     .map_err(|e| format!("{e:?}"))?;
@@ -821,7 +821,7 @@ fn the_typed_operations_take_weird_names_and_numbers() {
         let mut st = state();
         let dir = fresh_dir("api-numbers");
         let p = dir.join("n.mar");
-        st.new_project(&p);
+        st.new_project(&p).unwrap();
         st.net
             .new_node(Kind::Switch, "s1", None)
             .map_err(|e| format!("{e:?}"))?;

@@ -76,89 +76,21 @@ fn connect_job(s: &Server, a: &str, pa: Option<String>, b: &str, pb: Option<Stri
     s.dispatch(&line).0.to_value()
 }
 
-/// Rename a component (`rename`), or a cable as the oracle's GUI does: the cable is
-/// destroyed and made again with the new name, the same ends, kind and label
-/// (`cable.ml`, `Update.reaction`); the channel refuses to rename a cable in place.
+/// Rename a component (`rename`), or a cable, which the channel refuses to rename.
 pub(super) fn rename_job(s: &Server, old: &str, new: &str) -> Value {
-    match cable_of(s, old) {
-        Some(c) => {
-            let kind = c.crossover;
-            remake_cable(s, old, new, c, kind)
-        }
-        None => s.set_field(old, "name", new).to_value(),
+    let cable = kind_of_cable(s, old);
+    match cable {
+        Some(crossover) => s.remake_cable(old, new, crossover),
+        None => s.set_field(old, "name", new),
     }
+    .to_value()
 }
 
-/// Make a cable again with the other kind (straight or crossover): the same name, ends and
-/// label (the oracle's cable dialog does the same, `cable.ml`, `Update.reaction`).
-pub(super) fn recable_job(s: &Server, name: &str, crossover: bool) -> Value {
-    match cable_of(s, name) {
-        Some(c) if c.crossover == crossover => serde_json::json!({"ok": true}),
-        Some(c) => remake_cable(s, name, name, c, crossover),
-        None => serde_json::json!({"ok": false, "detail": format!("no cable named {name}")}),
-    }
-}
-
-/// What makes a cable again.
-struct CableSpec {
-    left: (String, String),
-    right: (String, String),
-    crossover: bool,
-    label: String,
-}
-
-fn cable_of(s: &Server, name: &str) -> Option<CableSpec> {
-    s.lock()
-        .net
-        .cables
-        .iter()
-        .find(|c| c.name == name)
-        .map(|c| CableSpec {
-            left: c.left.clone(),
-            right: c.right.clone(),
-            crossover: c.crossover,
-            label: c.label.clone(),
-        })
-}
-
-/// Destroy cable `old` and make it again as `new`, of kind `crossover`, with the same ends
-/// and label. What `connect` would refuse is checked before the cable is destroyed, and if
-/// the new cable is refused all the same, the old one is made again: a refused edit never
-/// loses a cable.
-fn remake_cable(s: &Server, old: &str, new: &str, c: CableSpec, crossover: bool) -> Value {
-    if new != old {
-        if !marionnet_core::ocaml::identifierp(new, false) {
-            return serde_json::json!({"ok": false, "detail": format!("\"{new}\" is not a well-formed name: admissible characters are letters, digits and underscores")});
-        }
-        if s.lock().net.name_exists(new) {
-            return serde_json::json!({"ok": false, "detail": format!("the name \"{new}\" is already used in this network")});
-        }
-    }
-    let (r, _) = s.dispatch(&format!("del {old}"));
-    if !r.is_ok() {
-        return r.to_value();
-    }
-    let make = |name: &str, cross: bool| -> Value {
-        let line = format!(
-            "connect {name} {}:{} {}:{}{}",
-            c.left.0,
-            c.left.1,
-            c.right.0,
-            c.right.1,
-            if cross { " --crossover" } else { "" }
-        );
-        let r = s.dispatch(&line).0.to_value();
-        if r["ok"] == true && !c.label.is_empty() {
-            return s.set_field(name, "label", &c.label).to_value();
-        }
-        r
-    };
-    let r = make(new, crossover);
-    if r["ok"] != true {
-        // put the cable back as it was
-        let _ = make(old, c.crossover);
-    }
-    r
+/// Is this cable a crossover one? (`None`: there is no such cable.)
+fn kind_of_cable(s: &Server, name: &str) -> Option<bool> {
+    let g = s.lock();
+    let i = g.net.cable_index(name)?;
+    Some(g.net.cables[i].crossover)
 }
 
 /// The glyph of a kind, for the dock.
@@ -251,10 +183,12 @@ pub fn dock() -> (gtk::ScrolledWindow, gtk::Box) {
         .visible(false)
         .build();
     col.append(&templates);
+    // (the names of the templates take the room there is, and would ask for it here too)
     let scrolled = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(&col)
         .width_request(180)
+        .hexpand(false)
         .build();
     (scrolled, templates)
 }
@@ -496,6 +430,7 @@ impl Ui {
         d.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
         d.set_default_response(Some("rename"));
         d.set_close_response("cancel");
+        d.set_focus(Some(&entry));
         let preset = self.answer.borrow().clone();
         let answer = match preset {
             Some(a) => a,
@@ -537,23 +472,24 @@ impl Ui {
         if names.is_empty() {
             return;
         }
-        let what = if names.len() == 1 {
-            names[0].clone()
-        } else {
-            let cables = names
-                .iter()
-                .filter(|n| m.cables.iter().any(|c| &c.name == *n))
-                .count();
-            match (names.len() - cables, cables) {
-                (n, 0) => format!("these {n} components"),
-                (0, k) => format!("these {k} cables"),
-                (n, k) => format!("these {n} components and {k} cables"),
-            }
+        let is_cable = |n: &&String| m.cables.iter().any(|c| &c.name == *n);
+        let cables = names.iter().filter(is_cable).count();
+        let components = names.len() - cables;
+        let what = match (components, cables) {
+            _ if names.len() == 1 => names[0].clone(),
+            (n, 0) => format!("these {n} components"),
+            (0, k) => format!("these {k} cables"),
+            (n, k) => format!("these {n} components and {k} cables"),
+        };
+        let too = match components {
+            0 => "",
+            1 => "Its cables are deleted too. ",
+            _ => "Their cables are deleted too. ",
         };
         if self
             .confirm(
                 &format!("Delete {what}?"),
-                "Their cables are deleted too. This cannot be undone.",
+                &format!("{too}This cannot be undone."),
                 "Delete",
             )
             .await
@@ -587,7 +523,7 @@ impl Ui {
                 menu.append_section(Some("Add"), &add);
             }
         }
-        self.popup_menu(&menu, at);
+        super::sim::popup_menu(self.canvas.area.upcast_ref(), &menu, at);
     }
 }
 

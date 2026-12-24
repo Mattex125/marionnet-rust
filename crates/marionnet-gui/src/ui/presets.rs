@@ -17,13 +17,16 @@ use serde_json::{json, Value};
 use std::rc::Rc;
 
 /// A new component made from a template: `add` (the oracle's name suggestion, the position),
-/// then the template's settings, in one job.
-fn add_from_job(s: &Server, t: &Template, at: (f64, f64)) -> (Value, String) {
+/// then the template's settings, in one job: the reply, the name, and what of the template
+/// was refused.
+fn add_from_job(s: &Server, t: &Template, at: (f64, f64)) -> (Value, String, Vec<String>) {
     let (r, name) = super::edit::add_job(s, &t.kind, at);
-    if r["ok"] != true {
-        return (r, name);
-    }
-    (templates::apply(s, t, &name), name)
+    let refused = if r["ok"] == true {
+        templates::apply(s, t, &name)
+    } else {
+        vec![]
+    };
+    (r, name, refused)
 }
 
 impl Ui {
@@ -150,6 +153,7 @@ impl Ui {
         d.add_responses(&[("cancel", "Cancel"), ("save", "Save")]);
         d.set_default_response(Some("save"));
         d.set_close_response("cancel");
+        d.set_focus(Some(&entry));
         let preset = self.answer.borrow().clone();
         let answer = match preset {
             Some(a) => a,
@@ -178,14 +182,18 @@ impl Ui {
             self.toast(&format!("No template named {name}"));
             return;
         };
-        let r = self
+        let (r, node, refused) = self
             .link
             .with_server(move |s| add_from_job(s, &t, at))
             .await
-            .unwrap_or_else(|| (json!({"ok": false}), String::new()));
-        if self.report(&r.0) {
-            self.canvas.expect_rename(&r.1, &r.1, true);
-            self.canvas.select(&[r.1.as_str()]);
+            .unwrap_or_else(|| (json!({"ok": false}), String::new(), vec![]));
+        if self.report(&r) {
+            self.canvas.expect_rename(&node, &node, true);
+            self.canvas.select(&[node.as_str()]);
+        }
+        if !refused.is_empty() {
+            let why = refused.join("; ");
+            self.toast(&format!("{node} is not all that the template says: {why}"));
         }
     }
 }
