@@ -153,6 +153,7 @@ impl Installer {
             .spawn()?;
         let (mut out, mut err) = (child.stdout.take(), child.stderr.take());
         let mut said = vec![];
+        let mut last = b'\n';
         let mut words = [0; 4096];
         while out.is_some() || err.is_some() {
             let wait = |fd: Option<RawFd>| libc::pollfd {
@@ -175,6 +176,7 @@ impl Installer {
             if let Some(pipe) = out.as_mut().filter(|_| fds[0].revents != 0) {
                 match pipe.read(&mut words) {
                     Ok(n) if n > 0 => {
+                        last = words[n - 1];
                         said.extend(&words[..n]);
                         let mut ours = std::io::stdout();
                         let _ = ours.write_all(&words[..n]).and_then(|()| ours.flush());
@@ -183,10 +185,17 @@ impl Installer {
                 }
             } else if let Some(pipe) = err.as_mut() {
                 match pipe.read(&mut words) {
-                    Ok(n) if n > 0 => drop(std::io::stderr().write_all(&words[..n])),
+                    Ok(n) if n > 0 => {
+                        last = words[n - 1];
+                        let _ = std::io::stderr().write_all(&words[..n]);
+                    }
                     _ => err = None,
                 }
             }
+        }
+        // interrupted in the middle of a line: what follows begins its own
+        if last != b'\n' {
+            let _ = writeln!(std::io::stdout());
         }
         let said = String::from_utf8_lossy(&said).into_owned();
         Ok((child.wait()?, said))

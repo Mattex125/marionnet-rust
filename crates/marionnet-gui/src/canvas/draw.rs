@@ -121,12 +121,13 @@ pub fn kind_color(k: Kind) -> Rgb {
     }
 }
 
-fn state_color(p: &Palette, s: DevState) -> Rgb {
+/// The colour of a component that runs, or is suspended. (One that is off may be `Off` or
+/// `NoDevice`: it is all the same to the user, who has just stopped them all.)
+fn state_color(p: &Palette, s: DevState) -> Option<Rgb> {
     match s {
-        DevState::On => p.on,
-        DevState::Sleeping => p.sleeping,
-        DevState::Off => p.off,
-        DevState::NoDevice => p.dim,
+        DevState::On => Some(p.on),
+        DevState::Sleeping => Some(p.sleeping),
+        DevState::Off | DevState::NoDevice => None,
     }
 }
 
@@ -573,26 +574,23 @@ fn draw_node(cr: &cairo::Context, p: &Palette, n: &VNode, selected: bool) {
     set(cr, if selected { p.accent } else { p.border });
     cr.set_line_width(if selected { 2.4 } else { 1.2 });
     cr.stroke().ok();
-    // the glyph, dimmed while there is no device
+    // the glyph, dimmed while it is off
     cr.save().ok();
     cr.translate(x, y);
     let k = kind_color(n.kind);
-    if n.state == DevState::NoDevice || n.state == DevState::Off {
-        set_a(cr, k, 0.85);
-    } else {
-        set(cr, k);
-    }
+    let state = state_color(p, n.state);
+    set_a(cr, k, if state.is_some() { 1.0 } else { 0.85 });
     glyph(cr, n.kind, Some(p.card));
     cr.restore().ok();
-    // the state
+    // the state: a light, or the place of one
     let s = (x + HALF - 7.0, y - HALF + 7.0);
-    set(cr, state_color(p, n.state));
+    set(cr, state.unwrap_or(p.dim));
     cr.arc(s.0, s.1, 4.2, 0.0, 2.0 * std::f64::consts::PI);
-    if n.state == DevState::NoDevice {
+    if state.is_some() {
+        cr.fill().ok();
+    } else {
         cr.set_line_width(1.4);
         cr.stroke().ok();
-    } else {
-        cr.fill().ok();
     }
     text_at(cr, p, &n.name, (x, y + HALF + 14.0), (11.0, true), p.text);
     if !n.label.is_empty() {
@@ -721,5 +719,46 @@ pub fn export(m: &Model, p: &Palette, path: &std::path::Path, svg: bool) -> Resu
         drop(cr);
         let mut f = std::fs::File::create(path).map_err(|e| e.to_string())?;
         surface.write_to_png(&mut f).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Scene, SceneNode};
+    use marionnet_core::layout::Layout;
+
+    /// After "Stop All" a switch is off as a machine is: whether its device was kept is not
+    /// for the user to know.
+    #[test]
+    fn a_component_that_is_off_looks_the_same_whatever_it_did() {
+        let d = tempfile::tempdir().unwrap();
+        let look = |state, ever_started| {
+            let mut m = Model::default();
+            let s1 = SceneNode {
+                name: "S1".into(),
+                kind: Kind::Switch,
+                state,
+                ever_started,
+                label: String::new(),
+                ports: vec!["port1".into()],
+            };
+            let mut place = Layout::default();
+            place.set_position("S1", 0.0, 0.0);
+            let scene = Scene {
+                active: true,
+                nodes: vec![s1],
+                layout: Some(place),
+                ..Scene::default()
+            };
+            m.apply(&scene, true);
+            let file = d.path().join("s1.png");
+            export(&m, &Palette::light(), &file, false).unwrap();
+            std::fs::read(file).unwrap()
+        };
+        let off = look(DevState::NoDevice, false);
+        assert!(off == look(DevState::Off, true));
+        let (on, sleeping) = (look(DevState::On, true), look(DevState::Sleeping, true));
+        assert!(off != on && off != sleeping && on != sleeping);
     }
 }

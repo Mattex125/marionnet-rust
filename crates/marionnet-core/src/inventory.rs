@@ -11,9 +11,10 @@
 //!
 //! Kernels are listed from the newest to the oldest: the first one a filesystem supports is
 //! what a new component gets, and an old kernel does not boot on a recent computer. The
-//! epithets of the filesystems are in lexicographic order; the default one is `default` when
-//! it exists, the first one otherwise. A filesystem that supports no installed kernel is not
-//! offered at all.
+//! epithets of the filesystems are in lexicographic order. The default one is what
+//! `MARIONNET_MACHINE_FILESYSTEM` and `MARIONNET_ROUTER_FILESYSTEM` name, else `default`, else
+//! the first one; of containers, the first of Kathará's before those that the user added. A
+//! filesystem that supports no installed kernel is not offered at all.
 
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -44,6 +45,8 @@ pub struct Installations {
     /// "machine-" or "router-".
     pub prefix: String,
     pub filesystems: Vec<Filesystem>,
+    /// Those that are there without a kernel they are for: nothing can start them.
+    pub without_kernel: Vec<PathBuf>,
     /// Newest first.
     pub kernels: Vec<String>,
     pub default_filesystem: Option<String>,
@@ -300,7 +303,7 @@ fn installations(
     newest_first(&mut kernels);
     let containers = kernel_files.contains_key(crate::container::KERNEL);
     let files = files_of(dirs, prefix);
-    let mut filesystems = vec![];
+    let (mut filesystems, mut without_kernel) = (vec![], vec![]);
     for (epithet, path) in &files {
         let beside = |suffix: &str| {
             let mut p = path.clone().into_os_string();
@@ -318,6 +321,7 @@ fn installations(
         }
         .unwrap_or_else(|| kernels.iter().map(|k| (k.clone(), None)).collect());
         if kernel_params.is_empty() {
+            without_kernel.push(path.clone());
             continue;
         }
         // its own variants, then those of the other names of the same file
@@ -360,6 +364,7 @@ fn installations(
     Installations {
         prefix: prefix.to_string(),
         filesystems,
+        without_kernel,
         kernels,
         default_filesystem,
         kernel_files: kernel_files.clone(),

@@ -891,7 +891,7 @@ pub fn source(src: &Path, scratch: &Path, force_lab: bool) -> Result<Source, Str
     let is_zip = src
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-    if !is_zip {
+    if !is_zip || !src.is_file() {
         return Err(format!(
             "{} is neither a lab's folder nor a .zip of one",
             src.display()
@@ -1166,6 +1166,24 @@ mod tests {
         let script = |m: &str| &p.scripts.iter().find(|(n, _)| n == m).unwrap().1;
         assert!(script("pc1").contains("net.ipv6.conf.eth0.forwarding=1"));
         assert!(script("pc2").contains("net.ipv6.conf.eth0.disable_ipv6=1"));
+    }
+
+    /// What is not a file is not waited for: a pipe has something to say only when somebody
+    /// writes in it.
+    #[test]
+    fn a_pipe_is_not_a_lab() {
+        let d = tempfile::tempdir().unwrap();
+        let pipe = |name: &str| {
+            let p = d.path().join(name);
+            let made = std::process::Command::new("mkfifo").arg(&p).status();
+            assert!(made.unwrap().success());
+            p
+        };
+        let refused = source(&pipe("lab.zip"), d.path(), false).unwrap_err();
+        assert!(refused.contains("neither a lab's folder nor a .zip"));
+        pipe("lab.conf");
+        let refused = super::super::load(d.path(), false).lab.unwrap_err();
+        assert_eq!(refused.message, "Cannot open lab.conf file.");
     }
 
     #[test]

@@ -77,7 +77,9 @@ elif [[ -d /etc/apparmor.d ]]; then
     "installed (marionnet doctor says what it changes)" >&2
 fi
 # the menu starts this marionnet, whatever else is earlier in the PATH
-sed "s|^Exec=marionnet |Exec=$prefix/bin/marionnet |" "$here/data/org.marionnet.Marionnet.desktop" \
+program="$prefix/bin/marionnet"
+[[ $program == *\ * ]] && program="\"$program\""
+sed "s|^Exec=marionnet |Exec=$program |" "$here/data/org.marionnet.Marionnet.desktop" \
   > "$root/share/applications/org.marionnet.Marionnet.desktop"
 chmod 0644 "$root/share/applications/org.marionnet.Marionnet.desktop"
 # the icon: PNG at fixed sizes, the scalable SVG, and the symbolic one of the panels

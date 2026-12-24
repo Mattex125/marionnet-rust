@@ -163,7 +163,6 @@ fn load_job(s: &Server, name: &str, no_ipv6: Option<bool>) -> Option<Loaded> {
                     ChoiceSource::Variants => std::iter::once(String::new())
                         .chain(inst.variants_of(&distrib))
                         .collect(),
-                    ChoiceSource::Static(v) => v.iter().map(|x| x.to_string()).collect(),
                 };
                 let cur = l
                     .fields

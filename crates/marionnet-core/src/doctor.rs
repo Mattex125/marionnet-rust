@@ -13,6 +13,15 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// What there is not when no tap can be made: `eth42`, the card that joins a User-Mode Linux
+/// guest to this computer, is one.
+const NO_TAP: &str = if crate::container::UML_RUNS_HERE {
+    "the guests cannot reach this computer, their graphical programs and the routers' Quagga \
+     terminals do not open, no NAT or LAN bridge"
+} else {
+    "no NAT or LAN bridge"
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Ok,
@@ -234,18 +243,8 @@ fn programs() -> Vec<(&'static str, Vec<String>, Level, &'static str)> {
             Level::Warn,
             "new components are not placed automatically, and the classic drawing is unavailable",
         ),
-        (
-            "ip",
-            vec!["ip".into()],
-            Level::Warn,
-            "no tap: the guests cannot reach the host, no NAT or LAN bridge",
-        ),
-        (
-            "sudo",
-            vec!["sudo".into()],
-            Level::Warn,
-            "no tap: the guests cannot reach the host, no NAT or LAN bridge",
-        ),
+        ("ip", vec!["ip".into()], Level::Warn, NO_TAP),
+        ("sudo", vec!["sudo".into()], Level::Warn, NO_TAP),
         (
             "unzip",
             vec!["unzip".into()],
@@ -409,12 +408,17 @@ fn cut_short_images(inv: &Inventory) -> Vec<(PathBuf, String)> {
 
 /// The command that downloads `file` again, a kernel or an image that is cut short.
 fn download_again(file: &Path) -> String {
-    let place = file.parent().and_then(Path::parent);
     let all = if file.to_string_lossy().contains("wheezy") {
         " --all"
     } else {
         ""
     };
+    fetch_beside(file, all).unwrap_or_else(|| "remove it, and install it again".into())
+}
+
+/// The command that downloads `what` where `file` is (`None`: nothing is downloaded there).
+fn fetch_beside(file: &Path, what: &str) -> Option<String> {
+    let place = file.parent().and_then(Path::parent);
     let fetch = format!("{} images fetch", command_name());
     let mine = std::env::var_os("HOME").and_then(|h| {
         Path::new(&h)
@@ -423,11 +427,11 @@ fn download_again(file: &Path) -> String {
             .ok()
     });
     if place.is_some() && place == mine.as_deref() {
-        format!("{fetch}{all}")
+        Some(format!("{fetch}{what}"))
     } else if place == Some(Path::new("/usr/local/share/marionnet")) {
-        format!("sudo {fetch} --system{all}")
+        Some(format!("sudo {fetch} --system{what}"))
     } else {
-        "remove it, and install it again".into()
+        None
     }
 }
 
@@ -479,7 +483,20 @@ fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
         return out;
     }
     let (machines, routers) = (uml(&inv.machine), uml(&inv.router));
-    if machines.is_empty() {
+    let alone = [&inv.machine.without_kernel, &inv.router.without_kernel];
+    for image in alone.into_iter().flatten() {
+        let name = image.file_name().unwrap_or_default().to_string_lossy();
+        let kernels = " --only kernels_";
+        out.push(Check::bad(
+            Level::Fail,
+            "Guest images",
+            format!("{name}: no kernel that it is for (SUPPORTED_KERNELS in {name}.conf)"),
+            fetch_beside(image, kernels).or_else(|| fetch.as_ref().map(|f| f.clone() + kernels)),
+        ));
+    }
+    if machines.is_empty() && !inv.machine.without_kernel.is_empty() {
+        // said above
+    } else if machines.is_empty() {
         out.push(Check::bad(
             Level::Fail,
             "Guest images",
@@ -509,7 +526,7 @@ fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
             Some(download_again(&file)),
         )
     }));
-    if inv.router.filesystems.is_empty() {
+    if inv.router.filesystems.is_empty() && inv.router.without_kernel.is_empty() {
         out.push(Check::bad(
             Level::Warn,
             "Router images",
@@ -747,10 +764,7 @@ fn check_tun(containers: bool) -> Check {
     let (level, cost) = if containers {
         (Level::Fail, "the machines have no network cards")
     } else {
-        (
-            Level::Warn,
-            "the guests cannot reach the host, no NAT or LAN bridge",
-        )
+        (Level::Warn, NO_TAP)
     };
     let tun = Path::new("/dev/net/tun");
     if !tun.exists() {
@@ -783,8 +797,7 @@ fn check_gates() -> Vec<Check> {
         return vec![Check::bad(
             Level::Warn,
             "Privileged helpers",
-            "marionnet-tap.sh is not installed: the guests cannot reach the host, no NAT or \
-             LAN bridge (everything else works)",
+            format!("marionnet-tap.sh is not installed: {NO_TAP} (everything else works)"),
             Some("reinstall the marionnet-rs package".into()),
         )];
     };
@@ -808,8 +821,7 @@ fn check_gates() -> Vec<Check> {
         vec![Check::bad(
             Level::Warn,
             "Privileged helpers",
-            "no sudoers rule for you: the guests cannot reach the host (machines, switches, \
-             routers and cables work without it)",
+            format!("no sudoers rule for you: {NO_TAP} (everything else works)"),
             Some(format!(
                 "sudo {sudoers} install {user}    (`install --enable-natbridge {user}` grants \
                  the NAT bridge too)"
@@ -1066,6 +1078,39 @@ mod tests {
         assert_eq!(kernel_trouble(&mine).is_some(), has_amx());
         assert_eq!(kernel_trouble(Path::new("/etc/passwd")), None);
         assert_eq!(kernel_trouble(Path::new("/nowhere")), None);
+    }
+
+    /// An image without its kernel is named, not said to be missing.
+    #[test]
+    fn an_image_without_its_kernel_is_not_a_missing_image() {
+        let d = tempfile::tempdir().unwrap();
+        let (kernels, images) = (d.path().join("kernels"), d.path().join("filesystems"));
+        let put = |p: PathBuf, text: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        put(kernels.join("linux-9"), "");
+        put(images.join("machine-old"), "");
+        put(
+            images.join("machine-old.conf"),
+            "SUPPORTED_KERNELS='[8] /7$/'\n",
+        );
+        put(images.join("router-any"), "");
+        let said = |images: &Path| -> Vec<String> {
+            let inv = Inventory::from_dirs(std::slice::from_ref(&kernels), &[images.to_path_buf()]);
+            check_images(Family::Debian, &inv)
+                .into_iter()
+                .filter(|c| c.level != Level::Ok && c.title.ends_with("images"))
+                .map(|c| c.detail)
+                .collect()
+        };
+        assert_eq!(
+            said(&images),
+            ["machine-old: no kernel that it is for (SUPPORTED_KERNELS in machine-old.conf)"]
+        );
+        let nothing = said(&d.path().join("empty"));
+        assert_eq!(nothing.len(), 2);
+        assert!(nothing[0].contains("no machine filesystem"));
     }
 
     #[test]
