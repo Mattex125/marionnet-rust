@@ -16,7 +16,7 @@ use crate::spy::{self, Call};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn stub(name: &str) -> PathBuf {
     crate::env::harness_dir().join("fixtures/stubs").join(name)
@@ -940,6 +940,7 @@ fn l2_17(ctx: &mut Ctx) -> R {
     let after_cable = since(&s, t);
     let respawned = count_spawns(&after_cable, "wirefilter");
     let ls1 = s.ok("ls")?.json;
+    let said_of_cable = said_of(&s, cable_pid)?;
     // a hublet of the switch: the first vde_switch -x -n 3 of the trace
     let hub_pid = calls
         .iter()
@@ -955,17 +956,107 @@ fn l2_17(ctx: &mut Ctx) -> R {
     unsafe { libc::kill(hub_pid as i32, libc::SIGKILL) };
     std::thread::sleep(Duration::from_secs(5));
     let ls2 = s.ok("ls")?.json;
-    let notes = s.ok("notifications")?.json;
+    let trace = trace_since(&s, t, &[]);
+    let said_of_hublet = said_of(&s, hub_pid)?;
     let mut n = normalizer(&s);
     ctx.golden("deaths", &n.json(&json!({
-        "cable_killed": {"respawned_wirefilters": respawned, "ls": ls1, "trace": trace_since(&s, t, &[])},
-        "hublet_killed": {"ls": ls2},
-        "notifications": notes["notifications"].as_array().map(|a| a.iter().map(|x| x.get("title").cloned().unwrap_or(Value::Null)).collect::<Vec<_>>()),
+        "cable_killed": {"respawned_wirefilters": respawned, "ls": ls1, "trace": trace, "said": said_of_cable},
+        "hublet_killed": {"ls": ls2, "said": said_of_hublet},
     })))?;
-    let _ = since;
     ensure!(
         respawned == 1,
         "the cable's wirefilter was not restarted ({respawned})"
+    );
+    match ctx.backend {
+        Backend::Oracle => Ok(()),
+        _ => a_cable_that_never_runs(ctx),
+    }
+}
+
+/// What the user is told of the death of `pid` (the original takes some seconds).
+fn said_of(s: &Session, pid: u32) -> Result<Value, Fault> {
+    let of_it = format!("pid {pid} ");
+    let t0 = Instant::now();
+    loop {
+        let notes = s.ok("notifications")?.json["notifications"].clone();
+        let note = notes.as_array().into_iter().flatten().find(|n| {
+            let body = n["body"].as_str().unwrap_or_default();
+            body.contains(&of_it)
+        });
+        if let Some(n) = note {
+            let body = n["body"].as_str().unwrap_or_default();
+            return Ok(json!([n["title"], body.replace(&of_it, "pid <pid> ")]));
+        }
+        if t0.elapsed() > Duration::from_secs(30) {
+            return Ok(json!("nothing"));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// In place of `wirefilter`: while there is a file `broken` beside it, that of a cable ends as
+/// soon as it starts.
+const BROKEN_WIREFILTER: &str = r#"#!/bin/bash
+case "$*" in *--blink*)
+  echo "$$" >> "${0%/*}/started"
+  [[ ! -e ${0%/*}/broken ]] || exit 1
+esac
+exec wirefilter "$@"
+"#;
+
+/// The program of the cables ends as soon as it starts, every time (a broken installation). The
+/// original starts it again every two seconds, for ever; the port three times in all, then when
+/// it is asked to.
+fn a_cable_that_never_runs(ctx: &Ctx) -> R {
+    let programs = ctx.env.scratch.join("broken-programs");
+    std::fs::create_dir_all(&programs)?;
+    let real = sh("command -v vde_switch")?;
+    let _ = std::os::unix::fs::symlink(real.trim(), programs.join("vde_switch"));
+    let ours = |name: &str| programs.join(name);
+    std::fs::write(ours("wirefilter"), BROKEN_WIREFILTER)?;
+    for file in ["started", "broken"] {
+        std::fs::write(ours(file), "")?;
+    }
+    sh(&format!(
+        "chmod 777 '{0}' '{0}/wirefilter' '{0}/started'",
+        programs.display()
+    ))?;
+    let mut o = l2_opts();
+    let prefix = format!("{}/", programs.display());
+    o.extra_env.push(("MARIONNET_VDE_PREFIX".into(), prefix));
+    let s = ctx.launch(&o)?;
+    let starts = || std::fs::read_to_string(ours("started")).map_or(0, |t| t.lines().count());
+    let last_words = || -> Result<String, Fault> {
+        let notes = s.ok("notifications")?.json["notifications"].clone();
+        let last = notes.as_array().and_then(|n| n.last());
+        let body = last.and_then(|n| n["body"].as_str());
+        Ok(body.unwrap_or_default().to_string())
+    };
+    new_project(&s, "broken.mar")?;
+    play(
+        &s,
+        "add switch s1\nadd hub h1\nconnect c1 s1:port1 h1:port1 --crossover",
+    )?;
+    start(&s, "s1")?;
+    start(&s, "h1")?;
+    wait_until(Duration::from_secs(10), || starts() >= 3);
+    std::thread::sleep(Duration::from_secs(2));
+    let (tries, said) = (starts(), last_words()?);
+    ensure!(
+        tries == 3 && said.contains("\"c1\" carries nothing now"),
+        "a cable that ends at once was started {tries} times: {said}"
+    );
+    std::fs::remove_file(ours("broken"))?;
+    s.ok("suspend c1")?;
+    let unplugged = || s.ctl("can c1").is_ok_and(|r| r.raw.contains("\"resume\""));
+    wait_until(Duration::from_secs(10), unplugged);
+    s.ok("resume c1")?;
+    wait_until(Duration::from_secs(10), || starts() > 3);
+    std::thread::sleep(Duration::from_secs(1));
+    let (tries, said_then) = (starts(), last_words()?);
+    ensure!(
+        tries == 4 && said_then == said,
+        "when it was asked for: {tries} starts, {said_then}"
     );
     Ok(())
 }

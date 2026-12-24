@@ -816,13 +816,16 @@ pub fn startup_cable(st: &mut State, name: &str) {
     }
 }
 
-/// Reconnect a cable that runs with other defects than those its table has now.
+/// Reconnect a cable that runs with other defects than those its table has now, or that
+/// [`cable_died`] left as it was.
 pub fn renew_cable(st: &mut State, name: &str) {
-    let running = st.sim.as_ref().and_then(|s| s.cables.get(name));
-    let Some(running) = running.map(|p| p.args.clone()) else {
+    let to_run = |c: usize| st.net.cables[c].alive == 3;
+    if !st.net.cable_index(name).is_some_and(to_run) {
         return;
-    };
-    if wirefilter_of(st, name).is_some_and(|(args, _)| args != running) {
+    }
+    let running = st.sim.as_ref().and_then(|s| s.cables.get(name));
+    let running = running.map(|p| p.args.clone());
+    if wirefilter_of(st, name).is_some_and(|(args, _)| Some(args) != running) {
         disconnect_cable(st, name);
         connect_cable(st, name);
     }
@@ -905,18 +908,9 @@ pub fn gracefully_restart(st: &State, name: &str) {
 /// The death monitor's callback: `pid` died while still monitored.
 pub fn on_death(st: &mut State, pid: u32) {
     let Some(sim) = st.sim.as_ref() else { return };
-    if let Some((cable, _)) = sim.cables.iter().find(|(_, p)| p.pid == pid) {
-        // a cable is restarted at once (disconnect + connect), silently
-        let cable = cable.clone();
-        if let Some(p) = st.sim.as_mut().and_then(|s| s.cables.remove(&cable)) {
-            p.stop_monitoring();
-        }
-        if let Some(c) = st.net.cable_index(&cable) {
-            st.net.cables[c].state = DevState::NoDevice;
-        }
-        disconnect_cable(st, &cable);
-        connect_cable(st, &cable);
-        return;
+    if let Some((cable, p)) = sim.cables.iter().find(|(_, p)| p.pid == pid) {
+        let (cable, dead) = (cable.clone(), p.clone());
+        return cable_died(st, &cable, dead);
     }
     let owner = sim.nodes.iter().find_map(|(name, d)| {
         d.hublets
@@ -931,6 +925,42 @@ pub fn on_death(st: &mut State, pid: u32) {
     let Some((name, program)) = owner else { return };
     let process = format!("{} with pid {pid}", file_name_of(&program));
     unexpected_end(st, &name, &process, "died unexpectedly");
+}
+
+/// The process of a cable is dead: another takes its place, unless it is the third that ends
+/// as soon as it begins.
+fn cable_died(st: &mut State, cable: &str, dead: Process) {
+    let in_a_row = match dead.born.elapsed() < Duration::from_secs(1) {
+        true => dead.replaces + 1,
+        false => 1,
+    };
+    if let Some(s) = st.sim.as_mut() {
+        s.cables.remove(cable);
+    }
+    if let Some(c) = st.net.cable_index(cable) {
+        st.net.cables[c].state = DevState::NoDevice;
+    }
+    let what_was_done = if in_a_row < 3 {
+        disconnect_cable(st, cable);
+        connect_cable(st, cable);
+        if let Some(p) = st.sim.as_mut().and_then(|s| s.cables.get_mut(cable)) {
+            p.replaces = in_a_row;
+        }
+        format!("It was necessary to restart \"{cable}\" to maintain a consistent state.")
+    } else {
+        format!(
+            "So did the two before it, as soon as they were started: \"{cable}\" carries nothing \
+             now. Disconnect it and reconnect it to try again."
+        )
+    };
+    let body = format!(
+        "The process {} with pid {} allowing the simulation of Ethernet cable {cable} died \
+         unexpectedly. {what_was_done}",
+        file_name_of(&dead.program),
+        dead.pid,
+    );
+    st.notes
+        .push("warning", "A process died unexpectedly", &body, vec![]);
 }
 
 fn file_name_of(program: &str) -> String {

@@ -6,7 +6,8 @@
 //! locks): the context menu offers exactly that. The states the canvas shows come from the
 //! core's events, never from a poll.
 //!
-//! Actions: `win.node-action` ("start|stop|suspend|resume|poweroff|restart <name>"),
+//! Actions: `win.node-action` ("start|stop|suspend|resume|poweroff|restart <name>"; to suspend
+//! a cable is to unplug it),
 //! `win.console` (a name: its terminal, also on a double click), `win.suspend-all`,
 //! `win.resume-all`.
 

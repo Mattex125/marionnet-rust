@@ -38,6 +38,9 @@ pub struct Notifications {
 }
 
 impl Notifications {
+    /// How many are kept, as in the oracle: the last ones.
+    const CAPACITY: usize = 200;
+
     pub fn push(&mut self, kind: &'static str, title: &str, body: &str, items: Vec<NotifItem>) {
         self.last_seq += 1;
         self.list.push(Notification {
@@ -48,6 +51,9 @@ impl Notifications {
             body: body.into(),
             items,
         });
+        if self.list.len() > Self::CAPACITY {
+            self.list.remove(0);
+        }
     }
     pub fn since(&self, seq: i64) -> Vec<Notification> {
         self.list.iter().filter(|n| n.seq > seq).cloned().collect()

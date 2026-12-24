@@ -26,7 +26,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type DeathTx = Sender<u32>;
 
@@ -45,6 +45,9 @@ pub struct Process {
     pub pid: u32,
     pub program: String,
     pub args: Vec<String>,
+    pub born: Instant,
+    /// How many processes, each dead as soon as it began, it takes the place of.
+    pub replaces: u32,
     monitored: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     /// Socket files to remove when the process is terminated.
@@ -154,6 +157,8 @@ impl Spawner {
                             pid: child.id(),
                             program: r.program.clone(),
                             args: r.args.clone(),
+                            born: Instant::now(),
+                            replaces: 0,
                             monitored: Arc::new(AtomicBool::new(true)),
                             done: Arc::new(AtomicBool::new(false)),
                             sockets: vec![],

@@ -300,6 +300,55 @@ async fn gio_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
         .unwrap_or_else(|_| panic!("a blocking job panicked"))
 }
 
+/// The first entry of the menu that the Menu key opens on what is selected: its label, and what
+/// it does.
+async fn first_entry(ui: &Ui) -> Result<(String, String, String), String> {
+    ui.canvas.keyboard_menu();
+    let area = &ui.canvas.area;
+    let menu = || {
+        let mut c = area.first_child();
+        while let Some(w) = c {
+            c = w.next_sibling();
+            if let Ok(p) = w.downcast::<gtk::PopoverMenu>() {
+                return Some(p);
+            }
+        }
+        None
+    };
+    until("the menu", || menu().is_some_and(|m| m.is_visible())).await?;
+    let pop = menu().ok_or("no menu")?;
+    let model = pop.menu_model().ok_or("an empty menu")?;
+    let said = |what: &str| {
+        let v = model.item_attribute_value(0, what, Some(glib::VariantTy::STRING));
+        v.and_then(|v| v.get::<String>()).unwrap_or_default()
+    };
+    let first = (said("label"), said("action"), said("target"));
+    pop.popdown();
+    until("the menu closed", || menu().is_none()).await?;
+    Ok(first)
+}
+
+/// A cable between the two components that `every_pair` left is unplugged and plugged in again
+/// from its menu, as the original's window does.
+async fn unplugging(ui: Rc<Ui>) -> R {
+    connect(&ui, "S", "H", "K").await?;
+    for (label, plugged) in [("Disconnect", false), ("Reconnect", true)] {
+        ui.canvas.select_cable(Some("K"));
+        let (said, action, target) = first_entry(&ui).await?;
+        if said != label {
+            return Err(format!(
+                "the menu of a cable begins with {said:?}, not {label}"
+            ));
+        }
+        act(&ui, &action, &target);
+        until(&format!("{label}: the cable"), || {
+            ui.canvas.model().cables[0].connected == plugged
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 /// For every pair of kinds, the cable tool builds a cable the core finds correct.
 async fn every_pair(ui: Rc<Ui>, dir: PathBuf) -> R {
     ui.set_answer(Some("discard"));
@@ -407,7 +456,8 @@ fn main() {
             let r = async {
                 let canvas = canvas_equals_verbs(ui.clone(), d.clone()).await?;
                 oracle_reads(ui.clone(), canvas).await?;
-                every_pair(ui.clone(), d).await
+                every_pair(ui.clone(), d).await?;
+                unplugging(ui.clone()).await
             }
             .await;
             *out.borrow_mut() = Some(r);

@@ -506,7 +506,19 @@ impl Ui {
         let menu = gio::Menu::new();
         match &target {
             Target::Node(_) => {}
-            Target::Cable(_) => {
+            Target::Cable(name) => {
+                let m = self.canvas.model();
+                let unplugged = m.cables.iter().any(|c| &c.name == name && !c.connected);
+                let (label, verb) = match unplugged {
+                    true => ("Reconnect", "resume"),
+                    false => ("Disconnect", "suspend"),
+                };
+                let item = gio::MenuItem::new(Some(label), None);
+                item.set_action_and_target_value(
+                    Some("win.node-action"),
+                    Some(&format!("{verb} {name}").to_variant()),
+                );
+                menu.append_item(&item);
                 menu.append(Some("Rename…"), Some("win.rename"));
                 menu.append(Some("Delete"), Some("win.delete"));
             }

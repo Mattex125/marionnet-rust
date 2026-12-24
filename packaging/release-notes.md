@@ -21,10 +21,25 @@ packages of 0.1.0 and 0.2.0 lacked a library of the original's that their two he
 the bridges worked only where the original was installed too. Upgrading is enough (on Arch,
 install `jq`, `iptables` and `dnsmasq` as well: `marionnet doctor` says so).
 
-**Closing a project loses no work.** In 0.1.0 and 0.2.0, who stopped the machines and at once
-closed the project with *Save* saved it while they were still shutting down: what they wrote
-last could be missing from their disks. The project now waits for them, as in the original
-Marionnet. Until you upgrade, wait until every machine is off before closing.
+**Closing a project loses no work.** In 0.1.0 and 0.2.0 a project saved before its machines were
+started, and not touched since, was closed without a question, and what had been written on their
+disks was lost. And who stopped the machines and at once closed the project with *Save* saved it
+while they were still shutting down: what they wrote last could be missing. Now closing asks, and
+the project waits for its machines, as in the original Marionnet. Until you upgrade, wait until
+every machine is off, then save, then close.
+
+**Nor does a crash.** What you had not saved when Marionnet, or your desktop session, ended
+abruptly is found the next time, with the disks of the machines, and becomes a project of its own
+beside yours, if you want it (`marionnet recover` in a terminal). Ctrl+C in the terminal that
+started Marionnet ended everything at once: it now asks, like the window's close button.
+
+**Wireshark on your screen.** The graphical programs of the Debian machines (`wireshark`, `xterm`,
+`geany`…) open on your screen, as in the original; before, they answered "Can't open display".
+Only your own machines can use the screen this way, and nobody on the network.
+
+**Start All is quick.** Each switch took almost two seconds, one after the other, and whatever you
+asked meanwhile waited for the last of them. Now twelve switches are on in half a second, and the
+window answers all the time.
 
 **What failed in silence is said.** A project that could not be written (a full disk) was called
 "saved", and its file was lost: now the file stays what it was, and the window says why. A
@@ -45,12 +60,22 @@ session with it open, pieces of its machines stayed, in the original too, and ea
 processor busy until the next restart of the computer. On a busy computer it happened after an
 ordinary shutdown of a machine as well. Now all of a machine ends with it.
 
-**Repaired too.** *Restart Now*, after a change to a running machine's address, restarts it. A
-project is not copied elsewhere while it runs, nor a running machine's disk exported, as in the
-original: the copy would have been half written. Where an old Marionnet was installed, a new
-machine gets the newest kernel it can run on, no longer an old one that does not boot; and the
-kernels, images and variants you keep in `~/.marionnet` are seen. A loss written `5%`, with the
-sign, is a loss: it counted for nothing.
+**Repaired too.** A cable can be unplugged while the network runs, and plugged in again, from
+its menu (*Disconnect*, *Reconnect*), as in the original: only a script could do it. *Restart
+Now*, after a change to a running machine's address, restarts it. A project is not copied
+elsewhere while it runs, nor a running machine's disk exported, as in the original: the copy
+would have been half written. Where an old Marionnet was installed, a new machine gets the
+newest kernel it can run on, no longer an old one that does not boot; and the kernels, images
+and variants you keep in `~/.marionnet` are seen. A loss written `5%`, with the sign, is a
+loss: it counted for nothing.
+
+**An independent test** went through the whole program before this release. What it found, some
+fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionnets open at once
+stopped each other's machines; a full temporary folder, or one with a long path, blocked
+everything; an image whose download was interrupted was taken for good; a name typed without
+`.mar` replaced a project without asking; two cables between the same components were drawn as one;
+a renamed cable lost its defects; the lock of an exam could be lifted by who sits it; a Kathará lab
+written on Windows, or with links among its files, did not start as in Kathará.
 
 **The projects of others.** A `.mar` file made on purpose could lead Marionnet to other files of
 the computer (by a link in it, or by the name of a document): it is not opened now. Nor does

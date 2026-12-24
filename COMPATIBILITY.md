@@ -12,11 +12,11 @@ difference is declared, so none happens by accident.
 
 | Area | What is guaranteed | Cases of the suite |
 |---|---|---|
-| Project files | A project saved by marionnet-rs opens identically in the original, and the reverse. The formats of Marionnet 1.x (v1, v2) are read | L1-16, L1-19, L1-20 (15 projects × 2 directions × 3 hops), L1-23 |
-| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22, L1-24 … L1-26 |
-| Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects give the same results, with IPv6 as with IPv4 (alone too: across routers, with RIPng and OSPFv3, and out through a NAT bridge) | L3-01 … L3-23 |
+| Project files | A project saved by marionnet-rs opens identically in the original, and the reverse; but the original drops the machines that have run as [containers](#machines-that-are-containers), whose saved disks it cannot read. The formats of Marionnet 1.x (v1, v2) are read | L1-16, L1-19, L1-20 (15 projects × 2 directions × 3 hops), L1-23 |
+| Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22, L1-24 … L1-28 |
+| Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects give the same results, with IPv6 as with IPv4 (alone too: across routers, with RIPng and OSPFv3, and out through a NAT bridge). Their graphical programs are on the user's screen | L3-01 … L3-26 |
 | Privileged helpers | The original helper scripts (carried unmodified in `host/`) are called with the arguments they accept | L2-14, L2-15, L2-21 |
-| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original, and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-03, K3-01 … K3-18, K4-01 … K4-14 |
+| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original (before it runs on containers), and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-03, K3-01 … K3-18, K4-01 … K4-14 |
 
 A difference in one of these cases fails the CI, and it cannot be declared away: the suite
 refuses a declared divergence on a contract case, but for single observations named one by one in
@@ -39,16 +39,35 @@ corner case of the original is reproduced. There the port may improve on the ori
   a network that is none, refuses every right one;
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
-  was. A project called `tmp.mar`, which the original saves empty, is saved like any other;
+  was. What is not a file (a pipe, a device) is neither opened nor written. A project called
+  `tmp.mar`, which the original saves empty, is saved like any other;
+- the last disk of a machine, which is saved and started again, is the one made last. The original
+  compares dates, and after a clock that went back it takes an older one;
+- the work of a session that ended abruptly: the original says that there is some, and offers the
+  project as it was last saved, with the disks of its machines. The port writes the project in its
+  working folder two seconds after each change, and recovers that. Ctrl+C is the window's close
+  button, which asks, in both; here so are a terminal that is closed, which ends the original at
+  once, and `kill`, which the original ignores;
 - projects that name files outside their own folder (a startup script or a disk state called
   `../x` or `/home/…`) are refused at opening, where the original would read, write or delete
   those files;
+- a cable whose program ends as soon as it is started (a vde2 that is broken or half installed):
+  the original starts it again every two seconds, for ever, with a notice each time. The port
+  tries three times, then says that the cable carries nothing;
+- the graphical programs of the guests: the original lets whoever can reach the computer's port
+  6000 use the user's screen, and writes the key to it in the guests and in the project. The port
+  lets in the guests of its user only, listens to nobody else, and keeps the key. The windows of a
+  machine that is powered off go away with it;
 - what the original leaves unsaid: a project opened where no guest image is installed loses its
   machines and routers in both, and the port says so, in the window with a dialog, since saving
-  the project then would lose them for good. A NAT bridge asked for IPv6 on a computer that has
-  none starts with IPv4 only in both, and the port says that too. An IPv6 address that the tables
-  take and a guest does not (`2001:db8:1:10/64`, a `::` forgotten) leaves its card without one in
-  both: the port says it, on the card and when the machine starts;
+  the project then would lose them for good. A project whose tables cannot be read opens without
+  them in both: the port says which, and does not save over the file by itself, as *Start All*
+  does. A machine whose saved disk cannot be copied whole, for want of space, starts in the
+  original on what there is of it, with a warning; here it does not start, and says why. A NAT
+  bridge asked for IPv6 on a computer that has none starts with IPv4 only in both, and the port
+  says that too. An IPv6 address that the tables take and a guest does not (`2001:db8:1:10/64`,
+  a `::` forgotten) leaves its card without one in both: the port says it, on the card and when
+  the machine starts;
 - features the original does not have. The Kathará import is one, but it is not free: its
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.

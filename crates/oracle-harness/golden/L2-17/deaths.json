@@ -17,7 +17,11 @@
         }
       ]
     },
-    "trace": []
+    "trace": [],
+    "said": [
+      "A process died unexpectedly",
+      "The process wirefilter with pid <pid> allowing the simulation of Ethernet cable c1 died unexpectedly. It was necessary to restart \"c1\" to maintain a consistent state."
+    ]
   },
   "hublet_killed": {
     "ls": {
@@ -35,9 +39,10 @@
           "state": "on"
         }
       ]
-    }
-  },
-  "notifications": [
-    "A process died unexpectedly"
-  ]
+    },
+    "said": [
+      "A process died unexpectedly",
+      "The process vde_switch with pid <pid> allowing the simulation of switch s1 died unexpectedly. It was necessary to stop \"s1\" to maintain a consistent state."
+    ]
+  }
 }
