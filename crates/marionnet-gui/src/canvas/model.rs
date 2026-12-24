@@ -36,6 +36,8 @@ pub struct VNode {
     pub pos: (f64, f64),
     /// Has a position (saved, placed by Graphviz, or moved); others wait for placement.
     pub placed: bool,
+    /// Its position is the project's: the user put it there. The others are Graphviz's.
+    pub chosen: bool,
 }
 
 /// An alignment guide shown while moving: a vertical (`x`) or horizontal (`y`) line.
@@ -63,6 +65,8 @@ pub struct Model {
     /// name): they stay selected meanwhile, and a renamed component keeps its place.
     pub renamed: BTreeMap<String, String>,
     pub active: bool,
+    /// The network is no longer the one that Graphviz drew.
+    pub outdated: bool,
 }
 
 /// The LED at one end of a cable.
@@ -119,6 +123,7 @@ impl Default for Model {
             flashing: BTreeSet::new(),
             renamed: BTreeMap::new(),
             active: false,
+            outdated: false,
         }
     }
 }
@@ -263,10 +268,11 @@ fn joined(c: &SceneCable) -> (&str, &str) {
 impl Model {
     /// Take a new scene: states, labels, cables and addresses are replaced. A component takes
     /// its saved position (every move is saved in the core's layout at once), else keeps the
-    /// one it has on the canvas (placed by Graphviz, which is not saved until something
-    /// moves), else waits for placement. Gone components leave the selection. Another project
-    /// (`fresh`) forgets what the canvas had.
+    /// one it has on the canvas (placed by Graphviz, which is not saved until the user changes
+    /// something), else waits for placement. Gone components leave the selection. Another
+    /// project (`fresh`) forgets what the canvas had.
     pub fn apply(&mut self, scene: &Scene, fresh: bool) {
+        let drawn = self.shape();
         let saved = scene.layout.as_ref().map(|l| &l.nodes);
         let old: HashMap<String, (f64, f64)> = if fresh {
             HashMap::new()
@@ -294,10 +300,12 @@ impl Model {
                     ports: n.ports.clone(),
                     pos: pos.unwrap_or((0.0, 0.0)),
                     placed: pos.is_some(),
+                    chosen: saved.is_some_and(|s| s.contains_key(&n.name)),
                 }
             })
             .collect();
         self.cables = scene.cables.clone();
+        self.outdated = !fresh && (self.outdated || drawn != self.shape());
         self.addresses = scene.addresses.clone();
         self.defective = scene.defective.clone();
         self.active = scene.active;
@@ -357,22 +365,38 @@ impl Model {
             .unwrap_or_default()
     }
 
-    pub fn unplaced(&self) -> Vec<String> {
-        self.nodes
-            .iter()
-            .filter(|n| !n.placed)
-            .map(|n| n.name.clone())
-            .collect()
+    /// What Graphviz draws of the network: its components, and which cables join them.
+    fn shape(&self) -> (BTreeSet<String>, Vec<(String, String)>) {
+        let nodes = self.nodes.iter().map(|n| n.name.clone()).collect();
+        let ends = |c: &SceneCable| (c.left.0.clone(), c.right.0.clone());
+        let mut cables: Vec<_> = self.cables.iter().map(ends).collect();
+        cables.sort();
+        (nodes, cables)
+    }
+
+    /// Is Graphviz needed? Some component has no position, or those which have Graphviz's
+    /// would have another one now (a script adds a component, then another, then the cables:
+    /// placed each in its turn, they would be all in a row).
+    pub fn to_place(&self) -> bool {
+        let wants = |n: &VNode| !n.placed || (self.outdated && !n.chosen);
+        self.nodes.iter().any(wants)
     }
 
     /// Place components from Graphviz's positions (`dot::layout`): every component when
-    /// `all` (auto-arrange), else only those without a position, the drawing then put to the
-    /// right of what is already placed. Graphviz's spacing is scaled up to [`SPACING`].
+    /// `all` (auto-arrange), else only those that nobody put in their place, the drawing then
+    /// put to the right of the others. Graphviz's spacing is scaled up to [`SPACING`].
     /// Components Graphviz says nothing about are put in a row.
     pub fn place(&mut self, dot: &HashMap<String, (f64, f64)>, all: bool) {
+        self.outdated = false;
         let targets: Vec<usize> = (0..self.nodes.len())
-            .filter(|i| all || !self.nodes[*i].placed)
+            .filter(|i| all || !self.nodes[*i].chosen)
             .collect();
+        if !all {
+            // (the bounds below are those of the others)
+            for i in &targets {
+                self.nodes[*i].placed = false;
+            }
+        }
         if targets.is_empty() {
             return;
         }
@@ -725,6 +749,12 @@ mod tests {
         }
     }
 
+    /// The components without a place.
+    fn waiting(m: &Model) -> Vec<&str> {
+        let nodes = m.nodes.iter().filter(|n| !n.placed);
+        nodes.map(|n| n.name.as_str()).collect()
+    }
+
     #[test]
     fn saved_positions_are_taken_and_the_rest_waits_for_placement() {
         let mut s = scene(&["a", "b"]);
@@ -735,7 +765,7 @@ mod tests {
         let mut m = Model::default();
         m.apply(&s, true);
         assert_eq!(m.node("a").unwrap().pos, (100.0, 50.0));
-        assert_eq!(m.unplaced(), vec!["b".to_string()]);
+        assert_eq!(waiting(&m), ["b"]);
     }
 
     #[test]
@@ -752,7 +782,7 @@ mod tests {
         assert!(m.selection.is_empty());
         // another project: everything is placed again
         m.apply(&scene(&["b"]), true);
-        assert_eq!(m.unplaced(), vec!["b".to_string()]);
+        assert_eq!(waiting(&m), ["b"]);
     }
 
     #[test]
@@ -767,14 +797,74 @@ mod tests {
         m.place(&dot, true);
         let (a, b) = (m.node("a").unwrap().pos, m.node("b").unwrap().pos);
         assert!(dist2(a, b).sqrt() >= SPACING - GRID);
-        assert!(m.unplaced().is_empty());
+        assert!(waiting(&m).is_empty() && !m.to_place());
         let right = m.placed_bounds().unwrap().2;
-        m.apply(&scene(&["a", "b", "c", "d"]), false);
+        // (an arrangement is saved)
+        let mut l = Layout::default();
+        for (n, x, y) in m.positions() {
+            l.set_position(&n, x, y);
+        }
+        let mut s = scene(&["a", "b", "c", "d"]);
+        s.layout = Some(l);
+        m.apply(&s, false);
         m.place(&HashMap::from([("d".to_string(), (0.0, 0.0))]), false);
         assert!(m.node("d").unwrap().pos.0 > right);
+        assert_eq!((m.node("a").unwrap().pos, m.node("b").unwrap().pos), (a, b));
         // auto-arrange moves everything back to Graphviz's drawing
         m.place(&dot, true);
         assert_eq!(m.node("a").unwrap().pos, (0.0, 0.0));
+    }
+
+    /// A script adds one component after the other, then the cables, while the window looks:
+    /// the drawing is Graphviz's of the whole network, not a row in the order of the commands.
+    #[test]
+    fn what_nobody_put_in_its_place_is_drawn_again_with_the_network() {
+        let dot = |at: &[(&str, f64, f64)]| -> HashMap<String, (f64, f64)> {
+            let place = |p: &(&str, f64, f64)| (p.0.to_string(), (p.1, p.2));
+            at.iter().map(place).collect()
+        };
+        let at = |m: &Model, n: &str| m.node(n).unwrap().pos;
+        let mut m = Model::default();
+        m.apply(&scene(&["a"]), true);
+        m.place(&dot(&[("a", 0.0, 0.0)]), false);
+        let mut s = scene(&["a", "b"]);
+        m.apply(&s, false);
+        assert!(m.to_place());
+        m.place(&dot(&[("a", 0.0, 0.0), ("b", 200.0, 0.0)]), false);
+        assert!(at(&m, "b").0 > 0.0 && at(&m, "b").1 == 0.0);
+        // the same network, in another state: nothing to do
+        s.nodes[0].state = DevState::On;
+        m.apply(&s, false);
+        assert!(!m.to_place());
+        // a cable between them: one over the other
+        s.cables.push(cable("c1", "a", "b"));
+        m.apply(&s, false);
+        assert!(m.to_place());
+        m.place(&dot(&[("a", 0.0, 0.0), ("b", 0.0, 200.0)]), false);
+        assert!(at(&m, "b").0 == 0.0 && at(&m, "b").1 > 0.0);
+        assert!(!m.to_place());
+
+        // the user puts them somewhere: they stay there, and what comes is drawn beside
+        let mut l = Layout::default();
+        l.set_position("a", 40.0, 80.0);
+        l.set_position("b", 90.0, 300.0);
+        let mut s = scene(&["a", "b", "c", "d"]);
+        s.layout = Some(l);
+        m.apply(&s, false);
+        assert_eq!(waiting(&m), ["c", "d"]);
+        let four = [("a", 0.0, 0.0), ("b", 0.0, 200.0), ("c", 200.0, 0.0)];
+        let mut four = four.to_vec();
+        four.push(("d", 400.0, 0.0));
+        m.place(&dot(&four), false);
+        assert_eq!((at(&m, "a"), at(&m, "b")), ((40.0, 80.0), (90.0, 300.0)));
+        assert!(at(&m, "c").0 > 90.0 && at(&m, "c").1 == at(&m, "d").1);
+        s.cables.push(cable("c1", "c", "d"));
+        m.apply(&s, false);
+        assert!(m.to_place());
+        four[3] = ("d", 200.0, 200.0);
+        m.place(&dot(&four), false);
+        assert_eq!((at(&m, "a"), at(&m, "b")), ((40.0, 80.0), (90.0, 300.0)));
+        assert!(at(&m, "c").0 == at(&m, "d").0 && at(&m, "c").1 < at(&m, "d").1);
     }
 
     #[test]
@@ -782,7 +872,7 @@ mod tests {
         let mut m = Model::default();
         m.apply(&scene(&["a", "b"]), true);
         m.place(&HashMap::new(), false);
-        assert!(m.unplaced().is_empty());
+        assert!(waiting(&m).is_empty() && !m.to_place());
         assert_ne!(m.node("a").unwrap().pos, m.node("b").unwrap().pos);
     }
 

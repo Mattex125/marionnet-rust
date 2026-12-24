@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-type Positions = Vec<(String, f64, f64)>;
+pub type Positions = Vec<(String, f64, f64)>;
 type Point = (f64, f64);
 type ConnectFn = Box<dyn Fn(String, String, Point)>;
 type DropFn = Box<dyn Fn(String, Point)>;
@@ -92,6 +92,8 @@ pub struct Canvas {
     callbacks: Rc<RefCell<Callbacks>>,
     /// The view to set once the area has a size: `Some(None)` = fit.
     pending_view: RefCell<Option<Option<View>>>,
+    /// The view is one that the user chose (or that the project has), not everything in sight.
+    own_view: Cell<bool>,
     /// Bumped at each view change: only the last one is reported, once the gesture settles.
     view_generation: Rc<Cell<u64>>,
     pointer: Cell<(f64, f64)>,
@@ -119,6 +121,7 @@ impl Canvas {
             drag: RefCell::new(Drag::None),
             callbacks: Rc::default(),
             pending_view: RefCell::default(),
+            own_view: Cell::new(false),
             view_generation: Rc::default(),
             pointer: Cell::new((0.0, 0.0)),
             pinch_start: Cell::new(1.0),
@@ -189,6 +192,11 @@ impl Canvas {
         self.wire_mode.get()
     }
 
+    /// Where each component is.
+    pub fn places(&self) -> Positions {
+        self.model.borrow().positions()
+    }
+
     /// The world point at the centre of the visible area.
     pub fn center(&self) -> (f64, f64) {
         let (w, h) = self.size();
@@ -219,8 +227,8 @@ impl Canvas {
     }
 
     /// A new scene; `fresh` for another project (its saved view, or everything in sight).
-    /// Returns the components that need a place.
-    pub fn set_scene(&self, scene: &Scene, fresh: bool) -> Vec<String> {
+    /// Returns whether there is something for Graphviz to place.
+    pub fn set_scene(&self, scene: &Scene, fresh: bool) -> bool {
         let before = self.model.borrow().selection.clone();
         self.model.borrow_mut().apply(scene, fresh);
         // a drag under way: what is being moved stays where the pointer has it
@@ -238,18 +246,24 @@ impl Canvas {
             self.selection_changed();
         }
         self.area.queue_draw();
-        self.model.borrow().unplaced()
+        self.model.borrow().to_place()
     }
 
     /// Positions from Graphviz (see [`Model::place`]); `all` for auto-arrange, which is a
-    /// move like any other (reported).
+    /// move like any other (reported). A drawing which is all Graphviz's stays in sight as it
+    /// grows, unless the user is looking elsewhere.
     pub fn place(&self, dot: &std::collections::HashMap<String, (f64, f64)>, all: bool) {
         let had_any = self.model.borrow().placed_bounds().is_some();
+        let its_own = !self.model.borrow().nodes.iter().any(|n| n.chosen) && !self.own_view.get();
         self.model.borrow_mut().place(dot, all);
+        // (as in `set_scene`)
+        if let Drag::Move { starts, delta, .. } = &*self.drag.borrow() {
+            self.model.borrow_mut().move_from(starts, *delta);
+        }
         if all {
             self.report_positions();
         }
-        if all || !had_any {
+        if all || !had_any || its_own {
             *self.pending_view.borrow_mut() = Some(None);
             self.apply_pending_view();
         }
@@ -294,6 +308,7 @@ impl Canvas {
         let (w, h) = self.size();
         self.model.borrow_mut().fit(w, h);
         self.view_changed();
+        self.own_view.set(false);
     }
 
     pub fn reset_zoom(&self) {
@@ -339,6 +354,7 @@ impl Canvas {
             return;
         };
         let (w, h) = self.size();
+        self.own_view.set(v.is_some());
         match v {
             Some(v) => self.model.borrow_mut().set_view(v, w, h),
             None => self.model.borrow_mut().fit(w, h),
@@ -347,9 +363,8 @@ impl Canvas {
     }
 
     fn report_positions(&self) {
-        let p = self.model.borrow().positions();
         if let Some(f) = &self.callbacks.borrow().positions {
-            f(p);
+            f(self.places());
         }
     }
 
@@ -375,6 +390,7 @@ impl Canvas {
     /// Redraw, and report the view once it has not changed for a moment.
     fn view_changed(self: &Canvas) {
         self.area.queue_draw();
+        self.own_view.set(true);
         let g = self.view_generation.get() + 1;
         self.view_generation.set(g);
         let (w, h) = self.size();

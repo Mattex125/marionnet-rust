@@ -221,6 +221,80 @@ async fn oracle_project(ui: Rc<Ui>, dir: PathBuf) -> R {
     until("closed", 10, || !ui.project().active).await
 }
 
+/// A network that a script builds while the window is open, one command at a time: its drawing
+/// is the one of the whole network, and in sight. Then the user changes something by hand, and
+/// nothing else moves.
+async fn built_by_a_script(ui: Rc<Ui>, dir: PathBuf) -> R {
+    for (k, (action, what)) in [
+        ("win.add-node-at", "hub 500 500"),
+        ("win.connect-at", "h1 h2"),
+        ("win.rename-at", "h3 other"),
+        ("win.delete-at", "h3"),
+        ("win.delete-at", "c3"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mar = dir.join(format!("script{k}.mar"));
+        let mut lines = vec![format!("new {}", mar.display()), "add switch s1".into()];
+        lines.extend((1..=3).map(|i| format!("add hub h{i}")));
+        lines.extend((1..=3).map(|i| format!("connect c{i} h{i}:port1 s1:port{i} --crossover")));
+        for (done, line) in lines.iter().enumerate() {
+            let r = ui.link.request(line.clone()).await;
+            if r["ok"] != true {
+                return Err(format!("{line}: {r}"));
+            }
+            until(&format!("`{line}` on the canvas"), 10, || {
+                let m = ui.canvas.model();
+                m.nodes.len() + m.cables.len() == done && ui.all_placed()
+            })
+            .await?;
+        }
+        let places = ui.canvas.places();
+        let y = |n: &str| places.iter().find(|p| p.0 == n).map(|p| p.2);
+        if y("h1") != y("h2") || y("h2") != y("h3") || y("h3") == y("s1") {
+            return Err(format!("not the drawing of a star: {places:?}"));
+        }
+        let m = ui.canvas.model();
+        let b = m.placed_bounds().ok_or("nothing is placed")?;
+        let (a, b) = (m.to_screen((b.0, b.1)), m.to_screen((b.2, b.3)));
+        let (w, h) = (ui.canvas.area.width(), ui.canvas.area.height());
+        if a.0 < 0.0 || a.1 < 0.0 || b.0 > f64::from(w) || b.1 > f64::from(h) {
+            return Err(format!("out of sight: {a:?} {b:?} in {w}x{h}"));
+        }
+        until_core(&ui, "no layout for a drawing of Graphviz's", |st| {
+            st.net.layout.is_none()
+        })
+        .await?;
+
+        act(&ui, action, Some(what));
+        until(&format!("{action} {what}, on the canvas"), 10, || {
+            let now = ui.canvas.model();
+            let names = |m: &marionnet_gui::canvas::model::Model| {
+                let nodes = m.nodes.iter().map(|n| n.name.clone());
+                nodes.collect::<Vec<_>>()
+            };
+            (names(&now), now.cables.len()) != (names(&m), m.cables.len()) && ui.all_placed()
+        })
+        .await?;
+        for (name, x, y) in &places {
+            let now = ui.canvas.model().node(name).map(|n| n.pos);
+            if now.is_some_and(|p| p != (*x, *y)) {
+                return Err(format!("{action} {what} moved {name}: {now:?}"));
+            }
+        }
+        let now = ui.canvas.places();
+        until_core(&ui, "every place in the layout", move |st| {
+            let saved = st.net.layout.as_ref().map(|l| &l.nodes);
+            saved.is_some_and(|l| now.iter().all(|p| l.get(&p.0) == Some(&(p.1, p.2))))
+        })
+        .await?;
+        ui.link.request("close --no-save").await;
+        until("closed", 10, || !ui.project().active).await?;
+    }
+    Ok(())
+}
+
 /// Two addresses at the ends of the cables, as Graphviz places a small network, turned in
 /// every direction: each is read whole, and an exported picture has them all.
 fn addresses_can_be_read() -> R {
@@ -233,6 +307,7 @@ fn addresses_can_be_read() -> R {
         ports: vec![],
         pos: (x, y),
         placed: true,
+        chosen: true,
     };
     let cable = |name: &str, a: &str, b: &str| SceneCable {
         name: name.into(),
@@ -474,6 +549,9 @@ fn main() {
             let mut r = addresses_can_be_read();
             if r.is_ok() {
                 r = oracle_project(ui.clone(), d.clone()).await;
+            }
+            if r.is_ok() {
+                r = built_by_a_script(ui.clone(), d.clone()).await;
             }
             if r.is_ok() {
                 r = big_project(ui.clone(), d).await;

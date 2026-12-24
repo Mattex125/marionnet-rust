@@ -96,7 +96,8 @@ MARIONNET_TMPDIR=/var/tmp
   source.
 
 Positions are saved in the project (`netmodel/layout.json`). A project made by the original
-Marionnet has none: its components are placed automatically the first time.
+Marionnet has none, nor has a network that a [script](#scripting) builds while you watch: they
+are arranged for you, again at each change, until you move or change something by hand.
 
 ## Running it
 

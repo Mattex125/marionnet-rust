@@ -13,7 +13,7 @@
 //! `win.delete-at` (a name), `win.cable-tool` (a toggle).
 
 use super::Ui;
-use crate::canvas::{draw, model, Target};
+use crate::canvas::{draw, model, Positions, Target};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use marionnet_core::control::Server;
@@ -30,8 +30,20 @@ pub fn suggest(net: &Network, prefix: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What the user changes in the network leaves the rest where they see it: the places that
+/// Graphviz gave become the project's, in the job that made the change (a drawing in between
+/// would give others).
+fn keep(s: &Server, places: &Positions) {
+    marionnet_core::api::set_positions(&mut s.lock(), places);
+}
+
 /// `add`, then the new component's position, in one job: the reply, and the name.
-pub(super) fn add_job(s: &Server, kind: &str, at: (f64, f64)) -> (Value, String) {
+pub(super) fn add_job(
+    s: &Server,
+    kind: &str,
+    at: (f64, f64),
+    mut places: Positions,
+) -> (Value, String) {
     let Some(d) = registry::by_key(kind) else {
         return (
             serde_json::json!({"ok": false, "detail": format!("no kind of component named {kind}")}),
@@ -41,18 +53,20 @@ pub(super) fn add_job(s: &Server, kind: &str, at: (f64, f64)) -> (Value, String)
     let name = suggest(&s.lock().net, d.name_prefix);
     let (r, _) = s.dispatch(&format!("add {kind} {name}"));
     if r.is_ok() {
-        let mut g = s.lock();
-        marionnet_core::api::set_positions(
-            &mut g,
-            &[(name.clone(), model::snap_grid(at.0), model::snap_grid(at.1))],
-        );
+        places.push((name.clone(), model::snap_grid(at.0), model::snap_grid(at.1)));
+        keep(s, &places);
     }
     (r.to_value(), name)
 }
 
 /// `connect` with the kind of cable the endpoints want (`wiring::recommended_crossover`),
 /// the oracle's name for it, and the first free port of an endpoint whose port is not given.
-fn connect_job(s: &Server, a: &str, pa: Option<String>, b: &str, pb: Option<String>) -> Value {
+fn connect_job(
+    s: &Server,
+    (a, pa): (&str, Option<String>),
+    (b, pb): (&str, Option<String>),
+    places: &Positions,
+) -> Value {
     let line = {
         let g = s.lock();
         let net = &g.net;
@@ -73,17 +87,34 @@ fn connect_job(s: &Server, a: &str, pa: Option<String>, b: &str, pb: Option<Stri
             if crossover { " --crossover" } else { "" }
         )
     };
-    s.dispatch(&line).0.to_value()
+    let (r, _) = s.dispatch(&line);
+    if r.is_ok() {
+        keep(s, places);
+    }
+    r.to_value()
 }
 
 /// Rename a component (`rename`), or a cable, which the channel refuses to rename.
-pub(super) fn rename_job(s: &Server, old: &str, new: &str) -> Value {
-    let cable = kind_of_cable(s, old);
-    match cable {
-        Some(crossover) => s.remake_cable(old, new, crossover),
-        None => s.set_field(old, "name", new),
+pub(super) fn rename_job(s: &Server, old: &str, new: &str, mut places: Positions) -> Value {
+    if let Some(crossover) = kind_of_cable(s, old) {
+        return s.remake_cable(old, new, crossover).to_value();
     }
-    .to_value()
+    let r = s.set_field(old, "name", new);
+    if r.is_ok() {
+        for p in places.iter_mut().filter(|p| p.0 == old) {
+            p.0 = new.to_string();
+        }
+        keep(s, &places);
+    }
+    r.to_value()
+}
+
+fn delete_job(s: &Server, name: &str, places: &Positions) -> Value {
+    let (r, _) = s.dispatch(&format!("del {name}"));
+    if r.is_ok() {
+        keep(s, places);
+    }
+    r.to_value()
 }
 
 /// Is this cable a crossover one? (`None`: there is no such cable.)
@@ -314,7 +345,11 @@ impl Ui {
 
     pub async fn add_node(&self, kind: &str, at: (f64, f64)) {
         let kind = kind.to_string();
-        if let Some((r, name)) = self.link.with_server(move |s| add_job(s, &kind, at)).await {
+        let places = self.canvas.places();
+        let job = self
+            .link
+            .with_server(move |s| add_job(s, &kind, at, places));
+        if let Some((r, name)) = job.await {
             if self.report(&r) {
                 // selected before a scene shows it
                 self.canvas.expect_rename(&name, &name, true);
@@ -325,9 +360,10 @@ impl Ui {
 
     pub async fn connect(&self, a: &str, pa: Option<String>, b: &str, pb: Option<String>) {
         let (a, b) = (a.to_string(), b.to_string());
+        let places = self.canvas.places();
         if let Some(r) = self
             .link
-            .with_server(move |s| connect_job(s, &a, pa, &b, pb))
+            .with_server(move |s| connect_job(s, (&a, pa), (&b, pb), &places))
             .await
         {
             self.report(&r);
@@ -399,7 +435,11 @@ impl Ui {
     pub async fn rename(&self, old: &str, new: &str) {
         self.canvas.expect_rename(old, new, true);
         let (o, n) = (old.to_string(), new.to_string());
-        let Some(r) = self.link.with_server(move |s| rename_job(s, &o, &n)).await else {
+        let places = self.canvas.places();
+        let job = self
+            .link
+            .with_server(move |s| rename_job(s, &o, &n, places));
+        let Some(r) = job.await else {
             return;
         };
         if !self.report(&r) {
@@ -454,8 +494,9 @@ impl Ui {
                 .any(|x| &x.name == c && (nodes.contains(&x.left.0) || nodes.contains(&x.right.0)))
         });
         for n in cables.into_iter().chain(nodes) {
-            let r = self.link.request(format!("del {n}")).await;
-            if !self.report(&r) {
+            let places = self.canvas.places();
+            let job = self.link.with_server(move |s| delete_job(s, &n, &places));
+            if !job.await.is_some_and(|r| self.report(&r)) {
                 break;
             }
         }

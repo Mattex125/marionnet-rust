@@ -1421,8 +1421,9 @@ impl Ui {
         } else if key == "name" {
             self.canvas.expect_rename(&name, &value, true);
             let (o, n) = (name.clone(), value.clone());
+            let places = self.canvas.places();
             self.link
-                .with_server(move |s| super::edit::rename_job(s, &o, &n))
+                .with_server(move |s| super::edit::rename_job(s, &o, &n, places))
                 .await
                 .unwrap_or_else(|| json!({"ok": false}))
         } else if spec.as_ref().is_some_and(|f| f.ty == FieldType::Script) {

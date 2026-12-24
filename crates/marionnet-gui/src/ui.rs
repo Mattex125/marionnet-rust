@@ -592,7 +592,7 @@ impl Ui {
 
     /// Wait (bounded) until every component has a place on the canvas (tests).
     pub fn all_placed(&self) -> bool {
-        !self.placing.get() && self.canvas.model().unplaced().is_empty()
+        !self.placing.get() && !self.canvas.model().to_place()
     }
 
     pub fn toasts_shown(&self) -> Vec<String> {
@@ -737,7 +737,7 @@ impl Ui {
 
     async fn show_scene(self: &Rc<Self>, scene: Scene) {
         let fresh = scene.project != self.scene.borrow().project;
-        let unplaced = self.canvas.set_scene(&scene, fresh);
+        let to_place = self.canvas.set_scene(&scene, fresh);
         if fresh {
             let labels = self.canvas.model().labels;
             for (which, on) in [("show-ports", labels.ports), ("show-addresses", labels.ip)] {
@@ -748,7 +748,7 @@ impl Ui {
         }
         let dot = scene.dot.clone();
         *self.scene.borrow_mut() = scene;
-        if !unplaced.is_empty() && !self.placing.replace(true) {
+        if to_place && !self.placing.replace(true) {
             // Graphviz, off the main thread; a component still unplaced afterwards (the
             // scene changed meanwhile) is placed at the next refresh
             let positions = gio::spawn_blocking(move || marionnet_core::dot::layout(&dot))
@@ -758,7 +758,7 @@ impl Ui {
                 .unwrap_or_default();
             self.canvas.place(&positions, false);
             self.placing.set(false);
-            if !self.canvas.model().unplaced().is_empty() {
+            if self.canvas.model().to_place() {
                 self.schedule_refresh();
             }
         }
