@@ -189,30 +189,24 @@ impl CoreLink {
 mod tests {
     use super::*;
 
+    fn new_link() -> CoreLink {
+        let inventory = marionnet_core::inventory::Inventory::default();
+        let server = Server::new(State::new(Arc::new(inventory))).unwrap();
+        CoreLink::new(Arc::new(server))
+    }
+
+    /// Wait for an answer in a main loop of one's own: the tests run together, and the
+    /// application's belongs to one thread at a time.
+    fn wait<T>(f: impl std::future::Future<Output = T>) -> T {
+        gtk::glib::MainContext::new().block_on(f)
+    }
+
     #[test]
     fn a_panicking_job_does_not_stop_the_queue() {
-        let server = Arc::new(
-            Server::new(State::new(Arc::new(
-                marionnet_core::inventory::Inventory::default(),
-            )))
-            .unwrap(),
-        );
-        let link = CoreLink::new(server);
-        let block = |f: std::pin::Pin<Box<dyn std::future::Future<Output = Option<u32>>>>| {
-            gtk::glib::MainContext::default().block_on(f)
-        };
-        let l2 = link.clone();
-        assert_eq!(
-            block(Box::pin(async move {
-                l2.with_server(|_| -> u32 { panic!("boom") }).await
-            })),
-            None
-        );
-        let l3 = link.clone();
-        assert_eq!(
-            block(Box::pin(async move { l3.with_server(|_| 7).await })),
-            Some(7)
-        );
+        let link = new_link();
+        let none = wait(link.with_server(|_| -> u32 { panic!("boom") }));
+        assert_eq!(none, None);
+        assert_eq!(wait(link.with_server(|_| 7)), Some(7));
     }
 
     #[test]
@@ -227,9 +221,7 @@ mod tests {
     /// While a project is being closed, and a guest does not want to shut down.
     #[test]
     fn a_power_off_does_not_wait_for_what_waits_for_the_guest() {
-        let inventory = marionnet_core::inventory::Inventory::default();
-        let server = Server::new(State::new(Arc::new(inventory))).unwrap();
-        let link = CoreLink::new(Arc::new(server));
+        let link = new_link();
         let (go_on, closing) = std::sync::mpsc::channel::<()>();
         let close: Job = Box::new(move |_| {
             let _ = closing.recv_timeout(std::time::Duration::from_secs(20));
@@ -237,7 +229,7 @@ mod tests {
         link.ordered.send_blocking(close).unwrap();
         for request in ["can m1", "poweroff m1", "poweroff-all"] {
             let t0 = std::time::Instant::now();
-            let answer = gtk::glib::MainContext::default().block_on(link.request(request));
+            let answer = wait(link.request(request));
             assert!(answer["error"].is_string() || answer["ok"] == true);
             let waited = t0.elapsed();
             assert!(waited.as_secs() < 10, "`{request}` waited {waited:?}");
