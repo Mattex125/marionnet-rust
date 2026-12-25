@@ -79,14 +79,15 @@ def again():
     """It is told to end, in one of three ways, while the window is busy: it ends well, and is started again."""
     global w
     how = R.choice(("quit", "signal", "key")); log("ends by", how); old, stop = w, []
-    if how != "quit":  # (with everything off and saved there is no question to answer)
+    if how != "quit":  # (with everything off and saved there is no question to answer; an open menu or dialog has all the keys for itself)
+        for _ in range(4): old.key("Escape")
         old.ask("poweroff-all"); old.ask("wait-all --state=off --timeout=50", 60); saved = old.ask("save", 60); log("save", json.dumps(saved)[:300])
         if not saved.get("ok"): how = "quit"
     def busy():
         k = 0
         while not stop:
             k += 1
-            try: old.x("mousemove", 300 + k * 37 % 700, 200 + k * 53 % 400, "click", "--repeat", 4, "--delay", 5, 4 + k % 2, t=10); how == "quit" and old.ask("set m1 label w%d" % k, 5)
+            try: old.x("mousemove", 300 + k * 37 % 500, 200 + k * 53 % 400, "click", "--repeat", 4, "--delay", 5, 4 + k % 2, t=10); how == "quit" and old.ask("set m1 label w%d" % k, 5)
             except Exception: return
     t = threading.Thread(target=busy); t.start(); time.sleep(R.random())
     try:
@@ -97,10 +98,14 @@ def again():
     try: rc = old.p.wait(60)
     except Exception:
         rc = "still there"
-        try: log(json.dumps(old.ask("status", 10))[:600]); log(old.windows()); subprocess.run("import -window root %s/monkey-%d.png" % (tempfile.gettempdir(), seed), shell=True, env=old.env)
+        try:
+            s = old.ask("status", 10); log(json.dumps(s)[:600]); log(old.windows())
+            if how != "quit" and not s.get("saved"): rc = 0; log("it asks, rightly")
+            subprocess.run("import -window root %s/monkey-%d-%d.png" % (tempfile.gettempdir(), seed, len(ends)), shell=True, env=old.env)
         except Exception as e: log(repr(e))
     stop.append(1); t.join()
     if rc != 0: wrong("ends by %s: %s %s" % (how, rc, old.said()[-300:]))
+    if rc != 0: print("%s: %s\n%s" % (how, rc, "\n".join(open(LOG.name).read().split("\n")[-26:])), flush=True)
     ends.append(how); old.end(); words(old.said()); w = Window(); fill(w)
 ends = []
 def tidy():

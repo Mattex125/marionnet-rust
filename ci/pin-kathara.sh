@@ -9,6 +9,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 lock=$here/crates/oracle-harness/kathara.lock
 retry=$here/ci/retry.sh
+export RETRY_SECONDS=600
 
 while IFS='=' read -r _ pinned; do
   ref=${pinned%@*}           # kathara/frr:9
@@ -47,8 +48,8 @@ if [[ $cur != "$want" ]]; then
   # disabled: Kathará configures its xtables mount, then enables it. Tried three times; a
   # half-installed plugin is removed before the next try.
   for i in 1 2 3; do
-    docker plugin install --grant-all-permissions --disable --alias "$name" "$repo@$digest" \
-      >/dev/null && break
+    timeout -k 10 "$RETRY_SECONDS" docker plugin install --grant-all-permissions --disable --alias "$name" \
+      "$repo@$digest" >/dev/null && break
     docker plugin rm -f "$name" >/dev/null 2>&1 || true
     ((i < 3)) || { echo "pin-kathara: could not install $name" >&2; exit 1; }
     sleep $((20 * i))

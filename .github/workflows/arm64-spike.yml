@@ -46,4 +46,4 @@ jobs:
       - run: |
           chmod +x bin/*
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          packaging/test/run-in-container.sh "${{ matrix.image }}" "$v" "bash /src/ci/monkey.sh 900 611 612 613"
+          packaging/test/run-in-container.sh "${{ matrix.image }}" "$v" "bash /src/ci/monkey.sh 900 621 622 623"

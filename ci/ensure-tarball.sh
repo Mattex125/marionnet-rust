@@ -26,7 +26,8 @@ images)
   rm -f "$f"
   echo "::warning::the cache did not give back the images: fetching them here"
   zstd -dc "$t/oracle.tar.zst" | sudo tar -C / -xf -
-  sudo bash "$here/ci/fetch-images.sh"
+  # half an hour for each try: a gigabyte, and a site that can fall silent
+  sudo RETRY_SECONDS=1800 bash "$here/ci/fetch-images.sh"
   sudo tar -C / --sparse -cf - opt/oracle/images | zstd -T0 -q -o "$f"
   ;;
 *) echo "usage: $0 oracle|images" >&2; exit 2 ;;

@@ -17,9 +17,11 @@
 //! same name is taken: an old release of this program still finds its machines.
 
 use super::{has_image, podman};
+use crate::{serve, uml};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// An image of the catalogue.
 #[derive(Debug)]
@@ -130,33 +132,148 @@ fn known(image: &str) -> Option<&'static Known> {
     CATALOGUE.iter().find(|k| full_reference(k.image) == full)
 }
 
+/// A registry, or what is between it and us, can accept and then say nothing, and Podman waits
+/// for its words for ever: after this long without any, the download is begun again.
+const SILENCE: Duration = Duration::from_secs(60);
+/// Less than this is nothing: Podman reads some bytes of its own while it waits.
+const SOMETHING: u64 = 16 << 10;
+
+/// How a download has ended.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    Well,
+    Badly,
+    /// By us: nothing arrived any more.
+    Silent,
+    /// By us, who have been told to end.
+    Stopped,
+}
+
 /// `podman pull`, its progress shown, a few tries: a registry that says "too many requests" or
 /// a network that drops are no reason to start again by hand. `once`: a single one.
-fn pull(reference: &str, once: bool) -> bool {
-    for wait in if once { &[0][..] } else { &[2, 6, 0] } {
-        let done = Command::new("podman")
-            .args(["pull", "--", reference])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if done {
-            return true;
+fn pull(reference: &str, once: bool) -> Ended {
+    let mut waits = if once { &[][..] } else { &[2, 6] }.iter();
+    loop {
+        let mut podman = Command::new("podman");
+        podman.args(["pull", "--", reference]);
+        let ended = watched(podman.stdin(Stdio::null()).stdout(Stdio::null()), SILENCE);
+        if ended == Ended::Silent {
+            let seconds = SILENCE.as_secs();
+            eprintln!("marionnet images: nothing has arrived for {seconds} seconds");
+            // it has already had the time of two
+            waits.next();
         }
-        std::thread::sleep(Duration::from_secs(*wait));
+        let wait = match waits.next() {
+            Some(wait) if matches!(ended, Ended::Badly | Ended::Silent) => *wait,
+            _ => return ended,
+        };
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(wait) {
+            if serve::told_to_end().is_some() {
+                return Ended::Stopped;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
-    false
+}
+
+/// Run `download` to its end, or end it: when for so long neither it nor those that it has
+/// started have read anything, or when we are told to end (`serve::on_ending_signals`).
+fn watched(download: &mut Command, silence: Duration) -> Ended {
+    let Ok(mut child) = download.spawn() else {
+        return Ended::Badly;
+    };
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(child.wait().is_ok_and(|s| s.success())));
+    // (not by the clock: Ctrl+Z stops all of us)
+    let step = Duration::from_millis(250);
+    let (mut so_far, mut news, mut quiet) = (HashMap::new(), 0, Duration::ZERO);
+    let mut folders = HashSet::new();
+    let ended = loop {
+        let ended = rx.recv_timeout(step);
+        let told = serve::told_to_end().is_some();
+        match ended {
+            Ok(true) => return Ended::Well,
+            Ok(false) if told => break Ended::Stopped,
+            Ok(false) => break Ended::Badly,
+            Err(_) => quiet += step,
+        }
+        let mut all: Vec<u32> = uml::descendants_of(pid).iter().map(|d| d.0).collect();
+        all.push(pid);
+        folders.extend(halfway(&all));
+        for p in &all {
+            if let Some(now) = read_by(*p) {
+                news += now.saturating_sub(so_far.insert(*p, now).unwrap_or(0));
+            }
+        }
+        // nor is it a silence when it cannot be told: a script of that name may have somebody
+        // else, whom we do not see, do the work
+        let itself = |p: &u32| {
+            let exe = std::fs::read_link(format!("/proc/{p}/exe"));
+            exe.is_ok_and(|exe| exe.file_name() == Some(download.get_program()))
+        };
+        if news >= SOMETHING || !all.iter().any(itself) {
+            (news, quiet) = (0, Duration::ZERO);
+        }
+        if told || quiet >= silence {
+            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            if rx.recv_timeout(Duration::from_secs(2)).is_err() {
+                uml::kill_descendants_then(pid);
+                let _ = rx.recv();
+            }
+            break if told { Ended::Stopped } else { Ended::Silent };
+        }
+    };
+    for dir in folders {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    ended
+}
+
+/// The bytes that a process has read so far, from the network or from wherever.
+fn read_by(pid: u32) -> Option<u64> {
+    let io = std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+    let read = io.lines().find_map(|l| l.strip_prefix("rchar:"))?;
+    read.trim().parse().ok()
+}
+
+/// The folders where these processes of Podman's are writing what they download: when it is
+/// ended, by us or by Ctrl+C, it leaves them, some hundred megabytes, in `/var/tmp`.
+fn halfway(processes: &[u32]) -> Vec<PathBuf> {
+    let open = |pid: &u32| std::fs::read_dir(format!("/proc/{pid}/fd")).ok();
+    let files = processes.iter().filter_map(open).flatten().flatten();
+    files
+        .filter_map(|fd| Some(fd.path().read_link().ok()?.parent()?.to_path_buf()))
+        .filter(|dir| {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("container_images_storage")
+        })
+        .collect()
 }
 
 /// Download `image`, unless it is here already, under its usual name.
 fn obtain(image: &str) -> Result<(), String> {
     let full = full_reference(image);
+    let because = |ended| match ended {
+        Ended::Silent => format!("{image} cannot be downloaded: its registry says nothing"),
+        Ended::Stopped => format!("{image}: its download was stopped"),
+        _ => format!("{image} cannot be downloaded"),
+    };
     // some version of it: `podman load` brought it, on a computer without a network
     let here = has_image(&full)?;
     if let Some(k) = known(image) {
         let tested = format!("{}@{}", repository(&full), k.digest);
-        if has_image(&tested)? || pull(&tested, here) {
-            return podman(&["tag", &tested, &full]).map(|_| ());
+        let ended = if has_image(&tested)? {
+            Ended::Well
+        } else {
+            pull(&tested, here)
+        };
+        match ended {
+            Ended::Well => return podman(&["tag", &tested, &full]).map(|_| ()),
+            Ended::Badly => {}
+            Ended::Silent if here => {}
+            _ => return Err(because(ended)),
         }
         println!(
             "{image}: the version tested with this release cannot be downloaded{}",
@@ -167,10 +284,12 @@ fn obtain(image: &str) -> Result<(), String> {
             }
         );
     }
-    if here || pull(&full, false) {
-        Ok(())
-    } else {
-        Err(format!("{image} cannot be downloaded"))
+    if here {
+        return Ok(());
+    }
+    match pull(&full, false) {
+        Ended::Well => Ok(()),
+        ended => Err(because(ended)),
     }
 }
 
@@ -217,6 +336,9 @@ pub fn fetch(wanted: &[String], only: &[String], dry_run: bool) -> bool {
             Err(e) => {
                 eprintln!("marionnet images: {e}");
                 ok = false;
+                if serve::told_to_end().is_some() {
+                    break;
+                }
             }
         }
     }
@@ -265,6 +387,67 @@ pub fn list() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::serve::tests::alone;
+
+    #[test]
+    fn a_download_that_brings_nothing_more_is_ended() {
+        let run = |program: &str, script: &str, silence| {
+            let t0 = Instant::now();
+            let ended = watched(Command::new(program).args(["-c", script]), silence);
+            (ended, t0.elapsed())
+        };
+        let (second, long) = (Duration::from_secs(1), Duration::from_secs(60));
+        assert_eq!(run("bash", "exit 0", long).0, Ended::Well);
+        assert_eq!(run("bash", "exit 3", long).0, Ended::Badly);
+        assert_eq!(run("/no/such/program", "", long).0, Ended::Badly);
+        // it stops halfway, and does not listen when it is told to end
+        let some = "head -c 100000 /dev/zero > /dev/null";
+        let deaf = format!("trap '' TERM; {some}; sleep 300; sleep 300");
+        let (ended, took) = run("bash", &deaf, second);
+        assert_eq!(ended, Ended::Silent);
+        assert!(took < long, "{took:?}");
+        // something arrives all the time, for longer than a silence may last
+        let slow = format!("for i in $(seq 25); do {some}; sleep .2; done");
+        let (ended, took) = run("bash", &slow, 4 * second);
+        assert_eq!(ended, Ended::Well);
+        assert!(took > 4 * second, "{took:?}");
+        // this is not what its name says: somebody else may do the work, and not say how it goes
+        let tmp = tempfile::tempdir().unwrap();
+        let podman = tmp.path().join("podman");
+        std::os::unix::fs::symlink("/bin/bash", &podman).unwrap();
+        let ended = run(podman.to_str().unwrap(), "sleep 3; exit 0", second).0;
+        assert_eq!(ended, Ended::Well);
+    }
+
+    /// Whoever ends us while Podman downloads finds neither it nor what it had downloaded.
+    #[test]
+    fn a_download_that_is_stopped_leaves_nothing() {
+        let code = alone(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let theirs = tmp.path().join("container_images_storage123");
+            let other = tmp.path().join("other");
+            std::fs::create_dir(&other).unwrap();
+            let script = "mkdir \"$1\"; exec 3> \"$2/1\" 4> \"$1/1\"; while :; do sleep .1; done";
+            let mut podman = Command::new("bash");
+            podman
+                .args(["-c", script, "podman"])
+                .args([&theirs, &other]);
+            serve::on_ending_signals(|_| {});
+            let begun = theirs.join("1");
+            std::thread::spawn(move || {
+                while !begun.exists() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+            });
+            assert_eq!(watched(&mut podman, Duration::MAX), Ended::Stopped);
+            assert_eq!(uml::descendants_of(std::process::id()), []);
+            assert!(!theirs.exists() && other.join("1").exists());
+            drop(tmp);
+            std::process::exit(42);
+        });
+        assert_eq!(code, Some(42));
+    }
 
     #[test]
     fn references() {

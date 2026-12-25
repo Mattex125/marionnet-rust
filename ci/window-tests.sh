@@ -33,7 +33,7 @@ case ${1:-} in
       -w "$here" "$image" bash -c "${MRN_CONTAINER_PRELUDE:-true} && ci/window-tests.sh inside" ;;
   inside)
     if command -v pacman >/dev/null; then
-      ci/retry.sh 3 pacman -Syu --noconfirm --needed gtk4 libadwaita gtksourceview5 graphviz vde2 \
+      RETRY_SECONDS=600 ci/retry.sh 3 pacman -Syu --noconfirm --needed gtk4 libadwaita gtksourceview5 graphviz vde2 \
         xorg-server-xvfb xorg-xauth cantarell-fonts ttf-dejavu >/dev/null
       pacman -Q gtk4 libadwaita
     else

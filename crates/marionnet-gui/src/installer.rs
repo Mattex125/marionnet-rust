@@ -15,7 +15,6 @@ use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicI32, Ordering};
 
 const SCRIPT: &str = include_str!("../../../host/marionnet-install.sh");
 
@@ -41,9 +40,6 @@ if command -v curl > /dev/null; then
   }
 fi
 "#;
-
-/// The signal by which we were told to end.
-static TOLD: AtomicI32 = AtomicI32::new(0);
 
 pub struct Installer {
     /// The script, under the name that it gives its own messages; its temporary files.
@@ -114,7 +110,6 @@ impl Installer {
             }
         }
         serve::on_ending_signals(|signal| {
-            TOLD.store(signal, Ordering::Relaxed);
             for (pid, _) in uml::descendants_of(std::process::id()) {
                 unsafe { libc::kill(pid as i32, signal) };
             }
@@ -136,9 +131,9 @@ impl Installer {
                 );
             }
         }
-        match TOLD.load(Ordering::Relaxed) {
-            0 => status.code().unwrap_or(1),
-            signal => 128 + signal,
+        match serve::told_to_end() {
+            None => status.code().unwrap_or(1),
+            Some(signal) => 128 + signal,
         }
     }
 

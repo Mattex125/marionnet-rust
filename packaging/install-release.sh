@@ -151,10 +151,10 @@ fetch() {  # fetch NAME: the release file NAME into $work
   local with code=0
   if command -v curl >/dev/null; then
     with=curl
-    curl -fL --progress-bar -o "$work/$name" "$url" || code=$?
+    curl -fL --progress-bar --connect-timeout 30 --speed-time 60 -o "$work/$name" "$url" || code=$?
   elif command -v wget >/dev/null; then
     with=wget
-    wget -q --show-progress -O "$work/$name" "$url" || code=$?
+    wget -q --show-progress -T 30 -t 10 -O "$work/$name" "$url" || code=$?
   else
     die "neither curl nor wget is installed"
   fi
