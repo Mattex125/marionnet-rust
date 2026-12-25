@@ -63,7 +63,7 @@ pub enum Need {
     Images,
     /// /dev/net/tun + the privileged gates (eth42 taps, bridges).
     NetAdmin,
-    /// 32-bit UML kernel runnable (libc6:i386) — the guignol router image.
+    /// 32-bit UML kernel runnable (the 32-bit C library) — the guignol router image.
     I386,
     /// Outbound Internet from the guests.
     Internet,
@@ -288,8 +288,9 @@ fn missing_need(env: &Env, n: Need) -> Option<&'static str> {
     match n {
         Need::Images => (!env.have_images()).then_some("UML images not installed"),
         Need::NetAdmin => (!env.have_net_admin()).then_some("no /dev/net/tun or privileged gates"),
-        Need::I386 => (!Path::new("/lib/i386-linux-gnu/libc.so.6").exists())
-            .then_some("libc6:i386 not installed"),
+        // whichever package it comes from: libc6:i386, libc6-i386, lib32-glibc
+        Need::I386 => (!Path::new("/lib/ld-linux.so.2").exists())
+            .then_some("the 32-bit C library is not installed"),
         Need::Uml64 => host_has_amx().then_some("host CPU has AMX: the x86_64 UML kernel 6.12.95 cannot set guest FP registers (errno 14)"),
         Need::Oracle => (!env.oracle_bin.exists())
             .then_some("the oracle is not installed (oracle/setup-native.sh): this case reads and writes with both implementations"),

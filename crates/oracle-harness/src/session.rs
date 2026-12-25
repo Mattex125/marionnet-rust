@@ -345,6 +345,8 @@ impl Session {
             .env("LANGUAGE", "C")
             .env("LC_ALL", "C")
             .env("LANG", "C")
+            // the goldens' time zone, whatever this computer's
+            .env("TZ", "Etc/UTC")
             .env("TMPDIR", dir.join("tmp"))
             .env("MARIONNET_TMPDIR", dir.join("tmp"))
             .env("UML_DIR", dir.join("home/.uml"))
@@ -446,6 +448,15 @@ impl Session {
             return Err(format!("{e} (session dir {})", s.dir.display()));
         }
         Ok(s)
+    }
+
+    /// The folder of the port under test, when its gates are beside it: a package installed it.
+    pub fn own_gates(&self) -> Option<PathBuf> {
+        let (Backend::Rust(program) | Backend::Gui(program)) = &self.backend else {
+            return None;
+        };
+        let folder = program.canonicalize().ok()?.parent()?.to_path_buf();
+        folder.join("marionnet-tap.sh").is_file().then_some(folder)
     }
 
     pub fn ctl(&self, line: &str) -> Result<Reply, String> {

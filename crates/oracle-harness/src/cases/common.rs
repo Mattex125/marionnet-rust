@@ -14,8 +14,17 @@ use std::time::{Duration, Instant};
 
 /// A normalizer that knows the session's paths.
 pub fn normalizer(s: &Session) -> Normalizer {
-    Normalizer::new()
-        .with_literal(s.work().display().to_string(), "<WORK>")
+    // the console of a switch has another name since VDE 2.3.3
+    let mut n = Normalizer::new().with_literal("vdeterm ", "unixterm ");
+    // the original's gates, which the goldens name, and those that a package installs beside
+    // the port, which it calls by their path
+    if let Some(own) = s.own_gates() {
+        let at = |name: &str| own.join(name).display().to_string();
+        n = n
+            .with_literal(at("marionnet-tap.sh"), "marionnet-tap.sh")
+            .with_literal(at("marionnet-"), "/usr/local/bin/marionnet-");
+    }
+    n.with_literal(s.work().display().to_string(), "<WORK>")
         .with_literal(s.dir.join("tmp").display().to_string(), "<TMP>")
         .with_literal(s.dir.join("home").display().to_string(), "<HOME>")
         .with_literal(s.dir.join("kernels").display().to_string(), "<KERNELS>")
