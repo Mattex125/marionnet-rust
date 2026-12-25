@@ -194,7 +194,8 @@ fn start_once(sh: &Shared, id: u64) -> bool {
         Err(NotStarted::Disk(..)) => {}
         Err(NotStarted::Kernel(e)) => {
             let what = format!("could not be started ({e})");
-            unexpected_end(&mut st, &name, &kernel, &what)
+            say_that_it_ended(&mut st, &name, &kernel, &what);
+            destroy_node(&mut st, &name)
         }
     }
     false
@@ -573,8 +574,7 @@ fn spawn_node_processes(st: &mut State, name: &str) {
     let switch_like = matches!(n.kind, Kind::Switch | Kind::WorldGateway);
     let prefix = format!("{}-{name}-socket-", if hub { "hub" } else { "switch" });
     let socket = sim::reserve_socket_name(&dir, &prefix, &mut st.net.rng);
-    let mgmt = switch_like
-        .then(|| sim::reserve_socket_name(&dir, &format!("{prefix}mgmt-"), &mut st.net.rng));
+    let mgmt = switch_like.then(|| sim::reserve_management_name(&dir, &prefix, &mut st.net.rng));
     let fstp = (n.kind == Kind::Switch).then_some(n.activate_fstp);
     let hn = hublet_sockets.len();
     let args = sim::vde_switch_args(hub, hn, fstp, &socket, mgmt.as_deref());
@@ -1015,23 +1015,65 @@ pub fn gracefully_restart(st: &State, name: &str) {
 /// The death monitor's callback: `pid` died while still monitored.
 pub fn on_death(st: &mut State, pid: u32) {
     let Some(sim) = st.sim.as_ref() else { return };
-    if let Some((cable, p)) = sim.cables.iter().find(|(_, p)| p.pid == pid) {
+    let mut cables = sim.cables.iter();
+    if let Some((cable, p)) = cables.find(|(_, p)| p.pid == pid && !p.is_alive()) {
         let (cable, dead) = (cable.clone(), p.clone());
         return cable_died(st, &cable, dead);
     }
-    let owner = sim.nodes.iter().find_map(|(name, d)| {
+    let Some((name, process)) = owner_of(st, pid) else {
+        return;
+    };
+    if takes_its_time(st, &name) {
+        // (a task: nobody waits for it meanwhile, and no other touches the component)
+        return enqueue(st, Box::new(move |sh: &Shared| left_without(sh, pid)));
+    }
+    say_that_it_ended(st, &name, &process, "died unexpectedly");
+    destroy_node(st, &name);
+}
+
+/// The component that `pid`, which ended, was a process of, and how that was called. (Another may
+/// have its number by now.)
+fn owner_of(st: &State, pid: u32) -> Option<(String, String)> {
+    st.sim.as_ref()?.nodes.iter().find_map(|(name, d)| {
         d.hublets
             .iter()
             .chain(d.uml.iter().filter_map(|u| u.process.as_ref()))
             .chain(d.main.iter())
             .chain(d.internals.iter())
             .chain(d.accessories.iter())
-            .find(|p| p.pid == pid)
-            .map(|p| (name.clone(), p.program.clone()))
-    });
-    let Some((name, program)) = owner else { return };
-    let process = format!("{} with pid {pid}", file_name_of(&program));
-    unexpected_end(st, &name, &process, "died unexpectedly");
+            .find(|p| p.pid == pid && !p.is_alive())
+            .map(|p| {
+                let process = format!("{} with pid {pid}", file_name_of(&p.program));
+                (name.clone(), process)
+            })
+    })
+}
+
+/// Its guest still runs, or this computer has something to have back: seconds, to stop it.
+fn takes_its_time(st: &State, name: &str) -> bool {
+    let of_name = |i: usize| (st.net.nodes[i].kind, st.net.nodes[i].state);
+    let Some((kind, DevState::On | DevState::Sleeping)) = st.net.node_index(name).map(of_name)
+    else {
+        return false;
+    };
+    let device = st.sim.as_ref().and_then(|s| s.nodes.get(name));
+    let kernel = device.and_then(|d| d.uml.as_ref()?.process.as_ref());
+    crate::bridge::is_bridge(kind) || kernel.is_some_and(|p| p.is_alive())
+}
+
+/// `pid` died, and what it was a process of takes its time to stop.
+fn left_without(sh: &Shared, pid: u32) {
+    let name = {
+        let mut st = lock(sh);
+        // (none: it was stopped before this task came)
+        let Some((name, process)) = owner_of(&st, pid) else {
+            return;
+        };
+        say_that_it_ended(&mut st, &name, &process, "died unexpectedly");
+        name
+    };
+    stop_unlocked(sh, &name, false, Duration::ZERO);
+    destroy_node(&mut lock(sh), &name);
 }
 
 /// The process of a cable is dead: another takes its place, unless it is the third that ends
@@ -1095,8 +1137,8 @@ fn why_a_kernel_ends(st: &State, name: &str, kernel: &Path) -> Option<String> {
     }
 }
 
-/// A process that `name` needs is not there any more: stop the component, and say it.
-fn unexpected_end(st: &mut State, name: &str, process: &str, what: &str) {
+/// A process that `name` needs is not there any more: why, and that the component is stopped.
+fn say_that_it_ended(st: &mut State, name: &str, process: &str, what: &str) {
     let node = st.net.node_index(name).map(|i| &st.net.nodes[i]);
     let (kind, id) = node.map_or((Kind::Switch, None), |n| (n.kind, Some(n.id)));
     if let Some(s) = st.sim.as_mut() {
@@ -1112,7 +1154,6 @@ fn unexpected_end(st: &mut State, name: &str, process: &str, what: &str) {
         })
         .map(|r| format!(" The reason: {r}."))
         .unwrap_or_default();
-    destroy_node(st, name);
     let body = format!(
         "The process {process} allowing the simulation of {} {name} {what}. It was necessary to stop \"{name}\" to maintain a consistent state.{reason}",
         device_type(kind)

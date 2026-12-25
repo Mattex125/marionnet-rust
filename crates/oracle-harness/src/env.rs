@@ -99,6 +99,7 @@ impl Env {
             run_uid,
             run_gid,
             helper_dir,
+            // (a short name: those of the sockets in it are cut when they have no room)
             scratch: var("MRN_SCRATCH")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("/tmp/mrn-harness")),

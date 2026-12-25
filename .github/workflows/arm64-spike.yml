@@ -4,9 +4,6 @@ on:
     branches: [claude/arm64-spike]
 permissions:
   contents: read
-concurrency:
-  group: trial-${{ github.sha }}
-  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -31,39 +28,22 @@ jobs:
             bin/
             dist/
           retention-days: 3
-  suite:
+  # random clicks on the installed window
+  monkey:
     needs: build
     strategy:
       fail-fast: false
       matrix:
         image: ["debian:13", "ubuntu:26.04", "archlinux:latest"]
-        backend: [rust, gui]
-        levels: ["L1,L2", "L3"]
-    name: suite (${{ matrix.image }}, ${{ matrix.backend }}, ${{ matrix.levels }})
+    name: monkey (${{ matrix.image }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: built
-      - uses: actions/cache/restore@v6
-        if: matrix.levels == 'L3'
-        with:
-          path: ${{ runner.temp }}/images.tar.zst
-          key: images-${{ hashFiles('ci/fetch-images.sh') }}-v1
-          fail-on-cache-miss: true
-      - name: The original's images, and its labs
-        if: matrix.levels == 'L3'
-        run: |
-          zstd -dc "$RUNNER_TEMP/images.tar.zst" | sudo tar -C / -xf -
-          commit=$(sed -n 's/^ORACLE_COMMIT=.*:-\([0-9a-f]\{40\}\)}"$/\1/p' oracle/setup-native.sh)
-          sudo git init -q /opt/oracle/src
-          sudo ci/retry.sh 3 git -C /opt/oracle/src fetch -q --depth 1 https://git.launchpad.net/marionnet "$commit"
-          sudo git -C /opt/oracle/src checkout -q FETCH_HEAD -- doc-src/labs
       - run: |
           chmod +x bin/*
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          sudo mkdir -p /opt/oracle
-          DOCKER_ARGS="-v /opt/oracle:/opt/oracle:ro --shm-size 4g" CHECK="bash /src/ci/elsewhere.sh ${{ matrix.backend }} ${{ matrix.levels }}" \
-            packaging/test/run-in-container.sh "${{ matrix.image }}" "$v"
+          packaging/test/run-in-container.sh "${{ matrix.image }}" "$v" "bash /src/ci/monkey.sh 900 601 602 603"

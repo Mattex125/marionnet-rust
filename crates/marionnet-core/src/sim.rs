@@ -84,7 +84,7 @@ impl Process {
             let _ = std::fs::remove_file(s);
         }
     }
-    fn ends_within(&self, time: Duration) -> bool {
+    pub fn ends_within(&self, time: Duration) -> bool {
         let asked = Instant::now();
         while self.is_alive() && asked.elapsed() < time {
             std::thread::sleep(Duration::from_millis(1));
@@ -267,18 +267,31 @@ pub fn vde_prefix() -> String {
     crate::config::variable("MARIONNET_VDE_PREFIX").unwrap_or_default()
 }
 
-/// The longest name of a switch's folder of sockets: the address of a Unix socket has 107 bytes,
-/// and VDE adds `/ctl` to that name, then `/012.345` for each of its clients.
-const LONGEST_SOCKET: usize = 99;
+/// The longest name of a Unix socket.
+const LONGEST_SOCKET: usize = 107;
+
+/// The longest name of a switch's folder of sockets: VDE adds to it `/ctl`, `/012.345` for each
+/// of its clients, and what a client calls its own, `/.1234567-00000` with the number of its
+/// process (VDE 2.3.3, the one of Arch, ends at once when there is no room for it).
+const LONGEST_FOLDER: usize = LONGEST_SOCKET - "/.1234567-00000".len();
 
 /// How long a VDE program may take to open its sockets.
 const SOCKETS_DEADLINE: Duration = Duration::from_secs(30);
 
-/// A fresh socket name `<dir>/<prefix><digits>` that does not exist. (The prefix has the name
-/// of the component in it: it is cut when there is no room for it.)
+/// A fresh name `<dir>/<prefix><digits>` for a folder of sockets. (The prefix has the name of
+/// the component in it: it is cut when there is no room for it.)
 pub fn reserve_socket_name(dir: &Path, prefix: &str, rng: &mut Rng) -> PathBuf {
+    fresh_name(dir, prefix, LONGEST_FOLDER, rng)
+}
+
+/// The same for the socket that a switch takes commands from: nothing is added to its name.
+pub fn reserve_management_name(dir: &Path, prefix: &str, rng: &mut Rng) -> PathBuf {
+    fresh_name(dir, &format!("{prefix}mgmt-"), LONGEST_SOCKET, rng)
+}
+
+fn fresh_name(dir: &Path, prefix: &str, longest: usize, rng: &mut Rng) -> PathBuf {
     let digits = "/999999999".len();
-    let room = LONGEST_SOCKET.saturating_sub(dir.as_os_str().len() + digits);
+    let room = longest.saturating_sub(dir.as_os_str().len() + digits);
     let prefix = prefix.get(..room).unwrap_or(prefix);
     loop {
         let p = dir.join(format!("{prefix}{}", 100_000 + rng.int(899_900_000)));
@@ -1026,6 +1039,22 @@ mod tests {
         );
         assert_eq!(parse_blink("please-die"), None);
         assert_eq!(parse_blink("((id: 7; port: 2))"), None);
+    }
+
+    #[test]
+    fn the_sockets_of_a_client_have_room_too() {
+        // the longest folder in which a project can be unpacked, and the longest pid there is
+        let dir = PathBuf::from(format!("/{}/marionnet-123456789.dir", "t".repeat(47)));
+        for prefix in ["hublet-12-socket-", "m1-socket-", &"n".repeat(200)] {
+            let socket = reserve_socket_name(&dir, prefix, &mut Rng::new());
+            assert_eq!(socket.parent(), Some(dir.as_path()));
+            for theirs in ["ctl", "012.345", ".4194304-00000"] {
+                let path = socket.join(theirs);
+                assert!(path.as_os_str().len() <= 107, "{}", path.display());
+            }
+            let path = reserve_management_name(&dir, prefix, &mut Rng::new());
+            assert!(path.as_os_str().len() <= 107, "{}", path.display());
+        }
     }
 
     #[test]

@@ -64,28 +64,37 @@ session with it open, pieces of its machines stayed, in the original too, and ea
 processor busy until the next restart of the computer. On a busy computer it happened after an
 ordinary shutdown of a machine as well. Now all of a machine ends with it.
 
-**Repaired too.** A cable can be unplugged while the network runs, and plugged in again, from
-its menu (*Disconnect*, *Reconnect*), as in the original: only a script could do it. *Restart
-Now*, after a change to a running machine's address, restarts it. A project is not copied
-elsewhere while it runs, nor a running machine's disk exported, as in the original: the copy
-would have been half written. Where an old Marionnet was installed, a new machine gets the
-newest kernel it can run on, no longer an old one that does not boot; and the kernels, images
-and variants you keep in `~/.marionnet` are seen. A loss written `5%`, with the sign, or `0,5`,
-with a comma, is that loss: both counted for nothing. Started by root, Marionnet says that it should
-not be, as the original does. A machine that does not want to shut down kept you waiting for more
-than a minute, in silence, also when you closed the project: now you are told, and *Power Off*
-ends it at once. With the temporary folder on a USB stick no machine started: another is used, and
-the notice says why. `marionnet images` waited for ever for a site that does not answer: now it gives
-up, and says so. In the drawing the light of a port, and its name, could end up under a component or
-under what is written there: now they are always in sight. So is the component you choose: beside
-the right border its own properties covered it, and a double click there never opened its terminal.
-On a Wayland desktop without GNOME's settings (Hyprland, Sway) some texts were a column one word
-wide. The window could die, on a busy computer, just after a menu closed under the pointer (a fault
-of GTK before 4.18). Ctrl+C in the terminal, while a project was being written for the first time,
-left nothing of it: what was asked before is now done before Marionnet ends. Nothing was arranged in
-the drawing with the Graphviz that Arch Linux has now (16), nor with any other when a component was
-called `edge` or `node`; and the drawing exported for Graphviz can be rendered again, with the kind of
-each component written in its place.
+**Repaired too**
+
+- *Cables.* One can be unplugged while the network runs, and plugged in again, from its menu
+  (*Disconnect*, *Reconnect*), as in the original: only a script could do it. A loss written `5%`,
+  with the sign, or `0,5`, with a comma, is that loss: both counted for nothing.
+- *Machines.* *Restart Now*, after a change to a running machine's address, restarts it. One that
+  does not want to shut down kept you waiting for more than a minute, in silence, also when you
+  closed the project: now you are told, and *Power Off* ends it at once. When the kernel of one
+  ended by itself, whatever you asked waited three seconds. With the temporary folder on a USB
+  stick none started: another is used, and the notice says why.
+- *Projects.* None is copied elsewhere while it runs, nor a running machine's disk exported, as in
+  the original: the copy would have been half written. Ctrl+C in the terminal, while a project was
+  being written for the first time, left nothing of it: what was asked before is now done before
+  Marionnet ends.
+- *The drawing.* The light of a port, and its name, could end up under a component or under what is
+  written there: now they are always in sight. So is the component you choose: beside the right
+  border its own properties covered it, and a double click there never opened its terminal. Nothing
+  was arranged when a component was called `edge` or `node`; and the drawing exported for Graphviz
+  can be rendered again, with the kind of each component written in its place.
+- *The newest distributions.* On Debian 13, Ubuntu 26.04 and Arch the clocks of the original's
+  Debian machines stood at UTC: they have the time zone of the computer again. On Arch nothing was
+  arranged in the drawing, with the Graphviz that it has now (16), and a component with a very long
+  name did not start.
+- *The window.* It could die, on a busy computer, just after a menu closed under the pointer (a
+  fault of GTK before 4.18). On a Wayland desktop without GNOME's settings (Hyprland, Sway) some
+  texts were a column one word wide.
+- *Images.* Where an old Marionnet was installed, a new machine gets the newest kernel it can run
+  on, no longer an old one that does not boot; and the kernels, images and variants you keep in
+  `~/.marionnet` are seen. `marionnet images` waited for ever for a site that does not answer: now
+  it gives up, and says so.
+- Started by root, Marionnet says that it should not be, as the original does.
 
 **An independent test** went through the whole program before this release. What it found, some
 fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionnets open at once

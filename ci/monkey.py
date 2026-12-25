@@ -86,7 +86,7 @@ def tidy():
     try:
         if not w.ask("status", 45)["active"]: fill(w)
     except Exception as e: return wrong("no answer to status: %r" % e)
-    if time.time() - t > 2: wrong("status took %.1f s" % (time.time() - t))
+    if time.time() - t > 1: wrong("status took %.1f s" % (time.time() - t))
 w = Window(); fill(w); t0 = time.time(); n = 0
 while time.time() - t0 < lasts:
     n += 1; p = R.random(); X, Y = R.randrange(1200), R.randrange(800)

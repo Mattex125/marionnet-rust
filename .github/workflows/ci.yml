@@ -1,0 +1,165 @@
+# Tier 1, on every push and pull request: what needs neither the oracle nor real guests.
+# The differential L1 runs against the recorded goldens with the Rust backend; the three cases
+# that drive the oracle itself (L1-16, L1-19, L1-20) report SKIP here and run in tier 2.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # a branch without a pull request, by hand
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint-and-test:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # Pinned: a new toolchain brings new lints, and they should arrive by a deliberate bump.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: GTK 4 and libadwaita (the GUI crate is part of the workspace)
+        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Unit and property tests
+        run: ci/cargo-test.sh --workspace --release
+      # for the job `window`, below
+      - name: The tests of the window, as they were just built
+        if: matrix.os == 'ubuntu-24.04'
+        run: ci/window-tests.sh pack window-tests
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          name: window-tests
+          path: window-tests/
+          retention-days: 3
+
+  # The dependencies against the RustSec advisories: a .mar is untrusted input, and its
+  # parsers are crates (serde_json among them).
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Known vulnerabilities of the dependencies
+        # the advisory database is fetched from GitHub: a failed fetch is tried again
+        run: ci/retry.sh 3 cargo audit
+
+  l1-rust:
+    needs: lint-and-test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: Session dependencies
+        run: sudo ci/apt-install.sh --no-install-recommends xvfb
+      - name: "Build (headless: no GTK needed)"
+        run: cargo build --release -p marionnet-core -p oracle-harness
+      # ci/suite.sh: the sessions run as an ordinary user, as those of the complete runs
+      - name: L1 against the goldens, twice
+        run: |
+          sudo env "PATH=$PATH" bash ci/suite.sh rust L1 2
+          bash ci/no-silent-skip.sh L1-16 L1-19 L1-20
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: l1-report-${{ matrix.os }}
+          path: results/
+
+  # The GUI under Xvfb: its tests (window, actions, events, canvas, editing, inspector, tables,
+  # presets, keyboard access), then L1 through the control socket the GUI session serves, with
+  # the same goldens.
+  gui:
+    needs: lint-and-test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: GTK 4, libadwaita, Xvfb, Graphviz, VDE
+        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb fonts-cantarell graphviz vde2
+      - name: Build
+        run: cargo build --release
+      - name: Image skeleton (names and configuration files of the published images)
+        run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
+      - name: The window and the canvas under Xvfb
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+          NO_AT_BRIDGE: "1"
+          GTK_A11Y: none
+        run: |
+          export MRN_IMAGES="$RUNNER_TEMP/images/share/marionnet"
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test smoke
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test canvas
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test editing
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test inspector
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test tables
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test presets
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test a11y
+      - name: L1 on the GUI backend, twice
+        run: |
+          sudo env "PATH=$PATH" bash ci/suite.sh gui L1 2
+          bash ci/no-silent-skip.sh L1-16 L1-19 L1-20
+      - name: What failed, on the page of the run too
+        if: failure()
+        run: bash ci/say-failures.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: l1-gui-report-${{ matrix.os }}
+          path: results/
+
+  # The same tests of the window with the GTK of the other distributions, which is newer than
+  # that of ubuntu-24.04, draws in its own way, and is what most users have.
+  window:
+    needs: lint-and-test
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:26.04", "archlinux:latest"]
+    name: window (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: window-tests
+          path: window-tests/
+      - name: Image skeleton (names and configuration files of the published images)
+        run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
+      - name: The window in ${{ matrix.image }}, under Xvfb
+        run: ci/window-tests.sh play "${{ matrix.image }}" window-tests "$RUNNER_TEMP/images/share/marionnet"

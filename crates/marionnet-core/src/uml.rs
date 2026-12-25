@@ -706,8 +706,9 @@ impl Uml {
             });
         }
         p.stop_monitoring();
-        let ok = console.ask_again("cad", 5, 1.0, 2.0) || console.ask_again("halt", 3, 2.0, 2.0);
-        if !ok {
+        let ok =
+            console.ask_again(&p, "cad", 5, 1.0, 2.0) || console.ask_again(&p, "halt", 3, 2.0, 2.0);
+        if !ok && p.is_alive() {
             kill_descendants_then(pid);
         }
         while p.is_alive() {
@@ -731,9 +732,9 @@ impl Uml {
     /// `sysrq e`, `sysrq i`, `halt`, then signals, until it has ended.
     fn power_off(&self, console: &Console, p: &Process) {
         let pid = p.pid;
-        let _ = console.ask_again("sysrq e", 1, 1.0, 2.0);
-        let _ = console.ask_again("sysrq i", 1, 1.0, 2.0);
-        if !console.ask_again("halt", 1, 1.0, 2.0) {
+        let _ = console.ask_again(p, "sysrq e", 1, 1.0, 2.0);
+        let _ = console.ask_again(p, "sysrq i", 1, 1.0, 2.0);
+        if !console.ask_again(p, "halt", 1, 1.0, 2.0) && p.is_alive() {
             kill_descendants_then(pid);
         }
         let allow = |secs: f64| {
@@ -1068,12 +1069,15 @@ impl Console {
     }
 
     /// `gracefully_terminate_with_mconsole`: up to `tries` attempts, `delay` apart.
-    fn ask_again(&self, cmd: &str, tries: u32, delay: f64, timeout: f64) -> bool {
+    fn ask_again(&self, p: &Process, cmd: &str, tries: u32, delay: f64, timeout: f64) -> bool {
         for _ in 0..tries {
             if self.ask(cmd, timeout).is_ok() {
                 return true;
             }
-            std::thread::sleep(Duration::from_secs_f64(delay));
+            // (nobody will answer for a process that has ended)
+            if p.ends_within(Duration::from_secs_f64(delay)) {
+                break;
+            }
         }
         false
     }
