@@ -13,10 +13,15 @@
 //! - only that address is listened to, and only this user's guests get in: those that this
 //!   computer reaches through a tap of the user;
 //! - the key stays here: it is put in what each program says first, as `ssh -X` does.
+//!
+//! Some images know port 6000 alone, which the first Marionnet of the user has: it takes the
+//! programs of the guests of another one to the screen of that one.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
@@ -42,14 +47,16 @@ const PROGRAMS: usize = 256;
 pub fn for_a_guest() -> String {
     static NAME: OnceLock<String> = OnceLock::new();
     let begin = || {
-        let display = Display::named(&std::env::var("DISPLAY").ok()?)?;
+        let display = Display::of(|name| std::env::var_os(name))?;
         // the first ones are taken by another Marionnet, or by an X server that does listen
         let mut ports = FIRST_PORT..FIRST_PORT + 64;
         let door = ports.find_map(|port| Some((port, listen(port).ok()?)))?;
         let name = format!("{}.{}", door.0 - FIRST_PORT, display.screen);
+        let of_its_marionnet =
+            move |tap: &str| Display::of_the_maker(tap).unwrap_or_else(|| display.clone());
         std::thread::Builder::new()
             .name("screen".into())
-            .spawn(move || relay(vec![door], &Arc::new(display), tap_of))
+            .spawn(move || relay(vec![door], tap_of, of_its_marionnet))
             .ok()?;
         Some(name)
     };
@@ -64,9 +71,40 @@ struct Display {
     host: Option<String>,
     number: u16,
     screen: u16,
+    /// The file of the user's keys (`~/.Xauthority`).
+    keys: Option<PathBuf>,
 }
 
 impl Display {
+    /// The one of an environment.
+    fn of(variable: impl Fn(&str) -> Option<OsString>) -> Option<Display> {
+        let display = Display::named(variable("DISPLAY")?.to_str()?)?;
+        let of_the_home = || Some(PathBuf::from(variable("HOME")?).join(".Xauthority"));
+        let keys = variable("XAUTHORITY").map(PathBuf::from);
+        Some(Display {
+            keys: keys.or_else(of_the_home),
+            ..display
+        })
+    }
+
+    /// The one of the Marionnet that made this tap, when it is another one.
+    fn of_the_maker(tap: &str) -> Option<Display> {
+        let maker = crate::host::maker_of(tap, "mtap")?;
+        if maker == std::process::id() as i32 {
+            return None;
+        }
+        let environment = std::fs::read(format!("/proc/{maker}/environ")).ok()?;
+        let variable = |name: &str| {
+            let mut all = environment.split(|b| *b == 0);
+            let value = |v: &'_ [u8]| -> Option<OsString> {
+                let value = v.strip_prefix(name.as_bytes())?.strip_prefix(b"=")?;
+                Some(OsStr::from_bytes(value).to_owned())
+            };
+            all.find_map(value)
+        };
+        Display::of(variable)
+    }
+
     fn named(name: &str) -> Option<Display> {
         let (host, numbers) = name.trim().rsplit_once(':')?;
         let (number, screen) = numbers.split_once('.').unwrap_or((numbers, "0"));
@@ -76,6 +114,7 @@ impl Display {
             host: (!of_this_computer).then(|| host.to_string()),
             number: number.parse().ok()?,
             screen: screen.parse().ok()?,
+            keys: None,
         })
     }
 
@@ -87,11 +126,9 @@ impl Display {
         as_a_stream(TcpStream::connect((host.as_str(), port))?)
     }
 
-    /// The user's key to it, if there is one (`~/.Xauthority`).
+    /// The user's key to it, if there is one.
     fn key(&self) -> Option<Vec<u8>> {
-        let file = std::env::var_os("XAUTHORITY").map(PathBuf::from);
-        let of_the_home = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".Xauthority"));
-        let keys = std::fs::read(file.or_else(of_the_home)?).ok()?;
+        let keys = std::fs::read(self.keys.as_ref()?).ok()?;
         key_among(&keys, &self.addresses(), &self.number.to_string())
     }
 
@@ -271,11 +308,12 @@ fn as_a_stream(connection: TcpStream) -> std::io::Result<UnixStream> {
     Ok(UnixStream::from(OwnedFd::from(connection)))
 }
 
-/// Answer at these doors (each has its port) for ever.
+/// Answer at these doors (each has its port) for ever: a program of a guest, which is behind a
+/// tap, goes to the screen that the tap says.
 fn relay(
     mut doors: Vec<(u16, TcpListener)>,
-    display: &Arc<Display>,
-    tap_of: fn(Ipv4Addr) -> Option<String>,
+    tap_of: impl Fn(Ipv4Addr) -> Option<String>,
+    screen_of: impl Fn(&str) -> Display,
 ) {
     let mut programs: Vec<Weak<Program>> = vec![];
     loop {
@@ -322,6 +360,7 @@ fn relay(
             if programs.len() == PROGRAMS {
                 continue;
             }
+            let display = screen_of(&tap);
             let program = Arc::new(Program {
                 address,
                 tap,
@@ -329,7 +368,6 @@ fn relay(
                 screen: OnceLock::new(),
             });
             programs.push(Arc::downgrade(&program));
-            let display = display.clone();
             let _ = std::thread::Builder::new().spawn(move || program.show(&display));
         }
     }
@@ -338,7 +376,8 @@ fn relay(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU8, Ordering};
 
     #[test]
     fn a_display_has_a_host_a_number_and_a_screen() {
@@ -348,6 +387,7 @@ mod tests {
                 host,
                 number,
                 screen,
+                keys: None,
             })
         };
         for (name, display) in [
@@ -448,21 +488,56 @@ mod tests {
         assert_eq!(tap_of(Ipv4Addr::LOCALHOST), None);
     }
 
-    /// A program is shown while its guest is there; who is no guest is not answered.
+    /// Another Marionnet of the user has the screen that it was begun on, with the key to it.
+    #[test]
+    fn the_screen_of_another_marionnet_is_in_its_environment() {
+        let begun_with = |variables: &[(&str, &str)]| {
+            let mut other = Command::new("sleep");
+            other.arg("60").env_clear().env("PATH", "/usr/bin:/bin");
+            let mut other = other.envs(variables.iter().copied()).spawn().unwrap();
+            let tap = format!("mtap{}-3", other.id());
+            let of_it = Display::of_the_maker(&tap);
+            other.kill().unwrap();
+            other.wait().unwrap();
+            assert_eq!(Display::of_the_maker(&tap), None, "of one that has ended");
+            of_it.map(|d| (d.number, d.screen, d.keys))
+        };
+        let home = ("HOME", "/home/me");
+        let keys = |file: &str| Some(PathBuf::from(file));
+        let own = begun_with(&[("DISPLAY", ":7.1"), home]);
+        assert_eq!(own, Some((7, 1, keys("/home/me/.Xauthority"))));
+        let own = begun_with(&[home, ("XAUTHORITY", "/run/keys"), ("DISPLAY", ":8")]);
+        assert_eq!(own, Some((8, 0, keys("/run/keys"))));
+        assert_eq!(begun_with(&[("OLD_DISPLAY", ":9"), home]), None);
+        let mine = format!("mtap{}-1", std::process::id());
+        for tap in [&mine, "mtap", "mtapx-1", "eth0"] {
+            assert_eq!(Display::of_the_maker(tap), None, "{tap}");
+        }
+    }
+
+    /// A program is shown while its guest is there, on the screen of the guest's Marionnet; who
+    /// is no guest is not answered.
     #[test]
     fn the_programs_of_a_guest_are_shown_until_it_ends() {
-        static IS_ON: AtomicBool = AtomicBool::new(false);
-        let tap_of = |_| IS_ON.load(Ordering::SeqCst).then(|| "mtap7-1".to_string());
-        let at = |l: &TcpListener| l.local_addr().unwrap();
-        let screen = TcpListener::bind("127.0.0.1:0").unwrap();
-        let door = TcpListener::bind("127.0.0.1:0").unwrap();
-        let there = at(&door);
-        let display = Display {
-            host: Some("127.0.0.1".into()),
-            number: at(&screen).port() - FIRST_PORT,
-            screen: 0,
+        static ITS_MARIONNET: AtomicU8 = AtomicU8::new(0);
+        let tap_of = |_| match ITS_MARIONNET.load(Ordering::SeqCst) {
+            0 => None,
+            pid => Some(format!("mtap{pid}-1")),
         };
-        std::thread::spawn(move || relay(vec![(FIRST_PORT, door)], &Arc::new(display), tap_of));
+        let at = |l: &TcpListener| l.local_addr().unwrap();
+        let [door, screen, other] = [(); 3].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        let there = at(&door);
+        let [first, second] = [&screen, &other].map(|screen| Display {
+            host: Some("127.0.0.1".into()),
+            number: at(screen).port() - FIRST_PORT,
+            screen: 0,
+            keys: None,
+        });
+        let screen_of = move |tap: &str| match tap {
+            "mtap7-1" => first.clone(),
+            _ => second.clone(),
+        };
+        std::thread::spawn(move || relay(vec![(FIRST_PORT, door)], tap_of, screen_of));
         let hello = |who: u8| [b'l', 0, 11, 0, who, 0, 0, 0, 0, 0, 0, 0];
         let program = |who| {
             let mut program = TcpStream::connect(there).unwrap();
@@ -476,7 +551,7 @@ mod tests {
             from.read_exact(&mut heard).map(|()| heard)
         };
         // (two programs come to the screen in any order)
-        let shown = || {
+        let shown = |screen: &TcpListener| {
             let (shown, _) = screen.accept().unwrap();
             let who = heard(&shown, 12).unwrap()[4];
             (who, shown)
@@ -484,9 +559,9 @@ mod tests {
 
         let nobody = program(0);
         assert!(heard(&nobody, 1).is_err(), "nobody's program was shown");
-        IS_ON.store(true, Ordering::SeqCst);
+        ITS_MARIONNET.store(7, Ordering::SeqCst);
         let (one, two) = (program(1), program(2));
-        let mut both = [shown(), shown()];
+        let mut both = [shown(&screen), shown(&screen)];
         both.sort_by_key(|(who, _)| *who);
         let [(1, first), (2, second)] = both else {
             panic!("{both:?}");
@@ -498,7 +573,10 @@ mod tests {
         // it ends by itself, and the other one with its guest
         drop(one);
         assert!(heard(&first, 1).is_err());
-        IS_ON.store(false, Ordering::SeqCst);
+        ITS_MARIONNET.store(8, Ordering::SeqCst);
         assert!(heard(&second, 1).is_err() && heard(&two, 1).is_err());
+        // a guest of another Marionnet, which is on another screen
+        let _three = program(3);
+        assert_eq!(shown(&other).0, 3);
     }
 }

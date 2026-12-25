@@ -131,12 +131,14 @@ fn strings(xs: &[&str]) -> Vec<String> {
 }
 
 /// The network interfaces that a Marionnet makes have its pid in their names,
-/// `<prefix><pid>-<n>`: those of the ones that are dead, which were killed.
+/// `<prefix><pid>-<n>`: this pid.
+pub(crate) fn maker_of(interface: &str, prefix: &str) -> Option<i32> {
+    let rest = interface.strip_prefix(prefix)?;
+    rest.split('-').next()?.parse().ok().filter(|p| *p > 0)
+}
+
+/// The interfaces of the Marionnets that are dead, which were killed.
 pub(crate) fn left_by_the_dead(prefix: &str) -> Vec<String> {
-    let owner = |name: &str| -> Option<i32> {
-        let rest = name.strip_prefix(prefix)?;
-        rest.split('-').next()?.parse().ok().filter(|p| *p > 0)
-    };
     let is_dead = |pid: i32| {
         let sent = unsafe { libc::kill(pid, 0) };
         sent != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
@@ -146,7 +148,7 @@ pub(crate) fn left_by_the_dead(prefix: &str) -> Vec<String> {
         .flatten()
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| owner(name).is_some_and(is_dead))
+        .filter(|name| maker_of(name, prefix).is_some_and(is_dead))
         .collect()
 }
 

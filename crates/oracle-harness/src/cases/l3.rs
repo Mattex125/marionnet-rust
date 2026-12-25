@@ -1415,22 +1415,8 @@ fn on_the_screen(ctx: &mut Ctx, image: &str) -> R {
         return skip("without IPv6 the original gives its guests no way to the screen");
     }
     let s = l3_session(ctx)?;
-    let windows = || sh(&format!("xwininfo -display {} -root -tree", s.display));
-    windows()?;
-    let clocks = || -> Vec<&str> {
-        let windows = windows().unwrap_or_default();
-        let shown = |c: &&str| windows.contains(&format!("\"{c}\":"));
-        ["clock-m1", "clock-m2"].into_iter().filter(shown).collect()
-    };
-    let shown = |right: &[&str], after: &str| {
-        let right = || clocks() == right;
-        ensure!(
-            wait_until(Duration::from_secs(60), right),
-            "{after}, on the screen: {}",
-            windows()?
-        );
-        Ok(())
-    };
+    let shown = |right: &[&str], after: &str| clocks_shown(&s, right, after);
+    shown(&[], "nothing begun")?;
     new_project(&s, "screen.mar")?;
     play(
         &s,
@@ -1438,8 +1424,7 @@ fn on_the_screen(ctx: &mut Ctx, image: &str) -> R {
     )?;
     boot(&s, &["m1", "m2"], &["m1", "m2"])?;
     for m in ["m1", "m2"] {
-        let clock = format!("DISPLAY=:0 setsid xclock -title clock-{m} > /dev/null 2>&1 &");
-        exec(&s, m, &clock, 60)?;
+        begin_a_clock(&s, m)?;
     }
     shown(&["clock-m1", "clock-m2"], "two programs begun")?;
     exec(&s, "m1", "pkill xclock", 60)?;
@@ -1450,6 +1435,60 @@ fn on_the_screen(ctx: &mut Ctx, image: &str) -> R {
         shown(&[], "m2 gone at once")?;
     }
     Ok(())
+}
+
+fn begin_a_clock(s: &Session, m: &str) -> R {
+    let clock = format!("DISPLAY=:0 setsid xclock -title clock-{m} > /dev/null 2>&1 &");
+    exec(s, m, &clock, 60).map(|_| ())
+}
+
+/// On the screen of the session there are these clocks of `m1` and `m2`, within a minute.
+fn clocks_shown(s: &Session, right: &[&str], after: &str) -> R {
+    let windows = || sh(&format!("xwininfo -display {} -root -tree", s.display));
+    windows()?;
+    let clocks = || -> Vec<&str> {
+        let windows = windows().unwrap_or_default();
+        let shown = |c: &&str| windows.contains(&format!("\"{c}\":"));
+        ["clock-m1", "clock-m2"].into_iter().filter(shown).collect()
+    };
+    ensure!(
+        wait_until(Duration::from_secs(60), || clocks() == right),
+        "{after}, on the screen: {}",
+        windows()?
+    );
+    Ok(())
+}
+
+// L3-27 — two sessions of the same user, each on a screen of its own: the program of a guest is
+// on the one of its session. The image knows one port alone, and one of the two has it. (Of the
+// original the second one has no address left for its guest.)
+fn l3_27(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) || ctx.env.containers.is_some() {
+        return Ok(());
+    }
+    let (one, other) = (l3_session(ctx)?, l3_session(ctx)?);
+    let both = [(&one, "m1"), (&other, "m2")];
+    for (s, m) in both {
+        new_project(s, "screen.mar")?;
+        play(s, &format!("add machine {m} {WHEEZY}"))?;
+        boot(s, &[m], &[m])?;
+    }
+    for (s, m) in both {
+        begin_a_clock(s, m)?;
+    }
+    for (s, m) in both {
+        clocks_shown(s, &[&format!("clock-{m}")], "a program begun in each")?;
+    }
+    // the first one ends: the other one takes its port
+    exec(&other, "m2", "pkill xclock", 60)?;
+    one.ok("quit --no-save")?;
+    let ended = || !one.is_alive();
+    ensure!(wait_until(Duration::from_secs(120), ended), "not ended");
+    let port = || sh("ss -Hltn sport = :6000").is_ok_and(|p| p.contains("172.23.0.254"));
+    ensure!(wait_until(Duration::from_secs(10), port), "nobody listens");
+    clocks_shown(&other, &[], "the clock of m2 ended")?;
+    begin_a_clock(&other, "m2")?;
+    clocks_shown(&other, &["clock-m2"], "begun again, alone")
 }
 
 const IMG: &[Need] = &[Need::Images, Need::I386, Need::NetAdmin];
@@ -1662,6 +1701,14 @@ pub static CASES: &[Case] = &[
         needs: &[Need::Images, Need::NetAdmin, Need::Uml64],
         timeout: Duration::from_secs(900),
         run: l3_26,
+    },
+    Case {
+        id: "L3-27",
+        level: Level::L3,
+        title: "two sessions on two screens: the program of a guest is on the one of its session",
+        needs: IMG,
+        timeout: Duration::from_secs(900),
+        run: l3_27,
     },
 ];
 
