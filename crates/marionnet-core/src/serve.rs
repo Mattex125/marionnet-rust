@@ -407,7 +407,7 @@ pub fn quit(server: &Server) -> ! {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
@@ -423,7 +423,7 @@ mod tests {
 
     /// The test that is running, started once more as a program of its own which does `what` and
     /// ends: its exit code. (There, this does not return.)
-    fn alone(what: impl FnOnce()) -> Option<i32> {
+    pub(crate) fn alone(what: impl FnOnce()) -> Option<i32> {
         const ALONE: &str = "MARIONNET_TEST_ALONE";
         if std::env::var_os(ALONE).is_some() {
             what();

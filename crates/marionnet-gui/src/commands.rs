@@ -11,7 +11,7 @@
 
 use crate::installer::Installer;
 use marionnet_core::container::{self, UML_RUNS_HERE};
-use marionnet_core::doctor;
+use marionnet_core::{doctor, serve};
 use std::path::{Path, PathBuf};
 
 pub const USAGE: &str = "usage: marionnet doctor
@@ -301,8 +301,10 @@ fn fetch_containers(r: &Containers) -> i32 {
             return 1;
         }
     }
+    // (it notes them, and ends in order what it is downloading)
+    serve::on_ending_signals(|_| {});
     if !container::images::fetch(&r.wanted, &r.only, r.dry_run) {
-        return 1;
+        return serve::told_to_end().map_or(1, |signal| 128 + signal);
     }
     if !r.dry_run {
         println!("{}", fetched());
