@@ -84,7 +84,7 @@ impl Process {
             let _ = std::fs::remove_file(s);
         }
     }
-    fn ends_within(&self, time: Duration) -> bool {
+    pub fn ends_within(&self, time: Duration) -> bool {
         let asked = Instant::now();
         while self.is_alive() && asked.elapsed() < time {
             std::thread::sleep(Duration::from_millis(1));

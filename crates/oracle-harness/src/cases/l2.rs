@@ -2628,6 +2628,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(120),
         run: l2_51,
     },
+    Case {
+        id: "L2-52",
+        level: Level::L2,
+        title: "a kernel or a network card ends by itself: nobody waits for the rest, and it is said",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_52,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3432,6 +3440,22 @@ fn l2_48(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+/// `name` becomes `state`, and whoever asks something meanwhile has the answer at once.
+fn becomes(s: &Session, name: &str, state: &str) -> R {
+    let mut slowest = Duration::ZERO;
+    let done = wait_until(Duration::from_secs(20), || {
+        let asked = std::time::Instant::now();
+        let all = s.ok("ls").map(|r| r.json["nodes"].clone());
+        slowest = slowest.max(asked.elapsed());
+        let mut nodes = all.iter().filter_map(Value::as_array).flatten();
+        nodes.any(|n| n["name"] == name && n["state"] == state)
+    });
+    ensure!(done, "{name} is not {state}: {}", s.ok("ls")?.raw);
+    let at_once = slowest < Duration::from_millis(1000);
+    ensure!(at_once, "{name} {state}: all waited {slowest:?}");
+    Ok(())
+}
+
 // L2-49 — this computer takes its time to give a NAT bridge what it runs on, and to have it back:
 // who asks something meanwhile has the answer. Renamed or deleted before it runs, the bridge has
 // given back what it was given.
@@ -3456,19 +3480,6 @@ fn l2_49(ctx: &mut Ctx) -> R {
         let verbs = asked.filter_map(|c| c.argv.first().cloned());
         verbs.filter(|v| v == "up" || v == "down").collect()
     };
-    let becomes = |name: &str, state: &str| -> R {
-        let mut slowest = Duration::ZERO;
-        let done = wait_until(Duration::from_secs(20), || {
-            let began = std::time::Instant::now();
-            let now = s.ok("ls").map(|r| r.json["nodes"][0].clone());
-            slowest = slowest.max(began.elapsed());
-            now.is_ok_and(|n| n["name"] == name && n["state"] == state)
-        });
-        ensure!(done, "{name} is not {state}: {}", s.ok("ls")?.raw);
-        let at_once = slowest < Duration::from_millis(1000);
-        ensure!(at_once, "{name} {state}: all waited {slowest:?}");
-        Ok(())
-    };
     for (action, state) in [
         ("start", "on"),
         ("suspend", "sleeping"),
@@ -3476,7 +3487,7 @@ fn l2_49(ctx: &mut Ctx) -> R {
         ("stop", "off"),
     ] {
         s.ok(&format!("{action} n1"))?;
-        becomes("n1", state)?;
+        becomes(&s, "n1", state)?;
     }
     ensure!(asked() == ["up", "down", "up", "down"], "{:?}", asked());
 
@@ -3484,7 +3495,7 @@ fn l2_49(ctx: &mut Ctx) -> R {
     let begun = wait_until(Duration::from_secs(20), || asked().len() == 5);
     ensure!(begun, "{:?}", asked());
     s.ok("rename n1 n2")?;
-    becomes("n2", "on")?;
+    becomes(&s, "n2", "on")?;
     ensure!(asked()[4..] == ["up", "down", "up"], "{:?}", asked());
     stop(&s, "n2")?;
 
@@ -3609,5 +3620,73 @@ fn l2_51(ctx: &mut Ctx) -> R {
         ensure!(ended, "it did not end");
     }
     s.quit();
+    Ok(())
+}
+
+// L2-52 — a process ends by itself: the kernel of a machine, one of its network cards, a port of a
+// NAT bridge. The component is stopped and this is said, once. What is left of it takes seconds to
+// end (nobody answers for a dead kernel, a guest is deaf, this computer has the bridge back): who
+// asks something meanwhile has the answer. (The original holds that component only.)
+fn l2_52(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    let script = stub("fake-natbridge.sh").display().to_string();
+    for (name, value) in [
+        ("MARIONNET_NATBRIDGE_SCRIPT", script.as_str()),
+        ("MRN_NATBRIDGE_TAKES", "2"),
+        ("MRN_FAKE_UML_IGNORE", "halt"),
+    ] {
+        o.extra_env.push((name.into(), value.into()));
+    }
+    let s = ctx.launch(&o)?;
+    new_project(&s, "ends.mar")?;
+    play(&s, "add machine m1\nadd nat_bridge n1")?;
+    let asleep = "suspend";
+    for (name, before, its) in [
+        ("m1", "", " umid=m1 "),
+        ("m1", asleep, " umid=m1 "),
+        ("m1", "", "/hublet-0-socket-"),
+        ("m1", asleep, "/hublet-1-socket-"),
+        ("n1", "", "/hublet-2-socket-"),
+        ("n1", asleep, "/hublet-0-socket-"),
+    ] {
+        s.ok("notifications --clear")?;
+        s.ok(&format!("start {name}"))?;
+        becomes(&s, name, "on")?;
+        if !before.is_empty() {
+            s.ok(&format!("{before} {name}"))?;
+            becomes(&s, name, "sleeping")?;
+        }
+        let all = s.session_processes();
+        let Some((pid, _)) = all.iter().find(|p| p.1.contains(its)) else {
+            return Err(Fault::Fail(format!(
+                "{name}: no process {its:?} in {all:?}"
+            )));
+        };
+        unsafe { libc::kill(*pid as i32, libc::SIGKILL) };
+        becomes(&s, name, "off")?;
+        let told = s.ok("notifications")?.json["notifications"].clone();
+        let body = told[0]["body"].as_str().unwrap_or_default();
+        ensure!(
+            told.as_array().map(Vec::len) == Some(1)
+                && body.contains(&format!(" with pid {pid} "))
+                && body.contains(&format!("It was necessary to stop \"{name}\"")),
+            "{name}, {its:?}: {told}"
+        );
+        let mut left = vec![];
+        wait_until(Duration::from_secs(10), || {
+            left = s.session_processes();
+            left.retain(|p| p.1.contains(" umid=") || p.1.contains("/vde_switch "));
+            left.is_empty()
+        });
+        ensure!(left.is_empty(), "{name}, {its:?}: left {left:?}");
+    }
+    let asked = spy::read(&s.spy_log()).into_iter();
+    let asked = asked.filter(|c| c.tool == "natbridge-stub");
+    let verbs: Vec<_> = asked.filter_map(|c| c.argv.first().cloned()).collect();
+    let given_back = verbs.iter().filter(|v| *v == "down").count();
+    ensure!(given_back == 2, "{verbs:?}");
     Ok(())
 }
