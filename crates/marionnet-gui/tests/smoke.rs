@@ -413,7 +413,25 @@ async fn recovery_of_dead_sessions(ui: &Rc<Ui>, dir: &Path) -> Result<(), String
     until("the project closed", || !ui.project().active).await
 }
 
+/// The page of a window without a project has its words on one line, also where nobody says how
+/// big the text is, as `main` does here (Wayland, without GNOME's settings).
+async fn words_of_the_empty_page(ui: &Ui) -> Result<(), String> {
+    const WORDS: &str = "Create a new project or open an existing one.";
+    let label = || {
+        let label = find(ui.window.upcast_ref(), &|w| says(w, WORDS))?;
+        label.downcast::<gtk::Label>().ok()
+    };
+    until("the empty page", || label().is_some_and(|l| l.width() > 0)).await?;
+    match label().map(|l| l.layout().line_count()) {
+        Some(1) => Ok(()),
+        lines => Err(format!(
+            "the words of the empty page are on {lines:?} lines"
+        )),
+    }
+}
+
 async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
+    words_of_the_empty_page(&ui).await?;
     recovery_of_dead_sessions(&ui, &dir).await?;
 
     // (names that a line of the channel would take apart)
@@ -626,6 +644,10 @@ fn main() {
                 app.activate_action("quit", None);
             }
         });
+    });
+    app.connect_startup(|_| {
+        let settings = gtk::Settings::default().expect("a display has its settings");
+        settings.set_gtk_xft_dpi(-1);
     });
     glib::timeout_add_seconds_local_once(120, || {
         eprintln!("smoke: the application did not end");

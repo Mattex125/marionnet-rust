@@ -305,9 +305,15 @@ pub fn application(
         if let Some((_, scheme)) = STYLES.iter().find(|(n, _)| *n == saved_style()) {
             adw::StyleManager::default().set_color_scheme(*scheme);
         }
-        // a text to read is not selected as a whole when its dialog opens
         if let Some(s) = gtk::Settings::default() {
+            // a text to read is not selected as a whole when its dialog opens
             s.set_gtk_label_select_on_focus(false);
+            // On Wayland GTK hears of the size of the text from GNOME's settings. Where they are
+            // not installed it says -1, the usual one; libadwaita takes that for a size, and what
+            // it keeps in the middle is as narrow as it can be, a word on each line.
+            if s.gtk_xft_dpi() <= 0 {
+                s.set_gtk_xft_dpi(96 * 1024);
+            }
         }
         // the xterms of the guests and switches take the window's style
         let sm = adw::StyleManager::default();

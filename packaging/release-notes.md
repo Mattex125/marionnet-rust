@@ -76,7 +76,8 @@ than a minute, in silence, also when you closed the project: now you are told, a
 ends it at once. With the temporary folder on a USB stick no machine started: another is used, and
 the notice says why. `marionnet images` waited for ever for a site that does not answer: now it gives
 up, and says so. In the drawing the light of a port, and its name, could end up under a component or
-under what is written there: now they are always in sight.
+under what is written there: now they are always in sight. On a Wayland desktop without GNOME's
+settings (Hyprland, Sway) some texts were a column one word wide.
 
 **An independent test** went through the whole program before this release. What it found, some
 fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionnets open at once
