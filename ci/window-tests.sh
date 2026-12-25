@@ -17,7 +17,9 @@ case ${1:-} in
   pack)
     dest=${2:?usage: ci/window-tests.sh pack DIR}
     mkdir -p "$dest"
-    built=$(cargo test --release -p marionnet-gui --no-run 2>&1) || { echo "$built" >&2; exit 1; }
+    # (in colours, as GitHub has it, its words are not found)
+    built=$(CARGO_TERM_COLOR=never cargo test --release -p marionnet-gui --no-run 2>&1) \
+      || { echo "$built" >&2; exit 1; }
     for t in "${tests[@]}"; do
       program=$(sed -n "s|^ *Executable tests/$t\.rs (\(.*\))\$|\1|p" <<<"$built")
       cp "$here/$program" "$dest/$t" 2>/dev/null || cp "$program" "$dest/$t"
