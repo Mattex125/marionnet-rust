@@ -50,7 +50,10 @@ corner case of the original is reproduced. There the port may improve on the ori
   `/etc/localtime` only, as on the newest distributions; a machine that ends as soon as it starts
   where the folder of its memory (`/dev/shm`) is mounted `noexec`, and one that stops halfway
   through its boot where the terminal chosen for its console is not installed; a project whose file
-  could not be read, which still takes components, that can then be neither started nor saved;
+  could not be read, which still takes components, that can then be neither started nor saved; on
+  a busy computer, a hub or a switch with two ports that never hear each other (`vde_switch`
+  mistakes one program for another when several plug in at the same time, as the cables inside a
+  hub do in the original: here each one waits until the switch has done with the one before);
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
   was. What is not a file (a pipe, a device) is neither opened nor written. A project called

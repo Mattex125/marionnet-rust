@@ -254,10 +254,10 @@ pub fn begin_spawn(st: &mut State, name: &str) -> Option<(Uml, std::sync::Arc<si
     let wirefilter = format!("{}wirefilter", sim::vde_prefix());
     let sockets = d.hublet_sockets.clone();
     for (k, (inward, outward)) in defects.iter().enumerate() {
-        let args = sim::wirefilter_args(None, outward, inward, &sockets[half + k], &sockets[k]);
-        if let Ok(p) = sp.spawn(&wirefilter, &args) {
-            d.internals.push(p);
-        }
+        let (inner, outer) = (&*sockets[half + k], &*sockets[k]);
+        let args = sim::wirefilter_args(None, outward, inward, inner, outer);
+        let filter = sp.spawn_plugged(&wirefilter, &args, &[inner, outer]);
+        d.internals.extend(filter);
     }
     let uml = d.uml.take()?;
     Some((uml, sp))

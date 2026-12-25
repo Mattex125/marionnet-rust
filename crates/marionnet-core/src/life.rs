@@ -564,7 +564,8 @@ fn spawn_node_processes(st: &mut State, name: &str) {
             &hublet_sockets[0],
             &hublet_sockets[1],
         );
-        if let Ok(p) = sp.spawn(&wirefilter, &args) {
+        let ends = [&*hublet_sockets[0], &*hublet_sockets[1]];
+        if let Ok(p) = sp.spawn_plugged(&wirefilter, &args, &ends) {
             if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
                 d.internals = vec![p];
             }
@@ -584,72 +585,40 @@ fn spawn_node_processes(st: &mut State, name: &str) {
     sockets.extend(mgmt.clone());
     let program = format!("{}vde_switch", sim::vde_prefix());
     let main = sim::spawn_with_sockets(&sp, &program, &args, &sockets).ok();
-    // internal cables: main socket ↔ hublet i
+    // internal cables: main socket ↔ hublet i (one at a time, so that hublet i is port i+1 of the
+    // switch)
     let last_visible = if n.kind == Kind::WorldGateway {
         n.port_no as usize - 1
     } else {
         hn.saturating_sub(1)
     };
-    let internal_args: Vec<Vec<String>> = (0..hn)
-        .map(|k| {
-            let (inward, outward) = if k <= last_visible {
-                port_defects(&st.net.defects, name, k)
-            } else {
-                (Defects::default(), Defects::default())
-            };
-            sim::wirefilter_args(None, &outward, &inward, &socket, &hublet_sockets[k])
-        })
-        .collect();
     let mut internals = vec![];
+    for (k, hublet) in hublet_sockets.iter().enumerate() {
+        let (inward, outward) = if k <= last_visible {
+            port_defects(&st.net.defects, name, k)
+        } else {
+            (Defects::default(), Defects::default())
+        };
+        let args = sim::wirefilter_args(None, &outward, &inward, &socket, hublet);
+        internals.extend(sp.spawn_plugged(&wirefilter, &args, &[&socket, hublet]));
+    }
     let rc_content = match (&n.rc, n.kind) {
         (Some(rc), Kind::Switch) if rc.active => Some(rc.content.clone()),
         _ => None,
     };
     let terminal = n.kind == Kind::Switch && n.show_vde_terminal;
-    let journal = sim::rc_journal_path(&dir, name);
-    if switch_like && (terminal || rc_content.is_some()) {
-        // allocate the ports one by one, so that hublet i is port i+1 of the switch
-        let m = mgmt.clone().unwrap_or_default();
-        let active_before = sim::Mgmt::connect(&m, None)
-            .and_then(|mut c| c.count_active_ports())
-            .unwrap_or(0);
-        for a in &internal_args {
-            let Ok(filter) = sp.spawn(&wirefilter, a) else {
-                continue;
-            };
-            // (one that ended has no port, nor takes any)
-            let before = internals.iter().filter(|p: &&Process| p.is_alive());
-            let numports = active_before + before.count() + 1;
-            if let Ok(mut c) = sim::Mgmt::connect(&m, None) {
-                let t0 = std::time::Instant::now();
-                while filter.is_alive()
-                    && c.count_active_ports()
-                        .map(|k| k < numports)
-                        .unwrap_or(false)
-                    && t0.elapsed().as_secs() < 30
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-            }
-            internals.push(filter);
-        }
-        match rc_content {
-            None => sim::write_rc_journal_without_rc(&journal, name),
-            Some(commands) => {
+    if switch_like {
+        let journal = sim::rc_journal_path(&dir, name);
+        match (rc_content, mgmt.clone()) {
+            (Some(commands), Some(m)) => {
+                // (its commands are about the ports)
+                sp.wait_plugged(&socket);
                 let name = name.to_string();
                 std::thread::spawn(move || {
                     sim::send_commands_and_journal(&m, &commands, &name, &journal)
                 });
             }
-        }
-    } else {
-        if switch_like {
-            sim::write_rc_journal_without_rc(&journal, name);
-        }
-        for a in &internal_args {
-            if let Ok(p) = sp.spawn(&wirefilter, a) {
-                internals.push(p);
-            }
+            _ => sim::write_rc_journal_without_rc(&journal, name),
         }
     }
     // accessories
@@ -678,9 +647,8 @@ fn spawn_node_processes(st: &mut State, name: &str) {
         if n.dhcp_enabled {
             args.push("--dhcp".into());
         }
-        if let Ok(p) = sp.spawn(&sim::slirpvde_program(), &args) {
-            accessories.push(p);
-        }
+        let hublet = &*hublet_sockets[n.port_no as usize];
+        accessories.extend(sp.spawn_plugged(&sim::slirpvde_program(), &args, &[hublet]));
     }
     if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
         d.main = main;
@@ -886,9 +854,9 @@ fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String,
 /// A port, as the leds know it: its component's id, and its index.
 type Led = (i64, i64);
 
-/// The command line of a cable's wirefilter, as the tables are now, and its two ports.
-/// `None`: its ends do not run.
-fn wirefilter_of(st: &State, name: &str) -> Option<(Vec<String>, [Led; 2])> {
+/// The command line of a cable's wirefilter, as the tables are now, the hublets it joins, and
+/// its two ports. `None`: its ends do not run.
+fn wirefilter_of(st: &State, name: &str) -> Option<(Vec<String>, [PathBuf; 2], [Led; 2])> {
     let cable = &st.net.cables[st.net.cable_index(name)?];
     let (ls, lb, lk) = hublet_socket(st, &cable.left.0, &cable.left.1)?;
     let (rs, rb, rk) = hublet_socket(st, &cable.right.0, &cable.right.1)?;
@@ -896,7 +864,7 @@ fn wirefilter_of(st: &State, name: &str) -> Option<(Vec<String>, [Led; 2])> {
     let (leftward, rightward) = cable_defects(&st.net.defects, name);
     let id = format!("({lb}{rb})");
     let args = sim::wirefilter_args(Some((&blinker, &id)), &rightward, &leftward, &ls, &rs);
-    Some((args, [lk, rk]))
+    Some((args, [ls, rs], [lk, rk]))
 }
 
 /// `startup_right_now` of a cable: only a correct cable runs.
@@ -908,10 +876,12 @@ pub fn startup_cable(st: &mut State, name: &str) {
     if !st.net.cable_is_correct(cable) || cable.state == DevState::On {
         return;
     }
-    let (Some((args, ports)), Some(sp)) = (wirefilter_of(st, name), spawner(st)) else {
+    let (Some((args, [left, right], ports)), Some(sp)) = (wirefilter_of(st, name), spawner(st))
+    else {
         return;
     };
-    if let Ok(p) = sp.spawn(&format!("{}wirefilter", sim::vde_prefix()), &args) {
+    let wirefilter = format!("{}wirefilter", sim::vde_prefix());
+    if let Ok(p) = sp.spawn_plugged(&wirefilter, &args, &[&left, &right]) {
         if let Some(s) = sim_of(st) {
             s.blinker.register(name, &ports);
             s.cables.insert(name.to_string(), p);
@@ -931,7 +901,7 @@ pub fn renew_cable(st: &mut State, name: &str) {
     }
     let running = st.sim.as_ref().and_then(|s| s.cables.get(name));
     let running = running.map(|p| p.args.clone());
-    if wirefilter_of(st, name).is_some_and(|(args, _)| Some(args) != running) {
+    if wirefilter_of(st, name).is_some_and(|(args, ..)| Some(args) != running) {
         disconnect_cable(st, name);
         connect_cable(st, name);
     }

@@ -79,6 +79,9 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
 - *Cables.* One can be unplugged while the network runs, and plugged in again, from its menu
   (*Disconnect*, *Reconnect*), as in the original: only a script could do it. A loss written `5%`,
   with the sign, or `0,5`, with a comma, is that loss: both counted for nothing.
+- *Hubs and switches.* On a busy computer one could start with two ports that never heard each
+  other, in the original too: VDE's switch mistakes one program for another when they plug in
+  together. Now they plug in one after the other.
 - *Machines.* *Restart Now*, after a change to a running machine's address, restarts it. One that
   does not want to shut down kept you waiting for more than a minute, in silence, also when you
   closed the project: now you are told, and *Power Off* ends it at once. When the kernel of one

@@ -196,9 +196,7 @@ pub fn spawn(st: &mut State, name: &str) {
         for (k, h) in hublets.iter().enumerate() {
             let (inward, outward) = crate::life::port_defects(&st.net.defects, name, k);
             let a = sim::wirefilter_args(None, &outward, &inward, &socket, h);
-            if let Ok(p) = sp.spawn(&wirefilter, &a) {
-                internals.push(p);
-            }
+            internals.extend(sp.spawn_plugged(&wirefilter, &a, &[&socket, h]));
         }
     }
     if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {

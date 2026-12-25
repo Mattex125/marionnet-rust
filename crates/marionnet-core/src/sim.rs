@@ -104,9 +104,13 @@ impl Process {
 /// The permanent spawner thread.
 pub struct Spawner {
     tx: Mutex<Sender<(SpawnReq, Reply)>>,
+    plugged: Mutex<Plugged>,
 }
 
 type Reply = Sender<std::io::Result<Process>>;
+
+/// The programs plugged into each switch, by the folder of its sockets: has each one ended?
+type Plugged = HashMap<PathBuf, Vec<Arc<AtomicBool>>>;
 
 impl Spawner {
     pub fn new(death: DeathTx) -> std::io::Result<Spawner> {
@@ -192,11 +196,47 @@ impl Spawner {
                     let _ = answer.send(spawned);
                 }
             })?;
-        Ok(Spawner { tx: Mutex::new(tx) })
+        Ok(Spawner {
+            tx: Mutex::new(tx),
+            plugged: Mutex::default(),
+        })
     }
 
     pub fn spawn(&self, program: &str, args: &[String]) -> std::io::Result<Process> {
         self.spawn_full(program, args, &[], None, false)
+    }
+
+    /// Spawn a program that plugs into these switches (the folders of their sockets), when each
+    /// of them has done with whoever plugged into it, or left it, before.
+    ///
+    /// A `vde_switch` (all of them: 2.3.2, 2.3.3) mistakes one program for another when they
+    /// plug in at the same time. When the first of four is slow to say what it wants, the last
+    /// one's packets pass for the first one's, and those two never hear each other; when one
+    /// leaves meanwhile, its port is lost, or another's connection is closed. The original
+    /// starts the cables inside a hub all together: on a busy computer, one hub in forty had
+    /// two ports deaf to each other.
+    pub fn spawn_plugged(
+        &self,
+        program: &str,
+        args: &[String],
+        switches: &[&Path],
+    ) -> std::io::Result<Process> {
+        let mut plugged = self.plugged.lock().unwrap_or_else(|p| p.into_inner());
+        for switch in switches {
+            settle(&mut plugged, switch);
+        }
+        let p = self.spawn(program, args)?;
+        for switch in switches {
+            let programs = plugged.entry(switch.to_path_buf()).or_default();
+            programs.push(p.done.clone());
+        }
+        Ok(p)
+    }
+
+    /// Wait until this switch serves all the programs that were plugged into it.
+    pub fn wait_plugged(&self, switch: &Path) {
+        let mut plugged = self.plugged.lock().unwrap_or_else(|p| p.into_inner());
+        settle(&mut plugged, switch);
     }
 
     /// The terminal of a component, an xterm in the window's colours. The component does without
@@ -332,6 +372,40 @@ pub fn is_listened_to(path: &Path) -> bool {
     let listens = |line: &[u8]| has(line, b" 00010000 ") && has(line, path);
     std::fs::read("/proc/net/unix")
         .is_ok_and(|table| !path.is_empty() && table.split(|b| *b == b'\n').any(listens))
+}
+
+/// How long a program that lives may take to be served by the switch it plugs into, and a
+/// switch to see that one has left (both take some milliseconds).
+const PLUG_DEADLINE: Duration = Duration::from_secs(10);
+
+/// How many programs a switch serves: it makes a socket for each one, `001.12`, among its own.
+fn served_by(switch: &Path) -> usize {
+    let sockets = std::fs::read_dir(switch).into_iter().flatten().flatten();
+    let names = sockets.map(|s| s.file_name().into_encoded_bytes());
+    names
+        .filter(|n| n.first().is_some_and(u8::is_ascii_digit))
+        .count()
+}
+
+/// Wait until a switch serves as many programs as are plugged into it: nobody has still to say
+/// what it wants, and whoever ended is gone. (Not for ever, though: nor for a switch that ended,
+/// or when a program that is not ours is plugged into it.)
+fn settle(plugged: &mut Plugged, switch: &Path) {
+    let lives = |ended: &Arc<AtomicBool>| !ended.load(Ordering::SeqCst);
+    plugged.retain(|_, programs| {
+        programs.retain(lives);
+        !programs.is_empty()
+    });
+    let mut programs = plugged.get(switch).cloned().unwrap_or_default();
+    let asked = Instant::now();
+    while served_by(switch) != programs.len() && asked.elapsed() < PLUG_DEADLINE {
+        let long = asked.elapsed() > PLUG_DEADLINE / 100;
+        if long && !is_listened_to(switch) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(if long { 20 } else { 1 }));
+        programs.retain(lives);
+    }
 }
 
 /// Spawn a program that creates its sockets, and wait for them (while it lives). One that does
@@ -590,22 +664,6 @@ impl Mgmt {
                         message: line[5..].to_string(),
                     });
                 }
-            }
-        }
-    }
-    /// `scan_vde_switch_answer_to_port_print`: the ACTIVE ports, up to the closing `.`.
-    pub fn count_active_ports(&mut self) -> std::io::Result<usize> {
-        self.send("port/print")?;
-        let mut n = 0;
-        loop {
-            let l = self.line()?;
-            let t: Vec<&str> = l.split(' ').filter(|x| !x.is_empty()).collect();
-            if t.len() >= 4 && t[0] == "Port" && t[1].parse::<i64>().is_ok() && t[3] == "ACTIVE" {
-                n += 1;
-                continue;
-            }
-            if l.starts_with('.') {
-                return Ok(n);
             }
         }
     }
@@ -1094,7 +1152,45 @@ mod tests {
         assert!(is_listened_to(&folder) && is_listened_to(&socket));
         assert!(!is_listened_to(&folder.join("001.12")));
         drop((one, other));
+        // (a program that another test starts has a copy of it for a moment)
+        let closed = Instant::now();
+        while is_listened_to(&folder) && closed.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(!is_listened_to(&folder));
+    }
+
+    #[test]
+    fn programs_plug_into_a_switch_one_at_a_time() {
+        // (as in the next test)
+        unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+        let d = tempfile::tempdir().unwrap();
+        let switch = d.path().join("switch");
+        std::fs::create_dir(&switch).unwrap();
+        let _listens = std::os::unix::net::UnixListener::bind(switch.join("ctl")).unwrap();
+        let sp = Spawner::new(channel().0).unwrap();
+        // it notes how many are served when it begins, and is served itself after a while
+        let plug = |port: u32| {
+            let script = format!(
+                "cd {}; ls | grep -c '^0' >> ../seen; sleep 0.2; : > 00{port}.5; exec sleep 60",
+                switch.display()
+            );
+            sp.spawn_plugged("sh", &["-c".into(), script], &[&switch])
+                .unwrap()
+        };
+        let (one, _two) = (plug(1), plug(2));
+        // who leaves is served until the switch has seen it
+        one.terminate();
+        let left = switch.join("001.5");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            std::fs::remove_file(left).unwrap();
+        });
+        let _three = plug(3);
+        sp.wait_plugged(&switch);
+        assert_eq!(served_by(&switch), 2);
+        let seen = std::fs::read_to_string(d.path().join("seen")).unwrap();
+        assert_eq!(seen, "0\n1\n1\n");
     }
 
     #[test]

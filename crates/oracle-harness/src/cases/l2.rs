@@ -2653,6 +2653,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(120),
         run: l2_54,
     },
+    Case {
+        id: "L2-55",
+        level: Level::L2,
+        title: "programs plug into a switch one at a time: it mistakes one for another otherwise",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l2_55,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3890,4 +3898,96 @@ fn l2_54(ctx: &mut Ctx) -> R {
         ensure!(told == json!([]), "{name}: {told}");
     }
     Ok(std::fs::remove_dir_all(&at)?)
+}
+
+/// In place of `wirefilter`: it notes how many programs each of the two switches that it joins
+/// is serving when it begins, and plugs into them after a while.
+const SLOW_WIREFILTER: &str = r#"#!/bin/bash
+ends=${*: -1}
+note=
+for switch in "${ends%%:*}" "${ends#*:}"; do
+  name=${switch##*/}
+  note+="${name%%-socket-*} $(ls "$switch" | grep -c '^[0-9]') "
+done
+echo "$note" >> "${0%/*}/begun"
+sleep 0.3
+exec wirefilter "$@"
+"#;
+
+// L2-55 — a `vde_switch` that two programs plug into at the same time may take one for the
+// other: on a busy computer, one hub in forty had two ports that did not hear each other (seen
+// with K3-06). Each cable begins when the switches it joins serve all those that were plugged
+// into them before. (The original starts the cables inside a hub all together.)
+fn l2_55(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let programs = ctx.env.scratch.join("slow-programs");
+    std::fs::create_dir_all(&programs)?;
+    let real = sh("command -v vde_switch")?;
+    let _ = std::os::unix::fs::symlink(real.trim(), programs.join("vde_switch"));
+    let notes = programs.join("begun");
+    std::fs::write(programs.join("wirefilter"), SLOW_WIREFILTER)?;
+    std::fs::write(&notes, "")?;
+    sh(&format!(
+        "chmod 777 '{0}' '{0}/wirefilter' '{0}/begun'",
+        programs.display()
+    ))?;
+    let mut o = l2_opts();
+    let prefix = format!("{}/", programs.display());
+    o.extra_env.push(("MARIONNET_VDE_PREFIX".into(), prefix));
+    let s = ctx.launch(&o)?;
+    new_project(&s, "queue.mar")?;
+    play(
+        &s,
+        "add hub h1\nadd switch s1\nconnect c1 h1:port1 s1:port1 --crossover\n\
+         rc-set s1 port/print --enable",
+    )?;
+    // what each cable that began since then found: "SWITCH HOW-MANY SWITCH HOW-MANY"
+    let seen = std::cell::Cell::new(0);
+    let begun = |how_many: usize| -> Result<Vec<String>, Fault> {
+        let lines = || std::fs::read_to_string(&notes).unwrap_or_default();
+        let until = seen.get() + how_many;
+        wait_until(Duration::from_secs(20), || lines().lines().count() >= until);
+        let lines = lines();
+        let new = lines.lines().skip(seen.replace(until));
+        Ok(new.map(|l| l.trim().to_string()).collect())
+    };
+    // four cables inside a hub or a switch; its first port may have its cable already
+    let inside = |main: &str, first: usize| -> Vec<String> {
+        let of = |k: usize| if k == 0 { first } else { 0 };
+        let line = |k: usize| format!("{main} {k} hublet-{k} {}", of(k));
+        (0..4).map(line).collect()
+    };
+    let mut wrong: Vec<String> = vec![];
+    let differ = |when: &str, is: Vec<String>, should: Vec<String>| {
+        (is != should).then(|| format!("{when}: {is:?}, not {should:?}"))
+    };
+    start(&s, "h1")?;
+    wrong.extend(differ("the hub starts", begun(4)?, inside("hub-h1", 0)));
+    start(&s, "s1")?;
+    let mut with_its_cable = vec!["hublet-0 1 hublet-0 0".to_string()];
+    with_its_cable.extend(inside("switch-s1", 1));
+    wrong.extend(differ("the switch starts", begun(5)?, with_its_cable));
+    // its commands are about its ports: all of them are there
+    let folder = s.dir.join("tmp").display().to_string();
+    let journal = format!("find '{folder}' -name s1-rc_config.log -exec cat {{}} +");
+    let ports = || sh(&journal).map_or(0, |said| said.matches(" ACTIVE").count());
+    wait_until(Duration::from_secs(20), || ports() > 0);
+    if ports() != 4 {
+        wrong.push(format!("{} ports for the commands of the switch", ports()));
+    }
+    // one that left is gone from the hublets, which stay, when the next one begins
+    for what in ["stop h1", "start h1"] {
+        s.ok(what)?;
+    }
+    wrong.extend(differ("the hub again", begun(4)?, inside("hub-h1", 1)));
+    s.ok("suspend c1")?;
+    let unplugged = || s.ctl("can c1").is_ok_and(|r| r.raw.contains("\"resume\""));
+    wait_until(Duration::from_secs(10), unplugged);
+    s.ok("resume c1")?;
+    let both = vec!["hublet-0 1 hublet-0 1".to_string()];
+    wrong.extend(differ("the cable again", begun(1)?, both));
+    ensure!(wrong.is_empty(), "{}", wrong.join("; "));
+    Ok(())
 }

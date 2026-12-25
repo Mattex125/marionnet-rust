@@ -604,6 +604,10 @@ impl Uml {
         if let (false, Ok(Some(folder))) = (self.container, memory_folder()) {
             env.push(("TMPDIR".into(), folder.display().to_string()));
         }
+        // (it plugs into them when it boots)
+        for hublet in &self.guest.hublet_sockets {
+            sp.wait_plugged(hublet);
+        }
         let p = sp.spawn_full(
             &self.kernel.display().to_string(),
             &self.args,
