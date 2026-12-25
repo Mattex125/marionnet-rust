@@ -561,12 +561,14 @@ impl Session {
                 .request_with_timeout("quit", Duration::from_secs(20));
             let t0 = Instant::now();
             while self.is_alive() && t0.elapsed() < Duration::from_secs(15) {
-                if let Some(c) = self.child.as_mut() {
-                    if let Ok(Some(_)) = c.try_wait() {
-                        break;
-                    }
-                }
                 std::thread::sleep(Duration::from_millis(100));
+            }
+            let ended = self.child.as_mut().and_then(|c| c.try_wait().ok()?);
+            if let (Some(how), false) = (ended, matches!(self.backend, Backend::Oracle)) {
+                if !how.success() {
+                    let mut fallen = self.env.fallen.lock().unwrap_or_else(|p| p.into_inner());
+                    fallen.push(format!("a session told to quit ended with {how}"));
+                }
             }
         }
         self.teardown();

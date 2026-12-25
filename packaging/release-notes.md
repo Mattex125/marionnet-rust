@@ -88,8 +88,9 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
   arranged in the drawing, with the Graphviz that it has now (16), and a component with a very long
   name did not start.
 - *The window.* It could die, on a busy computer, just after a menu closed under the pointer (a
-  fault of GTK before 4.18). On a Wayland desktop without GNOME's settings (Hyprland, Sway) some
-  texts were a column one word wide.
+  fault of GTK before 4.18), and, on the newest distributions, as it ended because a script had
+  told it to. On a Wayland desktop without GNOME's settings (Hyprland, Sway) some texts were a
+  column one word wide.
 - *Images.* Where an old Marionnet was installed, a new machine gets the newest kernel it can run
   on, no longer an old one that does not boot; and the kernels, images and variants you keep in
   `~/.marionnet` are seen. `marionnet images` waited for ever for a site that does not answer: now

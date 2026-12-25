@@ -24,7 +24,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use marionnet_core::control::{Reply, Server};
 use marionnet_core::events::Event;
-use marionnet_core::project::Notification;
+use marionnet_core::project::{Notification, State};
 use marionnet_core::recovery::Leftover;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
@@ -1202,18 +1202,18 @@ impl Ui {
     }
 
     async fn ask_to_save(&self) -> Option<Option<bool>> {
-        let p = self.project();
-        if !p.active || p.saved {
+        // (as the core has it: what is shown comes a moment later)
+        let to_save = |st: &State| (st.active() && !st.saved()).then(|| st.what_discarding_loses());
+        let Some(lost) = self.link.read_state_now(to_save).await.flatten() else {
             return Some(None);
-        }
+        };
         // whoever sits an exam is not asked: leaving is saving, as in the original
         if marionnet_core::config::options().exam {
             return Some(Some(true));
         }
         let mut question =
             "The current project has unsaved changes. Do you want to save them first?".to_string();
-        let lost = self.link.read_state_now(|st| st.what_discarding_loses());
-        if let Some(lost) = lost.await.flatten() {
+        if let Some(lost) = lost {
             question = format!("{question}\n\n{lost}");
         }
         let d = adw::AlertDialog::new(Some("Save changes?"), Some(&question));
@@ -1299,9 +1299,6 @@ impl Ui {
     /// a moment behind the core (a script may just have closed it): a `close` refused because
     /// no project is open any more is what was wanted. `false`: the close was refused.
     async fn close_current(&self, policy: Option<bool>) -> bool {
-        if !self.project().active {
-            return true;
-        }
         let r = self.project_call(move |s| s.close(policy)).await;
         r["ok"] == true || r["error"] == "no_active_project" || self.report(&r)
     }

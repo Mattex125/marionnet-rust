@@ -11,7 +11,7 @@
 //! or a router loses its device at every stop (the next start gets a new COW file).
 
 use crate::life::{terminate_all, NodeDevice, Shared};
-use crate::model::{DevState, Kind, QUAGGA};
+use crate::model::{DevState, Kind};
 use crate::project::State;
 use crate::sim::{self, Defects, Process};
 use crate::uml::{Guest, Iface, Uml};
@@ -189,7 +189,7 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
     };
     tell_of_no_ipv6(st, &g);
     tell_of_ipv6_at_fault(st, &g);
-    let uml = Uml::prepare(&g, source, &mut st.net.rng);
+    dev.uml = Some(Uml::prepare(g, source, &mut st.net.rng));
     if router {
         for q in n.quagga.iter().filter(|q| q.terminal) {
             let port = QUAGGA_PORTS
@@ -197,21 +197,11 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
                 .find(|(a, _, _)| *a == q.acronym)
                 .map(|(_, _, p)| *p)
                 .unwrap_or(2601);
-            let mut args = vec![
-                "-T".into(),
-                format!(
-                    "{name} Quagga terminal (CISCO-IOS-like {})",
-                    q.acronym.to_uppercase()
-                ),
-                "-e".into(),
-            ];
-            args.extend(uml.telnet_words(port));
-            dev.pending_accessories
-                .push(("xterm".into(), crate::config::xterm_args(args)));
+            let daemon = q.acronym.to_uppercase();
+            let title = format!("{name} Quagga terminal (CISCO-IOS-like {daemon})");
+            dev.quagga_terminals.push((title, port));
         }
     }
-    dev.uml = Some(uml);
-    let _ = QUAGGA;
 }
 
 /// The first half of an unlocked start: the interface wirefilters are spawned, and the
@@ -249,13 +239,17 @@ pub fn finish_spawn(st: &mut State, name: &str, uml: Uml) -> Option<Uml> {
     let d = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name));
     match (d, sp, still_off) {
         (Some(d), Some(sp), true) => {
-            d.uml = Some(uml);
-            for (prog, args) in d.pending_accessories.clone() {
-                if let Ok(p) = sp.spawn(&prog, &args) {
+            // (no terminal on the daemons of a kernel that did not start, or ended at once)
+            let runs = uml.process.as_ref().is_some_and(|p| p.is_alive());
+            for (title, port) in d.quagga_terminals.drain(..).filter(|_| runs) {
+                let mut args = vec!["-T".into(), title, "-e".into()];
+                args.extend(uml.telnet_words(port));
+                if let Ok(p) = sp.spawn("xterm", &crate::config::xterm_args(args)) {
                     p.stop_monitoring();
                     d.accessories.push(p);
                 }
             }
+            d.uml = Some(uml);
             None
         }
         _ => Some(uml),
@@ -348,21 +342,6 @@ pub fn tell_of_little_room(st: &mut State) {
         st.net.temporary_folder(),
     );
     st.notes.push("warning", title, &body, vec![]);
-}
-
-/// Stop (or power off) a guest, with the session locked all along (closing a project).
-pub fn shutdown_locked(st: &mut State, name: &str, graceful: bool) {
-    if let Some(running) = take_processes(st, name) {
-        terminate(running, graceful);
-    }
-    tell_what_was_lost(st, name);
-    if let Some(i) = st.net.node_index(name) {
-        st.net.nodes[i].state = DevState::Off;
-    }
-    if graceful {
-        crate::documents::import_exam_documents(st, name);
-    }
-    crate::life::destroy_node(st, name);
 }
 
 /// Stop (or power off) a guest WITHOUT holding the session lock while the guest shuts down

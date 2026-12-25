@@ -383,14 +383,17 @@ pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
     std::process::exit(0)
 }
 
-/// `quit`: close the project (its components are powered off) and leave.
+/// `quit`: close the project (its components are powered off) and leave. At once: this is the
+/// thread of whoever asked it, and at an `exit` the libraries put away what the window, in its
+/// own thread, still draws with.
 pub fn quit(server: &Server) -> ! {
     {
         let mut st = server.lock();
         st.close();
     }
     at_exit();
-    std::process::exit(0)
+    let _ = std::io::stdout().flush();
+    unsafe { libc::_exit(0) }
 }
 
 #[cfg(test)]
@@ -406,6 +409,27 @@ mod tests {
         assert!(e.contains("108 bytes long, more than the 107 bytes"), "{e}");
         let e = check_path(Path::new("here.sock")).unwrap_err();
         assert_eq!(e, "an absolute path is required (got \"here.sock\")");
+    }
+
+    /// The test is started again, as a program that is told to quit: what a library has to do
+    /// at an `exit` is not done.
+    #[test]
+    fn to_quit_does_not_put_away_what_the_window_draws_with() {
+        const TOLD: &str = "MARIONNET_TEST_TOLD_TO_QUIT";
+        extern "C" fn put_away() {
+            unsafe { libc::_exit(7) }
+        }
+        if std::env::var_os(TOLD).is_some() {
+            unsafe { libc::atexit(put_away) };
+            let server = Server::new(State::new(Arc::default())).unwrap();
+            let _ = std::thread::spawn(move || quit(&server)).join();
+            unreachable!("it has quit");
+        }
+        let name = "serve::tests::to_quit_does_not_put_away_what_the_window_draws_with";
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", name]).env(TOLD, "1");
+        let ended = again.stdout(Stdio::null()).status().unwrap();
+        assert_eq!(ended.code(), Some(0));
     }
 
     #[test]

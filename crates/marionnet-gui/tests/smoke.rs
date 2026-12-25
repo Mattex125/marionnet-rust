@@ -158,6 +158,37 @@ async fn the_lock_of_an_exam(ui: &Rc<Ui>) -> Result<(), String> {
     }
 }
 
+/// Is there something to save? The core knows, before the window shows it: a script changes the
+/// project, or saves it, and it is closed at that moment. (`file` is open and saved, before and
+/// after.)
+async fn closed_at_once(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
+    for (told, answer) in [("add hub h9", "discard"), ("save", "cancel")] {
+        if told == "save" {
+            let _ = ui.link.request("add hub h9").await;
+            let _ = ui.link.request("del h9").await;
+            until("a change, shown", || !ui.project().saved).await?;
+        }
+        let script = ui.link.server().clone();
+        // (the window waits for its end: it has not heard of it yet)
+        let done = std::thread::spawn(move || script.dispatch(told).0.to_value()["ok"] == true);
+        if !done.join().unwrap_or(false) {
+            return Err(format!("the script could not {told}"));
+        }
+        ui.set_answer(Some(answer));
+        ui.close_project().await;
+        ui.set_answer(None);
+        if ui.link.read_state(|st| st.active()).await != Some(false) {
+            return Err(format!("{told}, and closed at once: it is still there"));
+        }
+        activate(ui, "win.open-at", Some(file));
+        until("the project as it was saved", || {
+            ui.project().active && ui.project().saved && names(ui).len() == 2
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 /// Who leaves a project with changes is told what goes with them. Who sits an exam is not asked,
 /// and loses nothing. (`file` is open, with a hub that is not saved, before and after.)
 async fn leaving(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
@@ -201,6 +232,7 @@ async fn leaving(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
     if papers != Some(1) {
         return Err(format!("documents after an exam: {papers:?}"));
     }
+    closed_at_once(ui, file).await?;
     let _ = ui.link.request("add hub h3").await;
     until("h3 listed, not saved", || {
         names(ui).len() == 3 && !ui.project().saved

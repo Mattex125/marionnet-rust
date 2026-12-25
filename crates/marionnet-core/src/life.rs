@@ -157,6 +157,9 @@ fn start_once(sh: &Shared, id: u64) -> bool {
         return false;
     };
     let spawned = uml.spawn(&sp);
+    if spawned.is_err() {
+        uml.terminate(); // while the others do not wait for it
+    }
     let kernel = file_name_of(&uml.kernel.display().to_string());
     let mut st = lock(sh);
     // (no name: it was deleted meanwhile)
@@ -167,7 +170,6 @@ fn start_once(sh: &Shared, id: u64) -> bool {
     let ended = st.sim.as_ref().is_some_and(|s| s.ended.contains(&id));
     let changed = !ended && st.net.nodes.iter().any(is_it);
     if let Err(NotStarted::Disk(state, why)) = &spawned {
-        uml.terminate();
         without_its_disk(&mut st, &name, state, why);
         return changed;
     }
@@ -348,8 +350,8 @@ pub fn resume_task(id: u64) -> Task {
 pub struct NodeDevice {
     /// The guest of a machine or a router.
     pub uml: Option<crate::uml::Uml>,
-    /// The accessories a guest's device built and its start spawns (Quagga terminals).
-    pub pending_accessories: Vec<(String, Vec<String>)>,
+    /// The terminals that a router's start opens on its daemons: their titles, and the ports.
+    pub quagga_terminals: Vec<(String, u16)>,
     /// What a NAT or LAN bridge has from this computer.
     pub bridge: crate::bridge::BridgeState,
     pub hublets: Vec<Process>,
@@ -732,10 +734,6 @@ pub fn shutdown_node(st: &mut State, name: &str) {
             resume_node(st, name);
             shutdown_node(st, name);
         }
-        DevState::On if st.net.nodes[i].kind.is_vm() => {
-            // a machine or a router loses its device at the end of a stop
-            crate::vm::shutdown_locked(st, name, true);
-        }
         DevState::On => {
             terminate_node_processes(st, name);
             if let Some(i) = st.net.node_index(name) {
@@ -1028,6 +1026,11 @@ pub fn on_death(st: &mut State, pid: u32) {
         return enqueue(st, Box::new(move |sh: &Shared| left_without(sh, pid)));
     }
     say_that_it_ended(st, &name, &process, "died unexpectedly");
+    // (what this computer lent to a guest is given back by a task: `sudo` may take its time)
+    let device = st.sim.as_mut().and_then(|s| s.nodes.get_mut(&name));
+    if let Some(mut guest) = device.and_then(|d| d.uml.take()) {
+        enqueue(st, Box::new(move |_: &Shared| guest.terminate()));
+    }
     destroy_node(st, &name);
 }
 

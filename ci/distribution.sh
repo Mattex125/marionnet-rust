@@ -6,8 +6,8 @@
 #   DOCKER_ARGS="-v $PWD/results:/src/results -v /opt/oracle/images:/opt/oracle/images:ro
 #     -v /opt/oracle/src:/opt/oracle/src:ro --shm-size 4g" \
 #     packaging/test/run-in-container.sh debian:13 VERSION "/src/ci/distribution.sh rust L1,L2,L3"
-# (the executables of the suite are in bin/ or BIN_DIR; the original's images and labs are for
-# L3; its guests' memory is in /dev/shm)
+# (the executables of the suite are in bin/, or a release build; the original's images and labs
+# are for L3, and its guests' memory is in /dev/shm)
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
@@ -26,4 +26,6 @@ else
 fi
 id mrn >/dev/null 2>&1 || useradd -m -s /bin/bash mrn
 marionnet-sudoers.sh install --enable-natbridge mrn >/dev/null
-INSTALLED=yes BIN_DIR=${BIN_DIR:-$here/bin} exec bash "$here/ci/suite.sh" "$backend" "$levels"
+bin=$here/bin
+[[ -d $bin ]] || bin=$here/target/release
+INSTALLED=yes BIN_DIR=$bin exec bash "$here/ci/suite.sh" "$backend" "$levels"

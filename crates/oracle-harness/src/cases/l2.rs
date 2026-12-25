@@ -3239,18 +3239,6 @@ fn l2_44(ctx: &mut Ctx) -> R {
         ))
     };
     let left = (s.ok("history")?.json, disks()?);
-    // the network cards made on this computer for the machine, and not given back
-    let cards = || {
-        let mut held = BTreeSet::new();
-        for c in spy::read(&s.spy_log()) {
-            match &c.argv[..] {
-                [.., verb, card, _] if verb == "create-ghost" => held.insert(card.clone()),
-                [.., verb, card] if verb == "delete" => held.remove(card),
-                _ => continue,
-            };
-        }
-        held
-    };
 
     std::fs::write(&full, "")?;
     s.ok("start m1")?;
@@ -3269,10 +3257,10 @@ fn l2_44(ctx: &mut Ctx) -> R {
         s.ok("history")?.raw,
         disks()?
     );
-    ensure!(cards().is_empty(), "still there: {:?}", cards());
+    ensure!(cards_held(&s).is_empty(), "left: {:?}", cards_held(&s));
     std::fs::remove_file(&full)?;
     start(&s, "m1")?;
-    ensure!(cards().len() == 1, "{:?}", cards());
+    ensure!(cards_held(&s).len() == 1, "{:?}", cards_held(&s));
     let rows = s.ok("history")?.json["rows"].clone();
     let last = &rows[0]["children"][0]["children"];
     ensure!(last.as_array().map(Vec::len) == Some(1), "{rows}");
@@ -3441,20 +3429,44 @@ fn l2_48(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+/// `question` is asked again and again, until its answer satisfies `done`; each one came at once.
+fn meanwhile(s: &Session, what: &str, question: &str, done: impl Fn(&Value) -> bool) -> R {
+    let mut slowest = Duration::ZERO;
+    let mut last = String::new();
+    let in_time = wait_until(Duration::from_secs(20), || {
+        let asked = std::time::Instant::now();
+        let answer = s.ok(question);
+        slowest = slowest.max(asked.elapsed());
+        answer.is_ok_and(|a| {
+            last = a.raw;
+            done(&a.json)
+        })
+    });
+    ensure!(in_time, "{what}: not yet, {last}");
+    let at_once = slowest < Duration::from_millis(1000);
+    ensure!(at_once, "{what}: all waited {slowest:?}");
+    Ok(())
+}
+
 /// `name` becomes `state`, and whoever asks something meanwhile has the answer at once.
 fn becomes(s: &Session, name: &str, state: &str) -> R {
-    let mut slowest = Duration::ZERO;
-    let done = wait_until(Duration::from_secs(20), || {
-        let asked = std::time::Instant::now();
-        let all = s.ok("ls").map(|r| r.json["nodes"].clone());
-        slowest = slowest.max(asked.elapsed());
-        let mut nodes = all.iter().filter_map(Value::as_array).flatten();
+    meanwhile(s, &format!("{name} {state}"), "ls", |answer| {
+        let mut nodes = answer["nodes"].as_array().into_iter().flatten();
         nodes.any(|n| n["name"] == name && n["state"] == state)
-    });
-    ensure!(done, "{name} is not {state}: {}", s.ok("ls")?.raw);
-    let at_once = slowest < Duration::from_millis(1000);
-    ensure!(at_once, "{name} {state}: all waited {slowest:?}");
-    Ok(())
+    })
+}
+
+/// The network cards made on this computer for the guests, and not given back.
+fn cards_held(s: &Session) -> BTreeSet<String> {
+    let mut held = BTreeSet::new();
+    for c in spy::read(&s.spy_log()) {
+        match &c.argv[..] {
+            [.., verb, card, _] if verb == "create-ghost" => held.insert(card.clone()),
+            [.., verb, card] if verb == "delete" => held.remove(card),
+            _ => continue,
+        };
+    }
+    held
 }
 
 // L2-49 — this computer takes its time to give a NAT bridge what it runs on, and to have it back:
@@ -3513,13 +3525,16 @@ fn l2_49(ctx: &mut Ctx) -> R {
 
 // L2-50 — a kernel copied by hand without its permissions, or whose C library is not installed
 // (the 32-bit one of the routers' kernel, optional on Arch), ends before it begins: the notice
-// of its end says why, and so does `doctor`.
+// of its end says why, and so does `doctor`. Nobody waits for `sudo`, which gives its network card
+// back.
 fn l2_50(ctx: &mut Ctx) -> R {
     use std::os::unix::fs::PermissionsExt;
     if matches!(ctx.backend, Backend::Oracle) {
         return Ok(());
     }
-    let s = launch_l2(ctx)?;
+    let mut o = l2_opts();
+    o.extra_env.push(("MRN_SUDO_TAKES".into(), "1.5".into()));
+    let s = ctx.launch(&o)?;
     new_project(&s, "norun.mar")?;
     play(&s, "add machine m1\nadd router r1")?;
     let kernels: Vec<PathBuf> = std::fs::read_dir(s.dir.join("kernels"))?
@@ -3552,20 +3567,19 @@ fn l2_50(ctx: &mut Ctx) -> R {
         for g in ["m1", "r1"] {
             s.ok("notifications --clear")?;
             s.ok(&format!("start {g}"))?;
-            let mut told = String::new();
-            wait_until(Duration::from_secs(20), || {
-                if let Ok(r) = s.ctl("notifications") {
-                    let body = r.json["notifications"][0]["body"].as_str();
-                    told = body.unwrap_or_default().to_string();
-                }
-                !told.is_empty()
-            });
+            meanwhile(&s, "the reason", "notifications", |a| {
+                a["notifications"][0].is_object()
+            })?;
+            let told = s.ok("notifications")?.json["notifications"][0]["body"].clone();
+            let told = told.as_str().unwrap_or_default();
             let why = told.split_once(" The reason: the system cannot run ");
             ensure!(
                 why.is_some_and(|w| w.1.contains(words)),
                 "{what}, {g}: {told:?}"
             );
             wait_state(&s, g, "off", 30)?;
+            let none = |_: &Value| cards_held(&s).is_empty();
+            meanwhile(&s, "the card is given back", "ls", none)?;
         }
         // (`doctor` is of the program with the window)
         if !matches!(ctx.backend, Backend::Gui(_)) {
@@ -3626,8 +3640,9 @@ fn l2_51(ctx: &mut Ctx) -> R {
 
 // L2-52 — a process ends by itself: the kernel of a machine, one of its network cards, a port of a
 // NAT bridge. The component is stopped and this is said, once. What is left of it takes seconds to
-// end (nobody answers for a dead kernel, a guest is deaf, this computer has the bridge back): who
-// asks something meanwhile has the answer. (The original holds that component only.)
+// end (nobody answers for a dead kernel, a guest is deaf, this computer has the bridge back, or the
+// network card, and `sudo` is slow): who asks something meanwhile has the answer. (The original
+// holds that component only.)
 fn l2_52(ctx: &mut Ctx) -> R {
     if matches!(ctx.backend, Backend::Oracle) {
         return Ok(());
@@ -3637,6 +3652,7 @@ fn l2_52(ctx: &mut Ctx) -> R {
     for (name, value) in [
         ("MARIONNET_NATBRIDGE_SCRIPT", script.as_str()),
         ("MRN_NATBRIDGE_TAKES", "2"),
+        ("MRN_SUDO_TAKES", "1.5"),
         ("MRN_FAKE_UML_IGNORE", "halt"),
     ] {
         o.extra_env.push((name.into(), value.into()));
@@ -3683,11 +3699,25 @@ fn l2_52(ctx: &mut Ctx) -> R {
             left.is_empty()
         });
         ensure!(left.is_empty(), "{name}, {its:?}: left {left:?}");
+        let none = |_: &Value| cards_held(&s).is_empty();
+        meanwhile(&s, "the card is given back", "ls", none)?;
     }
     let asked = spy::read(&s.spy_log()).into_iter();
     let asked = asked.filter(|c| c.tool == "natbridge-stub");
     let verbs: Vec<_> = asked.filter_map(|c| c.argv.first().cloned()).collect();
     let given_back = verbs.iter().filter(|v| *v == "down").count();
     ensure!(given_back == 2, "{verbs:?}");
-    Ok(())
+    drop(s);
+
+    // a kernel that ends as soon as it begins
+    o.extra_env.push(("MRN_FAKE_UML_DIES".into(), "1".into()));
+    let s = ctx.launch(&o)?;
+    new_project(&s, "dies.mar")?;
+    play(&s, "add machine m1")?;
+    s.ok("start m1")?;
+    let told = |a: &Value| a["notifications"][0].is_object();
+    meanwhile(&s, "its end is said", "notifications", told)?;
+    becomes(&s, "m1", "off")?;
+    let none = |_: &Value| cards_held(&s).is_empty();
+    meanwhile(&s, "the card is given back", "ls", none)
 }

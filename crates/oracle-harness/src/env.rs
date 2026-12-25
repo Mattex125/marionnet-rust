@@ -44,6 +44,9 @@ pub struct Env {
     /// The sessions that the case has started, a list of its own too: when its time is over they
     /// are cut off.
     pub sessions: Arc<Mutex<Vec<String>>>,
+    /// How ended those of the port that were told to quit and did not end well, a list of its
+    /// own as well: the case has failed.
+    pub fallen: Arc<Mutex<Vec<String>>>,
 }
 
 /// The home directory of an account.
@@ -114,6 +117,7 @@ impl Env {
             containers: None,
             copies: Arc::default(),
             sessions: Arc::default(),
+            fallen: Arc::default(),
         }
     }
 
