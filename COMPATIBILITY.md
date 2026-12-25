@@ -48,8 +48,10 @@ corner case of the original is reproduced. There the port may improve on the ori
   given it a network that is none, refuses every right one; a cable that loses its defects when it
   is renamed; a guest whose clock stays at UTC where the computer has its time zone in
   `/etc/localtime` only, as on the newest distributions; a machine that ends as soon as it starts
-  where the folder of its memory (`/dev/shm`) is mounted `noexec`, and one that stops halfway
-  through its boot where the terminal chosen for its console is not installed; a project whose file
+  where the folder of its memory (`/dev/shm`) is mounted `noexec`, one that stops halfway through
+  its boot where the terminal chosen for its console is not installed, and one that never starts
+  again once it was started on half an image, which was still being installed (its disk is made
+  for that half: here it does not start before the image is whole); a project whose file
   could not be read, which still takes components, that can then be neither started nor saved; on
   a busy computer, a hub or a switch with two ports that never hear each other (`vde_switch`
   mistakes one program for another when several plug in at the same time, as the cables inside a
@@ -83,7 +85,9 @@ corner case of the original is reproduced. There the port may improve on the ori
   original on what there is of it, with a warning; here it does not start, and says why. When the
   kernel of a machine ends at once, the original says that it "died unexpectedly", and so does the
   port, with the reason where it is in the computer: a processor that it does not run on, a C
-  library that is not installed, a file that is not executable or was downloaded by halves. A NAT
+  library that is not installed, a file that is not executable. A disk that was made on an image
+  with another date, or another length, is refused by the kernel: the port does not start the
+  machine, and says how it can start. A NAT
   bridge asked for IPv6 on a computer that has none starts with IPv4 only in both, and the port
   says that too. An IPv6 address that the tables take and a guest does not (`2001:db8:1:10/64`,
   a `::` forgotten) leaves its card without one in both: the port says it, on the card and when

@@ -169,8 +169,18 @@ fn start_once(sh: &Shared, id: u64) -> bool {
     // was said, and would happen again)
     let ended = st.sim.as_ref().is_some_and(|s| s.ended.contains(&id));
     let changed = !ended && st.net.nodes.iter().any(is_it);
-    if let Err(NotStarted::Disk(state, why)) = &spawned {
-        without_its_disk(&mut st, &name, state, why);
+    let no_disk = match &spawned {
+        Err(NotStarted::NoRoom(why)) => Some(format!(
+            "Its disk could not be copied for this start ({}). Nothing is lost: once there is room \
+             in {}, it starts from the state where it was left.",
+            crate::host::markup_escape(why),
+            st.net.temporary_folder(),
+        )),
+        Err(NotStarted::Refused(why)) => Some(why.clone()),
+        _ => None,
+    };
+    if let Some(why) = no_disk {
+        was_not_started(&mut st, &name, &uml.cow_file, &why);
         return changed;
     }
     if let Some(mut given_up) = crate::vm::finish_spawn(&mut st, &name, uml) {
@@ -193,7 +203,7 @@ fn start_once(sh: &Shared, id: u64) -> bool {
     match spawned {
         Ok(p) if !p.is_alive() => on_death(&mut st, p.pid),
         Ok(_) => crate::vm::tell_of_little_room(&mut st),
-        Err(NotStarted::Disk(..)) => {}
+        Err(NotStarted::NoRoom(_) | NotStarted::Refused(_)) => {}
         Err(NotStarted::Kernel(e)) => {
             let what = format!("could not be started ({e})");
             say_that_it_ended(&mut st, &name, &kernel, &what, None);
@@ -251,9 +261,9 @@ fn bridge_down(sh: &Shared, name: &str, to: DevState) {
     }
 }
 
-/// The disk of a guest that was starting could not be copied to its new state: it does not
-/// start, and that state never was, so that the next start takes the same disk.
-fn without_its_disk(st: &mut State, name: &str, state: &Path, why: &str) {
+/// A guest that was starting has no disk that it can start from: it does not start, and its new
+/// state never was, so that the next start takes the same disk as this one.
+fn was_not_started(st: &mut State, name: &str, state: &Path, why: &str) {
     if let Some(file) = state.file_name() {
         st.net.history_forget(&file.to_string_lossy());
     }
@@ -262,14 +272,8 @@ fn without_its_disk(st: &mut State, name: &str, state: &Path, why: &str) {
         return;
     }
     destroy_node(st, name);
-    let body = format!(
-        "Its disk could not be copied for this start ({}). Nothing is lost: once there is room in \
-         {}, it starts from the state where it was left.",
-        crate::host::markup_escape(why),
-        st.net.temporary_folder(),
-    );
     let title = format!("\"{name}\" was not started");
-    st.notes.push("error", &title, &body, vec![]);
+    st.notes.push("error", &title, why, vec![]);
 }
 
 /// The task of `stop` / `poweroff`. A guest told to shut down is seen `on` for a while.
@@ -1086,25 +1090,9 @@ fn file_name_of(program: &str) -> String {
     program.rsplit('/').next().unwrap_or(program).to_string()
 }
 
-/// What of this computer can be the reason why the kernel of `name` ended.
-fn why_a_kernel_ends(st: &State, name: &str, kernel: &Path) -> Option<String> {
-    let node = &st.net.nodes[st.net.node_index(name)?];
-    let image = st
-        .net
-        .installations(node.kind)
-        .filesystem_realpath(&node.epithet);
-    let cut = std::iter::once(kernel.to_path_buf())
-        .chain(image)
-        .find_map(|f| crate::inventory::cut_short(&f).map(|left| (f, left)));
-    match cut {
-        Some((file, left)) => Some(format!(
-            "of {} there is only {left}, its download stopped halfway; {} doctor says how to \
-             download it again",
-            file.display(),
-            crate::doctor::command_name()
-        )),
-        None => crate::doctor::kernel_trouble(kernel).or_else(|| crate::uml::memory_folder().err()),
-    }
+/// What of this computer can be the reason why a kernel ended.
+fn why_a_kernel_ends(kernel: &Path) -> Option<String> {
+    crate::doctor::kernel_trouble(kernel).or_else(|| crate::uml::memory_folder().err())
 }
 
 fn say_that_it_died(st: &mut State, name: &str, dead: &Process) {
@@ -1138,7 +1126,7 @@ fn say_that_it_ended(
             let uml = st.sim.as_ref()?.nodes.get(name)?.uml.as_ref()?;
             let kernel = file_name_of(&uml.kernel.display().to_string());
             let it_ended = !uml.container && process.starts_with(&kernel);
-            it_ended.then(|| why_a_kernel_ends(st, name, &uml.kernel))?
+            it_ended.then(|| why_a_kernel_ends(&uml.kernel))?
         })
         .or(reason)
         .map(|r| format!(" The reason: {r}."))

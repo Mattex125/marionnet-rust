@@ -16,7 +16,7 @@ use crate::spy::{self, Call};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 fn stub(name: &str) -> PathBuf {
@@ -2661,6 +2661,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(120),
         run: l2_55,
     },
+    Case {
+        id: "L2-56",
+        level: Level::L2,
+        title: "half an image, or a disk that was made on another: no start, the reason, the remedy",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l2_56,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3978,9 +3986,8 @@ fn l2_55(ctx: &mut Ctx) -> R {
         wrong.push(format!("{} ports for the commands of the switch", ports()));
     }
     // one that left is gone from the hublets, which stay, when the next one begins
-    for what in ["stop h1", "start h1"] {
-        s.ok(what)?;
-    }
+    stop(&s, "h1")?;
+    start(&s, "h1")?;
     wrong.extend(differ("the hub again", begun(4)?, inside("hub-h1", 1)));
     s.ok("suspend c1")?;
     let unplugged = || s.ctl("can c1").is_ok_and(|r| r.raw.contains("\"resume\""));
@@ -3990,4 +3997,131 @@ fn l2_55(ctx: &mut Ctx) -> R {
     wrong.extend(differ("the cable again", begun(1)?, both));
     ensure!(wrong.is_empty(), "{}", wrong.join("; "));
     Ok(())
+}
+
+/// A disk image of so many KiB, as it says itself, with `there` of them in the file and this date.
+fn put_image(path: &Path, whole: u32, there: u64, date: u64) -> R {
+    let mut head = vec![0; 2048];
+    let mut superblock = |at: usize, bytes: &[u8]| {
+        head[1024 + at..][..bytes.len()].copy_from_slice(bytes);
+    };
+    superblock(4, &whole.to_le_bytes());
+    superblock(56, &0xef53u16.to_le_bytes());
+    std::fs::write(path, head)?;
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
+    file.set_len(there << 10)?;
+    file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(date))?;
+    Ok(())
+}
+
+// L2-56 — no machine starts on half an image, one that is still being installed: its kernel would
+// make a disk for it that no kernel takes once the image is whole, so that the machine never
+// starts again. Nor with a disk that was made on another image. It is told why, and what to do;
+// its disks stay as they were, and it starts as soon as it can. (The original runs a kernel, that
+// ends without a word.)
+fn l2_56(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    const PUBLISHED: u64 = 1_400_000_000;
+    let at = (ctx.env.scratch).join(format!("half-{}", std::process::id()));
+    std::fs::create_dir_all(&at)?;
+    let image = at.join("machine-own-1");
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs());
+    put_image(&image, 8192, 4096, now)?;
+    std::fs::write(
+        at.join("machine-own-1.conf"),
+        format!("MTIME={PUBLISHED}\nSUPPORTED_KERNELS='/.*/'\n"),
+    )?;
+    sh(&format!("chmod -R a+rX '{}'", at.display()))?;
+    let mut o = l2_opts();
+    let folder = at.display().to_string();
+    o.extra_env
+        .push(("MARIONNET_FILESYSTEMS_PATH".into(), folder));
+    o.extra_env.push(("MRN_FAKE_UML_LOOKS".into(), "1".into()));
+    let s = ctx.launch(&o)?;
+    // (its date is not the published one yet, and there is nothing to say about that)
+    let told = s.ok("notifications")?.json["notifications"].clone();
+    ensure!(told == json!([]), "{told}");
+    new_project(&s, "half.mar")?;
+    play(&s, "add machine m1 --distrib=own-1")?;
+
+    let as_it_is = || -> Result<_, Fault> {
+        let kernels = spy::of_tool(&since(&s, 0), "uml").len();
+        Ok((s.ok("history")?.json, kernels))
+    };
+    let refused = |what: &str, words: &[&str]| -> Result<String, Fault> {
+        let before = as_it_is()?;
+        s.ok("notifications --clear")?;
+        s.ok("start m1")?;
+        let told = || Ok::<_, Fault>(s.ok("notifications")?.json["notifications"][0].clone());
+        let one = || told().is_ok_and(|n| n.is_object());
+        ensure!(wait_until(Duration::from_secs(30), one), "{what}: not told");
+        wait_state(&s, "m1", "off", 30)?;
+        let told = told()?;
+        let body = told["body"].as_str().unwrap_or_default().to_string();
+        let right = told["title"] == "\"m1\" was not started";
+        let right = right && words.iter().all(|w| body.contains(w));
+        ensure!(right, "{what}: {told}");
+        ensure!(as_it_is()? == before, "{what}: it is not as before");
+        ensure!(cards_held(&s).is_empty(), "{what}: {:?}", cards_held(&s));
+        Ok(body)
+    };
+    let starts = |times: usize| -> R {
+        for _ in 0..times {
+            s.ok("notifications --clear")?;
+            s.ok("start m1")?;
+            let on = s.ctl("wait m1 --state=on --timeout=30")?.ok();
+            ensure!(on, "not started: {}", s.ok("notifications")?.raw);
+            stop(&s, "m1")?;
+        }
+        Ok(())
+    };
+    refused(
+        "half",
+        &["there is only 5 MB of 9", "it is being installed"],
+    )?;
+    // whole, and with its date: it makes its disk, and takes it again
+    put_image(&image, 8192, 8192, PUBLISHED)?;
+    starts(2)?;
+    // another date: what is said puts it right
+    put_image(&image, 8192, 8192, now)?;
+    let command = format!("touch -d @{PUBLISHED} ");
+    let body = refused("another date", &["had another date", &command])?;
+    let command = body.split_once("<tt>").map_or("", |(_, c)| c);
+    let command = command.split_once("</tt>").map_or("", |(c, _)| c);
+    let command = command.trim_start_matches("sudo ");
+    sh(&command.replace("&#39;", "'"))?;
+    starts(1)?;
+    // another image in its place: from its first state, it does without that disk
+    put_image(&image, 16384, 16384, PUBLISHED)?;
+    refused(
+        "another image",
+        &["9 MB long, and this one is 17", "from its first state"],
+    )?;
+    let first = s.ok("history")?.json["rows"][0]["fields"]["File name"].clone();
+    let first = first.as_str().unwrap_or_default().to_string();
+    s.ok(&format!("history-start {first}"))?;
+    wait_state(&s, "m1", "on", 60)?;
+    stop(&s, "m1")?;
+    starts(1)?;
+    // the disk names the image that it was made on, and a kernel takes that one too
+    let (one, two) = (at.join("one"), at.join("two"));
+    std::fs::rename(&image, &one)?;
+    let link = |to: &Path| -> R {
+        let _ = std::fs::remove_file(&image);
+        Ok(std::os::unix::fs::symlink(to, &image)?)
+    };
+    link(&one)?;
+    s.ok(&format!("history-start {first}"))?;
+    wait_state(&s, "m1", "on", 60)?;
+    stop(&s, "m1")?;
+    put_image(&two, 8192, 8192, PUBLISHED)?;
+    sh(&format!("chmod a+r '{}'", two.display()))?;
+    link(&two)?;
+    starts(1)?;
+    std::fs::remove_file(&one)?;
+    refused("not even that one", &["made on another"])?;
+    s.ok("close --no-save")?;
+    Ok(std::fs::remove_dir_all(&at)?)
 }

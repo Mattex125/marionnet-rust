@@ -1940,7 +1940,7 @@ pub static CASES: &[Case] = &[
     Case {
         id: "L1-30",
         level: Level::L1,
-        title: "started by root: it says that it should not be, and works",
+        title: "what is said at the start: to root, and of an image with another date than its own",
         needs: &[],
         timeout: Duration::from_secs(120),
         run: l1_30,
@@ -2517,6 +2517,8 @@ fn l1_29(ctx: &mut Ctx) -> R {
 }
 
 // L1-30 — started by root: it says that it should not be, once, and works. Nobody else is told.
+// Of an image whose file has not the date of the published one (copied without it, say), which
+// the kernels want: the command that gives it back.
 fn l1_30(ctx: &mut Ctx) -> R {
     for as_root in [true, false] {
         let s = ctx.launch(&LaunchOpts {
@@ -2550,5 +2552,44 @@ fn l1_30(ctx: &mut Ctx) -> R {
         ensure!(right, "started by root: {as_root}; it is told {all}");
         s.ok("close")?;
     }
-    Ok(())
+
+    // the images that there are, but one
+    let at = (ctx.env.scratch).join(format!("dates-{}", std::process::id()));
+    std::fs::create_dir_all(&at)?;
+    let copied = at.join("machine-debian-wheezy-08367");
+    sh(&format!(
+        "ln -s '{}/filesystems/'* '{}' && rm -f '{2}' && echo an image > '{2}' && \
+         touch -d @1500000000 '{2}' && chmod -R a+rX '{1}'",
+        ctx.env.images.display(),
+        at.display(),
+        copied.display()
+    ))?;
+    let mut o = LaunchOpts::default();
+    let folder = at.display().to_string();
+    o.extra_env
+        .push(("MARIONNET_FILESYSTEMS_PATH".into(), folder));
+    let s = ctx.launch(&o)?;
+    let all = s.ok("notifications")?.json["notifications"].clone();
+    let told: Vec<_> = (all.as_array().into_iter().flatten())
+        .map(|n| {
+            // (for whom owns the file, `sudo` is not needed)
+            let body = n["body"].as_str().unwrap_or_default();
+            let body = body.replace("sudo touch", "touch");
+            (n["kind"].clone(), n["title"].clone(), body)
+        })
+        .collect();
+    let expected = (
+        json!("warning"),
+        json!("Modification time (MTIME) inconsistency"),
+        format!(
+            "The filesystem `machine-debian-wheezy-08367' has the mtime 1500000000, but the \
+             expected value was 1404061349.\nPlease run the command:\n\n<tt><small>touch -d \
+             @1404061349 {}</small></tt>\n\nin order to fix this inconsistency. Otherwise, \
+             machines or routers with this filesystem defined in a project created elsewhere \
+             can not be restarted.",
+            copied.display()
+        ),
+    );
+    ensure!(told == [expected], "an image with another date: {all}");
+    Ok(std::fs::remove_dir_all(&at)?)
 }

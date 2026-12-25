@@ -421,25 +421,71 @@ fn cut_short_images(inv: &Inventory) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// `sudo`, for a command that changes `file`, when it is somebody else's.
+fn sudo_for(file: &Path) -> &'static str {
+    use std::os::unix::fs::MetadataExt;
+    let mine = |m: std::fs::Metadata| m.uid() == unsafe { libc::geteuid() };
+    if file.metadata().is_ok_and(mine) {
+        ""
+    } else {
+        "sudo "
+    }
+}
+
+/// A path as it is typed in a terminal: between quotes only if it needs them.
+fn typed(file: &Path) -> String {
+    let path = file.display().to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c);
+    if path.chars().all(plain) {
+        path
+    } else {
+        quote(&path)
+    }
+}
+
+/// The command that gives `file` this date.
+pub fn date_command(file: &Path, seconds: i64) -> String {
+    format!("{}touch -d @{seconds} {}", sudo_for(file), typed(file))
+}
+
+/// The images of `inv` that have not the date of what was published, and the command that gives
+/// it to them (a router's image can be a machine's: once each).
+fn check_dates(inv: &Inventory) -> Vec<Check> {
+    let mut seen = vec![];
+    let mut out = vec![];
+    for f in [&inv.machine, &inv.router]
+        .into_iter()
+        .flat_map(|i| &i.filesystems)
+    {
+        let (Some((_, published)), Ok(file)) = (f.wrong_date(), f.path.canonicalize()) else {
+            continue;
+        };
+        if !seen.contains(&file) {
+            out.push(Check::bad(
+                Level::Warn,
+                "Guest images",
+                format!(
+                    "{}: it has not the date that it was published with, so the machines of a \
+                     project made elsewhere do not start",
+                    file.display()
+                ),
+                Some(date_command(&file, published)),
+            ));
+            seen.push(file);
+        }
+    }
+    out
+}
+
 /// The kernels of `inv` that the system cannot run: copied by hand without their permissions,
 /// or to a folder where nothing runs. (The 32-bit C library has a line of its own.)
 fn check_kernels(inv: &Inventory) -> Vec<Check> {
-    use std::os::unix::fs::MetadataExt;
     let bad = |file: PathBuf| {
         let why = cannot_run(&file)?;
         let fix = match &why {
             CannotRun::Loader(_, "32-bit") => return None,
             CannotRun::Loader(..) => None,
-            CannotRun::Mode => {
-                let mine = file
-                    .metadata()
-                    .is_ok_and(|m| m.uid() == unsafe { libc::geteuid() });
-                let sudo = if mine { "" } else { "sudo " };
-                Some(format!(
-                    "{sudo}chmod a+rx {}",
-                    quote(&file.display().to_string())
-                ))
-            }
+            CannotRun::Mode => Some(format!("{}chmod a+rx {}", sudo_for(&file), typed(&file))),
             CannotRun::Noexec => {
                 let place = file.parent().and_then(Path::parent).unwrap_or(&file);
                 Some(format!(
@@ -578,6 +624,7 @@ fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
             Some(download_again(&file)),
         )
     }));
+    out.extend(check_dates(inv));
     if inv.router.filesystems.is_empty() && inv.router.without_kernel.is_empty() {
         out.push(Check::bad(
             Level::Warn,

@@ -107,7 +107,11 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
 - *Images.* Where an old Marionnet was installed, a new machine gets the newest kernel it can run
   on, no longer an old one that does not boot; and the kernels, images and variants you keep in
   `~/.marionnet` are seen. Their folder can have any name: with a space in it (or an `à`) no
-  machine started. `marionnet images` waited for ever for a site that does not answer: now it
+  machine started. Nor did one ever again that you had started while its image was still being
+  installed, in the original too: now it waits for the whole of it, and you are told. The banner
+  about the images that are not installed goes away once they are. An image that was copied
+  without its date, which the kernels look at, is told to you with the command that puts it right,
+  as in the original. `marionnet images` waited for ever for a site that does not answer: now it
   gives up, and says so.
 - Started by root, Marionnet says that it should not be, as the original does.
 

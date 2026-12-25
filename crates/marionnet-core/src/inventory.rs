@@ -29,6 +29,8 @@ pub struct Filesystem {
     /// Newest first.
     pub supported_kernels: Vec<String>,
     pub memory_suggested: Option<i64>,
+    /// The date of the file that was published (`MTIME`), in seconds.
+    pub mtime: Option<i64>,
     /// The file of each variant.
     pub variants: BTreeMap<String, PathBuf>,
     /// `INIT_SYSTEM` (default `sysv`) and `GHOSTIFICATION` (default `ethghost`).
@@ -38,6 +40,20 @@ pub struct Filesystem {
     pub relay_script: Option<PathBuf>,
     /// The console parameters of each supported kernel (`SUPPORTED_KERNELS` statements).
     pub kernel_params: Vec<(String, Option<String>)>,
+}
+
+impl Filesystem {
+    /// The date of its file, and the one of the file that was published, when they are not the
+    /// same: a kernel refuses the disks that were made on another computer. (One that is still
+    /// being installed has no date yet.)
+    pub fn wrong_date(&self) -> Option<(i64, i64)> {
+        use std::os::unix::fs::MetadataExt;
+        let there = self.path.metadata().ok()?.mtime();
+        let published = self.mtime.filter(|m| *m != there)?;
+        cut_short(&self.path)
+            .is_none()
+            .then_some((there, published))
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -343,6 +359,7 @@ fn installations(
             path: path.clone(),
             supported_kernels: kernel_params.iter().map(|(k, _)| k.clone()).collect(),
             memory_suggested: value("MEMORY_SUGGESTED_SIZE").and_then(|v| v.trim().parse().ok()),
+            mtime: value("MTIME").and_then(|v| v.trim().parse().ok()),
             variants: files_of(&folders, ""),
             init_system: value("INIT_SYSTEM").unwrap_or_else(|| "sysv".into()),
             ghostification: value("GHOSTIFICATION").unwrap_or_else(|| "ethghost".into()),
@@ -417,14 +434,17 @@ fn whole_length(head: &[u8]) -> Option<u64> {
 pub fn cut_short(file: &Path) -> Option<String> {
     let there = file.metadata().ok().filter(|m| m.is_file())?.len();
     let whole = whole_length(&head_of(file)?)?;
-    let mb = |n: u64| n.div_ceil(1_000_000);
-    (there < whole).then(|| {
-        if mb(there) < mb(whole) {
-            format!("{} MB of {}", mb(there), mb(whole))
-        } else {
-            format!("{there} bytes of {whole}")
-        }
-    })
+    (there < whole).then(|| two_sizes(there, "of", whole))
+}
+
+/// Two sizes that are not the same, and do not look the same: `3 MB of 4`.
+pub fn two_sizes(one: u64, between: &str, other: u64) -> String {
+    let [m, n] = [one, other].map(|n| n.div_ceil(1_000_000));
+    if m != n {
+        format!("{m} MB {between} {n}")
+    } else {
+        format!("{one} bytes {between} {other}")
+    }
 }
 
 /// Why the system cannot run a program, which is there, at all.
@@ -487,6 +507,16 @@ const MACHINES: (&str, &str) = ("machine-", "MARIONNET_MACHINE_FILESYSTEM");
 const ROUTERS: (&str, &str) = ("router-", "MARIONNET_ROUTER_FILESYSTEM");
 
 impl Inventory {
+    /// Is there a machine that can start: an image, and a kernel for it, both whole?
+    pub fn has_a_machine(&self) -> bool {
+        let whole = |file: &Path| cut_short(file).is_none();
+        let machine = &self.machine;
+        machine.filesystems.iter().any(|f| {
+            let mut kernels = f.supported_kernels.iter();
+            whole(&f.path) && kernels.any(|k| whole(&machine.kernel_realpath(k)))
+        })
+    }
+
     /// The oracle's `Initialization.Path`: the user's own folder, then `MARIONNET_KERNELS_PATH`
     /// and `MARIONNET_FILESYSTEMS_PATH` (environment or `marionnet.conf`), else the `kernels/`
     /// and `filesystems/` of `MARIONNET_PREFIX`, else of the first installation found
@@ -898,6 +928,36 @@ mod tests {
         assert_eq!(m.supported_kernels_of("kathara-base"), ["container"]);
         assert!(m.is_container("kathara-base") && !m.is_container("debian-trixie-1"));
         assert!(m.kernel_realpath("6.12.95").ends_with("linux-6.12.95"));
+    }
+
+    // What the window says of a computer without images depends on it, also while they arrive.
+    #[test]
+    fn a_machine_can_start_once_its_image_and_its_kernel_are_whole() {
+        let t = tempfile::tempdir().unwrap();
+        let d = |n: &str| t.path().join(n);
+        for n in ["kernels", "filesystems", "containers"] {
+            std::fs::create_dir_all(d(n)).unwrap();
+        }
+        let has_one = |containers: &[PathBuf]| {
+            let mut inv = Inventory::from_dirs(&[d("kernels")], &[d("filesystems")]);
+            inv.add_containers(&d("marionnet-container"), containers);
+            inv.has_a_machine()
+        };
+        assert!(!has_one(&[]), "nothing");
+        // a file system of 4 MiB, of which there are two
+        let mut image = vec![0; 2 << 20];
+        image[1024 + 4..][..4].copy_from_slice(&4096u32.to_le_bytes());
+        image[1024 + 56..][..2].copy_from_slice(&0xef53u16.to_le_bytes());
+        std::fs::write(d("filesystems").join("machine-one"), &image).unwrap();
+        assert!(!has_one(&[]), "no kernel");
+        std::fs::write(d("kernels").join("linux-6.12.95"), "").unwrap();
+        assert!(!has_one(&[]), "half an image");
+        image.resize(4 << 20, 0);
+        std::fs::write(d("filesystems").join("machine-one"), &image).unwrap();
+        assert!(has_one(&[]), "a whole one");
+        std::fs::remove_file(d("filesystems").join("machine-one")).unwrap();
+        std::fs::write(d("containers").join("machine-two"), "kathara/base\n").unwrap();
+        assert!(!has_one(&[]) && has_one(&[d("containers")]), "a container");
     }
 
     #[test]

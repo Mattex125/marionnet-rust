@@ -13,7 +13,7 @@ use crate::ocaml::Rng;
 use crate::sim::{Process, Spawner};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -72,7 +72,45 @@ fn copy_disk(from: &Path, to: &Path) -> Result<(), NotStarted> {
         return Ok(());
     }
     let _ = std::fs::remove_file(to);
-    Err(NotStarted::Disk(to.to_path_buf(), said.trim().to_string()))
+    Err(NotStarted::NoRoom(said.trim().to_string()))
+}
+
+/// What a disk says of the image that it was made on.
+struct MadeOn {
+    image: PathBuf,
+    mtime: i64,
+    size: u64,
+}
+
+impl MadeOn {
+    /// `None`: `disk` is not one, or not of a kind that is known here.
+    fn read(disk: &Path) -> Option<MadeOn> {
+        // (version 3 of `struct cow_header`, which every kernel here writes)
+        let mut head = [0; 32 + 4096];
+        let file = std::fs::File::open(disk).ok()?;
+        file.read_exact_at(&mut head, 0).ok()?;
+        let number = |at: usize, long: usize| {
+            let bytes = head[at..at + long].iter();
+            bytes.fold(0, |n, b| n << 8 | u64::from(*b))
+        };
+        let known =
+            head.starts_with(b"OOOM\0\0\0\x03") && (number(20, 4), number(28, 4)) == (512, 0);
+        let path = head[32..].split(|b| *b == 0).next().unwrap_or_default();
+        known.then(|| MadeOn {
+            image: PathBuf::from(std::ffi::OsStr::from_bytes(path)),
+            mtime: number(8, 4) as i64,
+            size: number(12, 8),
+        })
+    }
+
+    /// A kernel takes a disk on the image that it is given, or else on the one that the disk
+    /// names, when its date and its length are those of the image that it was made on.
+    fn is_taken_on(&self, image: &Path) -> bool {
+        [image, &self.image].into_iter().any(|file| {
+            let is_it = |m: std::fs::Metadata| m.len() == self.size && m.mtime() == self.mtime;
+            file.metadata().is_ok_and(is_it)
+        })
+    }
 }
 
 /// The bytes that this user can still write in a folder.
@@ -564,9 +602,61 @@ impl Uml {
         }
     }
 
+    /// Why no kernel would start from what this guest has: its kernel or its image are being
+    /// installed, or its disk was made on another image. The kernel does not say it, and a disk
+    /// made now on half an image would be refused for ever.
+    fn refused(&self) -> Option<String> {
+        let image = &self.guest.filesystem_file;
+        let escape = |file: &Path| crate::host::markup_escape(&file.display().to_string());
+        for file in [&self.kernel, image] {
+            if let Some(left) = crate::inventory::cut_short(file) {
+                return Some(format!(
+                    "Of {} there is only {left}: it is being installed, or its download stopped \
+                     halfway ({} doctor says then how to download it again).",
+                    escape(file),
+                    crate::doctor::command_name(),
+                ));
+            }
+        }
+        let disk = self.cow_source.as_ref()?;
+        let made_on = MadeOn::read(disk).filter(|m| !m.is_taken_on(image))?;
+        let (what, instead) = if disk.parent() == self.cow_file.parent() {
+            (
+                "Its disk".to_string(),
+                "To do without that disk, start it from its first state (Snapshots, Start in \
+                 This State).",
+            )
+        } else {
+            let variant = escape(Path::new(disk.file_name().unwrap_or_default()));
+            (
+                format!("Its variant {variant}"),
+                "To do without it, choose another variant in its properties, or none.",
+            )
+        };
+        let there = image.metadata().ok()?.len();
+        let file = escape(image);
+        Some(if there == made_on.size {
+            let command = crate::doctor::date_command(image, made_on.mtime);
+            format!(
+                "{what} was made when {file} had another date, and User-Mode Linux refuses it now. \
+                 If it is still the same file, it starts once that date is given back to \
+                 it:\n\n<tt>{}</tt>\n\n{instead}",
+                crate::host::markup_escape(&command),
+            )
+        } else {
+            let sizes = crate::inventory::two_sizes(made_on.size, "long, and this one is", there);
+            format!(
+                "{what} was made on another {file}, {sizes}: User-Mode Linux refuses it. {instead}"
+            )
+        })
+    }
+
     /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel; before the
     /// last three, the tap and what the guest is told of it.
     pub fn spawn(&mut self, sp: &Spawner) -> Result<Process, NotStarted> {
+        if let Some(why) = Some(&*self).filter(|u| !u.container).and_then(Uml::refused) {
+            return Err(NotStarted::Refused(why));
+        }
         if let Some(from) = &self.cow_source {
             copy_disk(from, &self.cow_file)?;
         }
@@ -913,8 +1003,10 @@ fn write_boot_parameters(g: &Guest, ip42: &str, tap: &str) {
 
 /// Why a guest did not start.
 pub enum NotStarted {
-    /// The disk that it starts from could not be copied to this file: why.
-    Disk(PathBuf, String),
+    /// The disk that it starts from could not be copied: why.
+    NoRoom(String),
+    /// Its kernel would refuse its disk, or its image: why, and what to do.
+    Refused(String),
     /// Its kernel could not be run.
     Kernel(std::io::Error),
 }

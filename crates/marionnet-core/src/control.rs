@@ -2044,6 +2044,11 @@ impl Server {
         up_to_date(self.st()).inv.clone()
     }
 
+    /// Something was installed: the session looks at this computer now, not when it is time to.
+    pub fn look_again(&self) {
+        self.st().look_again();
+    }
+
     /// Import a Kathará lab (its folder, or a .zip of one) as the new project `out`, saved and
     /// left open, as after `new`; `policy` leaves the project open before as `new` does. `out`
     /// is replaced if it exists. The verb `import-kathara` and the window's File menu.

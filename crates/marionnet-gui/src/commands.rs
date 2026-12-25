@@ -314,8 +314,8 @@ fn fetch_containers(r: &Containers) -> i32 {
 
 fn fetched() -> String {
     format!(
-        "\nThe images are installed (restart Marionnet if it is open). `{} doctor` checks the \
-         rest of the host.",
+        "\nThe images are installed: if Marionnet is open, it offers them within a minute. \
+         `{} doctor` checks the rest of the host.",
         doctor::command_name()
     )
 }
