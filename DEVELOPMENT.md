@@ -151,7 +151,8 @@ Continuous integration (`.github/workflows/`):
 - `ci.yml`, every push to `main` and every pull request (by hand on any other branch, Actions →
   ci → Run workflow): formatting, clippy, unit and property tests, L1 on the Rust backend against
   the goldens (with an image skeleton instead of the images), on x86-64 and on ARM, and the GUI
-  (its tests and L1 on the `gui` backend, under Xvfb);
+  (its tests and L1 on the `gui` backend, under Xvfb; its tests once more in Debian 13, Ubuntu
+  26.04 and Arch, each with the GTK it has: `ci/window-tests.sh`);
 - `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
   own runners:
   - K1 and K2 on every push and pull request (Kathará's lab reader and the import, against

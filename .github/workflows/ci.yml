@@ -38,6 +38,16 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Unit and property tests
         run: ci/cargo-test.sh --workspace --release
+      # for the job `window`, below
+      - name: The tests of the window, as they were just built
+        if: matrix.os == 'ubuntu-24.04'
+        run: ci/window-tests.sh pack window-tests
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'ubuntu-24.04'
+        with:
+          name: window-tests
+          path: window-tests/
+          retention-days: 3
 
   # The dependencies against the RustSec advisories: a .mar is untrusted input, and its
   # parsers are crates (serde_json among them).
@@ -127,3 +137,24 @@ jobs:
         with:
           name: l1-gui-report
           path: results/
+
+  # The same tests of the window with the GTK of the other distributions, which is newer than
+  # that of ubuntu-24.04, draws in its own way, and is what most users have.
+  window:
+    needs: lint-and-test
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:26.04", "archlinux:latest"]
+    name: window (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: window-tests
+          path: window-tests/
+      - name: Image skeleton (names and configuration files of the published images)
+        run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
+      - name: The window in ${{ matrix.image }}, under Xvfb
+        run: ci/window-tests.sh play "${{ matrix.image }}" window-tests "$RUNNER_TEMP/images/share/marionnet"

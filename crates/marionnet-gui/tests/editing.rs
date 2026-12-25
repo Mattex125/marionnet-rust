@@ -409,10 +409,12 @@ async fn the_pointer_on_a_closed_menu(ui: Rc<Ui>) -> R {
     });
     menu.popdown();
     until("the menu gone", || gone.get()).await?;
-    if !came.get() {
-        return Err("the closed menu did not hear of the pointer".into());
+    match came.get() {
+        true => Ok(()),
+        // (a GTK which is repaired does not listen to it)
+        false if gtk::minor_version() >= 18 => Ok(()),
+        false => Err("the closed menu did not hear of the pointer".into()),
     }
-    Ok(())
 }
 
 /// What the screen said of a surface, said again.
