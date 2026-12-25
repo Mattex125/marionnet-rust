@@ -292,19 +292,27 @@ pub fn variable(key: &str) -> Option<String> {
 }
 
 /// `Initialization.marionnet_timezone`: the first of `MARIONNET_TIMEZONE`, `TZ`,
-/// `/etc/timezone` that names a zone of `/usr/share/zoneinfo`.
+/// `/etc/timezone` that names a zone of `/usr/share/zoneinfo`. That file is no longer written
+/// by Debian 13 and Ubuntu 26.04, and never was by Arch: there, the zone that
+/// `/etc/localtime` is a link to.
 pub fn timezone() -> Option<String> {
-    let candidates = [
-        variable("MARIONNET_TIMEZONE"),
-        std::env::var("TZ").ok(),
-        std::fs::read_to_string("/etc/timezone")
-            .ok()
-            .and_then(|t| t.lines().next().map(|l| l.to_string())),
-    ];
-    candidates
+    let asked = [variable("MARIONNET_TIMEZONE"), std::env::var("TZ").ok()];
+    zone_of(asked, Path::new("/"))
+}
+
+/// The first zone `asked` for that there is under `root`, else its own.
+fn zone_of(asked: [Option<String>; 2], root: &Path) -> Option<String> {
+    let written = std::fs::read_to_string(root.join("etc/timezone"))
+        .ok()
+        .and_then(|t| Some(t.lines().next()?.to_string()));
+    let linked = std::fs::read_link(root.join("etc/localtime"))
+        .ok()
+        .and_then(|zone| Some(zone.to_str()?.split_once("/zoneinfo/")?.1.to_string()));
+    asked
         .into_iter()
+        .chain([written, linked])
         .flatten()
-        .find(|tz| !tz.is_empty() && Path::new("/usr/share/zoneinfo").join(tz).exists())
+        .find(|tz| root.join(format!("usr/share/zoneinfo/{tz}")).is_file())
 }
 
 static DARK_TERMINALS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -454,5 +462,52 @@ mod conf_tests {
         is("1A=2\n# A=3\nBA=4", None);
         is("A='not closed", Some("not closed"));
         assert_eq!(assignment("è=1\nA=caffè\n", "A").as_deref(), Some("caffè"));
+    }
+
+    #[test]
+    fn the_time_zone_is_found_where_each_distribution_writes_it() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let zones = root.join("usr/share/zoneinfo");
+        std::fs::create_dir_all(zones.join("Europe")).unwrap();
+        std::fs::create_dir_all(root.join("etc")).unwrap();
+        for zone in ["Europe/Rome", "Europe/Paris", "UTC"] {
+            std::fs::write(zones.join(zone), "").unwrap();
+        }
+        let zone = |marionnet: Option<&str>, tz: Option<&str>| {
+            zone_of([marionnet, tz].map(|z| z.map(String::from)), root)
+        };
+        assert_eq!(zone(None, None), None);
+        let link = root.join("etc/localtime");
+        // Debian 13, Ubuntu 26.04, Arch; what systemd writes; a zone that is not there; a copy
+        for (to, found) in [
+            ("/usr/share/zoneinfo/Europe/Rome", Some("Europe/Rome")),
+            ("../usr/share/zoneinfo/Europe/Rome", Some("Europe/Rome")),
+            ("/usr/share/zoneinfo/Mars/Olympus", None),
+            ("/usr/share/zoneinfo/Europe", None),
+            ("/var/zone", None),
+        ] {
+            symlink(to, &link).unwrap();
+            assert_eq!(zone(None, None).as_deref(), found, "{to}");
+            std::fs::remove_file(&link).unwrap();
+        }
+        std::fs::write(&link, "TZif2").unwrap();
+        assert_eq!(zone(None, None), None);
+        std::fs::remove_file(&link).unwrap();
+        // the file of the others comes first, and what the user asks for before it
+        symlink("/usr/share/zoneinfo/Europe/Rome", &link).unwrap();
+        std::fs::write(root.join("etc/timezone"), "Europe/Paris\n").unwrap();
+        assert_eq!(zone(None, None).as_deref(), Some("Europe/Paris"));
+        assert_eq!(zone(None, Some("UTC")).as_deref(), Some("UTC"));
+        assert_eq!(
+            zone(Some("Europe/Rome"), Some("UTC")).as_deref(),
+            Some("Europe/Rome")
+        );
+        for unknown in ["", ":UTC", "/etc/localtime", "Europe"] {
+            assert_eq!(zone(None, Some(unknown)).as_deref(), Some("Europe/Paris"));
+        }
+        std::fs::write(root.join("etc/timezone"), "").unwrap();
+        assert_eq!(zone(None, None).as_deref(), Some("Europe/Rome"));
     }
 }

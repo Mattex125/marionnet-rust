@@ -345,6 +345,8 @@ impl Session {
             .env("LANGUAGE", "C")
             .env("LC_ALL", "C")
             .env("LANG", "C")
+            // the goldens' time zone, whatever this computer's
+            .env("TZ", "Etc/UTC")
             .env("TMPDIR", dir.join("tmp"))
             .env("MARIONNET_TMPDIR", dir.join("tmp"))
             .env("UML_DIR", dir.join("home/.uml"))

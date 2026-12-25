@@ -41,7 +41,8 @@ corner case of the original is reproduced. There the port may improve on the ori
   component that does not start when one of its defects is written `5%` or `0,5`, which the table
   takes, or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has
   given it a network that is none, refuses every right one; a cable that loses its defects when it
-  is renamed; a machine that ends as soon as it starts where the folder of its memory (`/dev/shm`)
+  is renamed; a guest whose clock stays at UTC where the computer has its time zone in
+  `/etc/localtime` only, as on the newest distributions; a machine that ends as soon as it starts where the folder of its memory (`/dev/shm`)
   is mounted `noexec`; a project whose file could not be read, which still takes components, that
   can then be neither started nor saved;
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
