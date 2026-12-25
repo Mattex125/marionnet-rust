@@ -652,6 +652,7 @@ fn spawn_node_processes(st: &mut State, name: &str) {
     // accessories
     let mut accessories = vec![];
     if terminal {
+        crate::vm::tell_of_no_xterm(st);
         if let Some(m) = &mgmt {
             let args = vec![
                 "-T".to_string(),
@@ -659,10 +660,7 @@ fn spawn_node_processes(st: &mut State, name: &str) {
                 "-e".into(),
                 sim::unixterm_command(m),
             ];
-            if let Ok(p) = sp.spawn("xterm", &crate::config::xterm_args(args)) {
-                p.stop_monitoring();
-                accessories.push(p);
-            }
+            accessories.extend(sp.spawn_terminal(args));
         }
     }
     if n.kind == Kind::WorldGateway {

@@ -36,7 +36,8 @@ struct SpawnReq {
     env: Vec<(String, String)>,
     stdout: Option<std::fs::File>,
     uml: bool,
-    reply: Sender<std::io::Result<Process>>,
+    /// Its component does not go on without it.
+    monitored: bool,
 }
 
 /// A spawned process.
@@ -102,12 +103,14 @@ impl Process {
 
 /// The permanent spawner thread.
 pub struct Spawner {
-    tx: Mutex<Sender<SpawnReq>>,
+    tx: Mutex<Sender<(SpawnReq, Reply)>>,
 }
+
+type Reply = Sender<std::io::Result<Process>>;
 
 impl Spawner {
     pub fn new(death: DeathTx) -> std::io::Result<Spawner> {
-        let (tx, rx) = channel::<SpawnReq>();
+        let (tx, rx) = channel::<(SpawnReq, Reply)>();
         // An input that never sends anything, kept open for the whole run: a vde_switch with
         // a closed stdin would leave its console loop.
         let (rd, wr) = {
@@ -122,7 +125,7 @@ impl Spawner {
             .name("spawner".into())
             .spawn(move || {
                 let _keep_writer_open = wr;
-                while let Ok(r) = rx.recv() {
+                while let Ok((r, answer)) = rx.recv() {
                     let stdin = rd
                         .try_clone()
                         .map(Stdio::from)
@@ -158,14 +161,14 @@ impl Spawner {
                         // kernel opens a session for itself).
                         cmd.process_group(0);
                     }
-                    let reply = cmd.spawn().map(|mut child| {
+                    let spawned = cmd.spawn().map(|mut child| {
                         let p = Process {
                             pid: child.id(),
                             program: r.program.clone(),
                             args: r.args.clone(),
                             born: Instant::now(),
                             replaces: 0,
-                            monitored: Arc::new(AtomicBool::new(true)),
+                            monitored: Arc::new(AtomicBool::new(r.monitored)),
                             done: Arc::new(AtomicBool::new(false)),
                             sockets: vec![],
                         };
@@ -186,7 +189,7 @@ impl Spawner {
                         });
                         p
                     });
-                    let _ = r.reply.send(reply);
+                    let _ = answer.send(spawned);
                 }
             })?;
         Ok(Spawner { tx: Mutex::new(tx) })
@@ -194,6 +197,19 @@ impl Spawner {
 
     pub fn spawn(&self, program: &str, args: &[String]) -> std::io::Result<Process> {
         self.spawn_full(program, args, &[], None, false)
+    }
+
+    /// The terminal of a component, an xterm in the window's colours. The component does without
+    /// it, even when it ends as soon as it began.
+    pub fn spawn_terminal(&self, args: Vec<String>) -> std::io::Result<Process> {
+        self.ask(SpawnReq {
+            program: "xterm".into(),
+            args: crate::config::xterm_args(args),
+            env: vec![],
+            stdout: None,
+            uml: false,
+            monitored: false,
+        })
     }
 
     /// Spawn with extra environment variables and, optionally, stdout/stderr to a file. `uml`:
@@ -206,21 +222,25 @@ impl Spawner {
         stdout: Option<std::fs::File>,
         uml: bool,
     ) -> std::io::Result<Process> {
-        let (rtx, rrx) = channel();
-        let tx = self.tx.lock().unwrap_or_else(|p| p.into_inner()).clone();
-        tx.send(SpawnReq {
+        self.ask(SpawnReq {
             program: program.into(),
             args: args.to_vec(),
             env: env.to_vec(),
             stdout,
             uml,
-            reply: rtx,
+            monitored: true,
         })
-        .map_err(|_| std::io::Error::other("the spawner is gone"))?;
-        let p = rrx
+    }
+
+    fn ask(&self, r: SpawnReq) -> std::io::Result<Process> {
+        let (reply, answer) = channel();
+        let tx = self.tx.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        tx.send((r, reply))
+            .map_err(|_| std::io::Error::other("the spawner is gone"))?;
+        let p = answer
             .recv()
             .map_err(|_| std::io::Error::other("the spawner is gone"))??;
-        wait_exec(&p, program);
+        wait_exec(&p);
         Ok(p)
     }
 }
@@ -231,8 +251,8 @@ const EXEC_DEADLINE: Duration = Duration::from_secs(1);
 /// The child is forked as a copy of this process, then runs `setpriv`, which runs the
 /// program: wait (bounded) until it really runs the program, so that a device declared
 /// started has its processes started, and not still on their way (quirk Q-29).
-fn wait_exec(p: &Process, program: &str) {
-    let base = Path::new(program)
+fn wait_exec(p: &Process) {
+    let base = Path::new(&p.program)
         .file_name()
         .map(|b| b.to_string_lossy().into_owned())
         .unwrap_or_default();

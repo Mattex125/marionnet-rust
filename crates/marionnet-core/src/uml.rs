@@ -309,11 +309,6 @@ pub enum Console {
     Kernel { umid: String, pid: u32 },
 }
 
-fn split_terminal(spec: &str) -> Option<(String, String, String)> {
-    let v: Vec<&str> = spec.split(',').collect();
-    (v.len() == 3).then(|| (v[0].to_string(), v[1].to_string(), v[2].to_string()))
-}
-
 /// Write a script that the kernels run: in the project's folder, as the oracle, or where the
 /// kernels have theirs if nothing can be run from there (a /tmp mounted `noexec`). There other
 /// sessions may be reading it: it is put in place whole.
@@ -394,10 +389,13 @@ impl Uml {
         } else {
             g.console.clone()
         };
+        // A kernel waits for ever for a window that a script of ours cannot open: where there is
+        // no terminal it finds that out by itself, and goes on without a console.
         let terminal = crate::config::marionnet_terminal();
+        let window = terminal.clone().filter(|_| console == "xterm");
         let mut env: Vec<(String, String)> = vec![];
-        let recording = if o.terminal_log && console == "xterm" {
-            split_terminal(&terminal).and_then(|(binary, t, e)| {
+        let recording = if o.terminal_log {
+            window.clone().and_then(|[binary, t, e]| {
                 deposit(&g.working_dir, "marionnet-terminal-record", TERMINAL_RECORD).map(|r| {
                     env.push(("MARIONNET_TERMINAL_RECORD_BINARY".into(), binary));
                     env.push(("MARIONNET_TERMINAL_RECORD_EXEC_SWITCH".into(), e.clone()));
@@ -414,36 +412,32 @@ impl Uml {
         } else {
             None
         };
-        let wrapping = if console == "xterm" {
-            split_terminal(&terminal).and_then(|(binary, t, e)| {
-                deposit(&g.working_dir, "marionnet-uml-xterm", UML_XTERM).map(|w| {
-                    let next = recording
-                        .as_ref()
-                        .map(|(r, _, _)| r.display().to_string())
-                        .unwrap_or(binary);
-                    env.push((
-                        "MARIONNET_UML_PORT_HELPER".into(),
-                        crate::config::companion_binary_path("marionnet_uml_port_helper"),
-                    ));
-                    // the window's colours, for an xterm (not through the recorder)
-                    let colours = crate::config::xterm_colours();
-                    if recording.is_none()
-                        && next.rsplit('/').next() == Some("xterm")
-                        && !colours.is_empty()
-                    {
-                        env.push(("MARIONNET_UML_XTERM_ARGS".into(), colours.join(" ")));
-                    }
-                    env.push(("MARIONNET_UML_XTERM_NEXT".into(), next));
-                    (w, t, e)
-                })
+        let wrapping = window.and_then(|[binary, t, e]| {
+            deposit(&g.working_dir, "marionnet-uml-xterm", UML_XTERM).map(|w| {
+                let next = recording
+                    .as_ref()
+                    .map(|(r, _, _)| r.display().to_string())
+                    .unwrap_or(binary);
+                env.push((
+                    "MARIONNET_UML_PORT_HELPER".into(),
+                    crate::config::companion_binary_path("marionnet_uml_port_helper"),
+                ));
+                // the window's colours, for an xterm (not through the recorder)
+                let colours = crate::config::xterm_colours();
+                if recording.is_none()
+                    && next.rsplit('/').next() == Some("xterm")
+                    && !colours.is_empty()
+                {
+                    env.push(("MARIONNET_UML_XTERM_ARGS".into(), colours.join(" ")));
+                }
+                env.push(("MARIONNET_UML_XTERM_NEXT".into(), next));
+                (w, t, e)
             })
-        } else {
-            None
-        };
+        });
         let terminal_spec = match (&wrapping, &recording) {
             (Some((w, t, e)), _) => format!("{},{t},{e}", w.display()),
             (None, Some((r, t, e))) => format!("{},{t},{e}", r.display()),
-            (None, None) => terminal,
+            (None, None) => terminal.map_or("xterm,-T,-e".into(), |t| t.join(",")),
         };
         let mut args: Vec<String> = g
             .ifaces

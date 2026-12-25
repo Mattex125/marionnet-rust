@@ -31,8 +31,8 @@ jobs:
           toolchain: "1.100.1"
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - name: GTK 4 and libadwaita (the GUI crate is part of the workspace)
-        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev
+      - name: GTK 4 and libadwaita (the GUI crate is part of the workspace), and VDE for the tests
+        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev vde2
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: One version, also in the recipes for Arch (who clones the repository can use them)

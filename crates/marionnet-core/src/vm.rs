@@ -136,6 +136,39 @@ fn tell_of_ipv6_at_fault(st: &mut State, g: &Guest) {
     }
 }
 
+/// The consoles do not open, or not in the terminal that was chosen: said once.
+fn tell_of_the_terminal(st: &mut State, g: &Guest) {
+    use crate::config::{no_console, terminal_at_fault, x11, NO_X11};
+    // (a router has a console where it was asked for)
+    if x11().is_none() || g.console != "xterm" && !g.show_unix_terminal {
+        return;
+    }
+    let fault = match no_console(g.container) {
+        Some(NO_X11) => Some(format!(
+            "The consoles of the machines do not open: {NO_X11}"
+        )),
+        _ => terminal_at_fault(),
+    };
+    if let Some(fault) = fault {
+        tell_once(st, "The terminal of the consoles", &fault);
+    }
+}
+
+/// So of the terminals of switches and routers.
+pub fn tell_of_no_xterm(st: &mut State) {
+    if let Some(why) = crate::config::no_xterm() {
+        let fault = format!("The terminals of the switches and of the routers do not open: {why}");
+        tell_once(st, "The terminals of switches and routers", &fault);
+    }
+}
+
+fn tell_once(st: &mut State, title: &str, fault: &str) {
+    if st.notes.list.iter().all(|n| n.title != title) {
+        let body = format!("{}.", crate::host::markup_escape(fault));
+        st.notes.push("warning", title, &body, vec![]);
+    }
+}
+
 /// The part of `create_right_now` proper to a guest: after the hublets are up, a new history
 /// state, the `uml_process` constructor, and (routers) the Quagga terminals.
 pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
@@ -189,6 +222,7 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
     };
     tell_of_no_ipv6(st, &g);
     tell_of_ipv6_at_fault(st, &g);
+    tell_of_the_terminal(st, &g);
     dev.uml = Some(Uml::prepare(g, source, &mut st.net.rng));
     if router {
         for q in n.quagga.iter().filter(|q| q.terminal) {
@@ -200,6 +234,9 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
             let daemon = q.acronym.to_uppercase();
             let title = format!("{name} Quagga terminal (CISCO-IOS-like {daemon})");
             dev.quagga_terminals.push((title, port));
+        }
+        if !dev.quagga_terminals.is_empty() {
+            tell_of_no_xterm(st);
         }
     }
 }
@@ -244,10 +281,7 @@ pub fn finish_spawn(st: &mut State, name: &str, uml: Uml) -> Option<Uml> {
             for (title, port) in d.quagga_terminals.drain(..).filter(|_| runs) {
                 let mut args = vec!["-T".into(), title, "-e".into()];
                 args.extend(uml.telnet_words(port));
-                if let Ok(p) = sp.spawn("xterm", &crate::config::xterm_args(args)) {
-                    p.stop_monitoring();
-                    d.accessories.push(p);
-                }
+                d.accessories.extend(sp.spawn_terminal(args));
             }
             d.uml = Some(uml);
             None

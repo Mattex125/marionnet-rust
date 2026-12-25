@@ -357,9 +357,76 @@ pub fn gate(name: &str, env: &str) -> String {
         .unwrap_or_else(|| name.to_string())
 }
 
-/// `Initialization.marionnet_terminal`.
-pub fn marionnet_terminal() -> String {
-    variable("MARIONNET_TERMINAL").unwrap_or_else(|| "xterm,-T,-e".into())
+/// The terminal of the consoles, its option for the title, its option for what to run.
+const XTERM: [&str; 3] = ["xterm", "-T", "-e"];
+
+/// `Initialization.marionnet_terminal`, the three words of `MARIONNET_TERMINAL`: an xterm in the
+/// place of a terminal that is not installed, and none when there is no xterm either.
+pub fn marionnet_terminal() -> Option<[String; 3]> {
+    let asked = variable("MARIONNET_TERMINAL").unwrap_or_default();
+    terminal_of(&asked, |t| crate::doctor::which(t).is_some())
+}
+
+fn terminal_of(asked: &str, installed: impl Fn(&str) -> bool) -> Option<[String; 3]> {
+    let terminals = [terminal_words(asked), XTERM.map(String::from)];
+    terminals.into_iter().find(|t| installed(&t[0]))
+}
+
+/// In the place of the words that are not written, the usual ones, as the kernel does.
+fn terminal_words(asked: &str) -> [String; 3] {
+    let mut words = asked.split(',').map(str::trim);
+    XTERM.map(|usual| {
+        let word = words.next().filter(|w| !w.is_empty());
+        word.unwrap_or(usual).to_string()
+    })
+}
+
+/// What there is to say when the terminal of the consoles is not installed.
+pub fn terminal_at_fault() -> Option<String> {
+    let [asked, ..] = terminal_words(&variable("MARIONNET_TERMINAL").unwrap_or_default());
+    let instead = match marionnet_terminal() {
+        Some([found, ..]) if found == asked => return None,
+        Some(_) => "the consoles of the machines open in an xterm",
+        None => "the machines have no console",
+    };
+    let place = variable_source("MARIONNET_TERMINAL");
+    let place = place.map_or("the environment".into(), |f| f.display().to_string());
+    let wish = format!(", which MARIONNET_TERMINAL asks for in {place},");
+    let wish = if asked == XTERM[0] { "" } else { &wish };
+    Some(format!(
+        "{asked}{wish} is not installed on this computer: {instead}"
+    ))
+}
+
+/// Whether windows of X11 open on this desktop. There is no answer without any screen, where
+/// nobody expects one.
+pub fn x11() -> Option<bool> {
+    let is_set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let x11 = is_set("DISPLAY");
+    (x11 || is_set("WAYLAND_DISPLAY")).then_some(x11)
+}
+
+pub const NO_X11: &str = "this desktop has no X11. Enable XWayland in your compositor";
+
+fn why_none(opens: bool, installed: bool) -> Option<&'static str> {
+    match (opens, installed) {
+        (true, true) => None,
+        (true, false) => Some("xterm is not installed on this computer"),
+        (false, _) => Some(NO_X11),
+    }
+}
+
+/// Why no xterm opens, when none does: the terminals of switches and routers are xterms.
+pub fn no_xterm() -> Option<&'static str> {
+    why_none(x11()?, crate::doctor::which(XTERM[0]).is_some())
+}
+
+/// Why no console of a machine does. A kernel opens none without X11, a container those that
+/// do without it.
+pub fn no_console(container: bool) -> Option<&'static str> {
+    let terminal = marionnet_terminal();
+    let own = container && terminal.as_ref().is_some_and(|t| t[0] != XTERM[0]);
+    why_none(x11()? || own, terminal.is_some())
 }
 
 pub fn keyboard_layout() -> Option<String> {
@@ -439,6 +506,27 @@ mod conf_tests {
         assert_eq!(assignment(text, "MARIONNET_NONE"), None);
         let home = std::env::var("HOME").unwrap_or_default();
         assert_eq!(assignment("P=~/m\n", "P"), Some(format!("{home}/m")));
+    }
+
+    #[test]
+    fn the_terminal_of_the_consoles_is_one_that_is_installed() {
+        let here = |t: &str| ["xterm", "rxvt", "/opt/kitty"].contains(&t);
+        let xterm = ["xterm", "-T", "-e"];
+        for (asked, words) in [
+            ("", xterm),
+            ("rxvt,-title,-e", ["rxvt", "-title", "-e"]),
+            ("rxvt, -title", ["rxvt", "-title", "-e"]),
+            ("/opt/kitty", ["/opt/kitty", "-T", "-e"]),
+            ("rxvt,,-x", ["rxvt", "-T", "-x"]),
+            (",-title,-x", ["xterm", "-title", "-x"]),
+            ("gnome-terminal,-t,-x", xterm),
+            ("rxvt --hold,-title,-e", xterm),
+        ] {
+            assert_eq!(terminal_of(asked, here), Some(words.map(String::from)));
+        }
+        for asked in ["", "rxvt,-title,-e"] {
+            assert_eq!(terminal_of(asked, |_| false), None);
+        }
     }
 
     /// As `bash` answers (each line was tried in it).

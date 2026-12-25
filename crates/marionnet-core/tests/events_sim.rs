@@ -1,4 +1,5 @@
-// The events a running simulation publishes (needs vde_switch; skipped without it).
+// The events a running simulation publishes (needs the programs of VDE; skipped without them, but
+// not on GitHub).
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -9,15 +10,6 @@ use marionnet_core::model::DevState;
 use marionnet_core::project::State;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-fn have(program: &str) -> bool {
-    std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("command -v {program} >/dev/null"))
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
 
 /// Wait (bounded) for an event matching `p`, keeping what came before.
 fn wait_for(
@@ -45,9 +37,12 @@ fn node_state(name: &'static str, state: DevState) -> impl Fn(&Event) -> bool {
 
 #[test]
 fn a_switch_publishes_its_life_cycle_and_its_death() {
-    if !have("vde_switch") || !have("setpriv") {
-        eprintln!("skipped: vde_switch or setpriv not installed");
-        return;
+    for program in ["vde_switch", "wirefilter", "setpriv"] {
+        if marionnet_core::doctor::which(program).is_none() {
+            assert!(std::env::var_os("CI").is_none(), "{program} is missing");
+            eprintln!("skipped: {program} not installed");
+            return;
+        }
     }
     let dir = std::env::temp_dir().join(format!("mrn-events-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

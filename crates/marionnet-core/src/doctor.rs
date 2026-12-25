@@ -1022,18 +1022,30 @@ fn why_not_a_file(dir: &Path) -> Option<String> {
     written.err().map(|e| e.to_string())
 }
 
+/// The terminal of the consoles, where another one than xterm was chosen.
+fn check_terminal() -> Option<Check> {
+    let title = "Terminal of the consoles";
+    let chosen = crate::config::variable("MARIONNET_TERMINAL")?;
+    if chosen.split(',').next() == Some("xterm") {
+        return None;
+    }
+    if let Some(fault) = crate::config::terminal_at_fault() {
+        return Some(Check::bad(Level::Warn, title, fault, None));
+    }
+    let [program, ..] = crate::config::marionnet_terminal()?;
+    Some(Check::ok(title, format!("{program}, installed")))
+}
+
 fn check_display() -> Check {
-    let x = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-    let w = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-    match (x, w) {
-        (true, _) => Check::ok("Display", "X11 available (the consoles are xterms)"),
-        (false, true) => Check::bad(
+    match crate::config::x11() {
+        Some(true) => Check::ok("Display", "X11 available (the consoles need it)"),
+        Some(false) => Check::bad(
             Level::Warn,
             "Display",
-            "Wayland without X11 (XWayland): the window opens, the xterm consoles do not",
+            "Wayland without X11 (XWayland): the window opens, the consoles do not",
             Some("enable XWayland in your compositor".into()),
         ),
-        (false, false) => Check::bad(
+        None => Check::bad(
             Level::Warn,
             "Display",
             "no graphical session: only `marionnet --headless` works here",
@@ -1066,6 +1078,7 @@ pub fn run() -> Vec<Check> {
         }
     }
     out.extend(check_programs(f));
+    out.extend(check_terminal());
     out.push(check_tun(needed || containers));
     out.extend(check_gates());
     out.extend(check_shadowing());

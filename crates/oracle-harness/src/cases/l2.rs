@@ -2637,6 +2637,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(240),
         run: l2_52,
     },
+    Case {
+        id: "L2-53",
+        level: Level::L2,
+        title: "the terminal chosen for the consoles is not installed: an xterm, and it is said",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l2_53,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3720,4 +3728,106 @@ fn l2_52(ctx: &mut Ctx) -> R {
     becomes(&s, "m1", "off")?;
     let none = |_: &Value| cards_held(&s).is_empty();
     meanwhile(&s, "the card is given back", "ls", none)
+}
+
+/// A folder with the programs of this computer, all but `one`: what a session has to have as its
+/// `PATH` not to find it.
+fn programs_without(ctx: &Ctx, one: &str) -> Result<String, Fault> {
+    use std::os::unix::fs::symlink;
+    let folder = (ctx.env.scratch).join(format!("no-{one}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let _ = symlink(stub("sudo"), folder.join("sudo"));
+    let path = std::env::var("PATH").unwrap_or_default();
+    for f in path.split(':').filter_map(|d| std::fs::read_dir(d).ok()) {
+        for program in f.flatten().filter(|p| p.file_name() != one) {
+            // (the first of a name is the one that the PATH gives)
+            let _ = symlink(program.path(), folder.join(program.file_name()));
+        }
+    }
+    Ok(folder.display().to_string())
+}
+
+// L2-53 — the terminal that was chosen for the consoles is not installed. A kernel waits for its
+// window for ever, halfway through the boot of its machine: an xterm takes its place, and that is
+// said, once. Without an xterm either, a kernel is not given our script, which could open nothing:
+// it finds that out by itself, and goes on. So it does where there is no X11.
+fn l2_53(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let window = matches!(ctx.backend, Backend::Gui(_));
+    let without = programs_without(ctx, "xterm")?;
+    let place = "home/.marionnet/marionnet.conf, is not installed on this computer: ";
+    let gone = |instead: &str| format!("{place}{instead}");
+    let xterm = gone("the consoles of the machines open in an xterm.");
+    let nothing = gone("the machines have no console.");
+    let closed = |whose: &str, why: &str| format!("The {whose} do not open: {why}.");
+    let of_switches = "terminals of the switches and of the routers";
+    let no_x11 = "this desktop has no X11. Enable XWayland in your compositor";
+    let no_xterm = "xterm is not installed on this computer";
+    let nothing = [nothing, closed(of_switches, no_xterm)];
+    let no_x11 = ["consoles of the machines", of_switches].map(|whose| closed(whose, no_x11));
+    let wayland = [("DISPLAY", ""), ("WAYLAND_DISPLAY", "wayland-1")];
+    let hidden = [("PATH", without.as_str())];
+    for (asked, variables, options, opened, said) in [
+        ("sleep", &[][..], ",-T,-e", Some("sleep"), &[][..]),
+        ("sleep,-t,-x", &[], ",-t,-x", Some("sleep"), &[]),
+        ("mrn-none,-t,-x", &[], ",-T,-e", Some("xterm"), &[xterm]),
+        ("mrn-none,-t,-x", &hidden, "=xterm,-T,-e", None, &nothing),
+        ("sleep,-t,-x", &wayland, ",-t,-x", Some("sleep"), &no_x11),
+    ] {
+        // where /usr/sbin is /usr/bin, no program can be hidden; and a window needs its screen
+        let is = |v: &str| variables.iter().any(|(name, _)| *name == v);
+        if is("PATH") && PathBuf::from("/usr/sbin/xterm").exists() || is("DISPLAY") && window {
+            continue;
+        }
+        let mut o = l2_opts();
+        o.user_conf = Some(format!("MARIONNET_TERMINAL='{asked}'\n"));
+        let variables = variables
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.to_string()));
+        o.extra_env.extend(variables);
+        let s = ctx.launch(&o)?;
+        new_project(&s, "consoles.mar")?;
+        play(&s, "add machine m1\nadd machine m2\nadd switch s1")?;
+        s.ok("set s1 show_vde_terminal true")?;
+        for m in ["m1", "m2"] {
+            let t = mark(&s);
+            start(&s, m)?;
+            let calls = since(&s, t);
+            let kernels = spy::of_tool(&calls, "uml");
+            ensure!(kernels.len() == 1, "{asked}: {} kernels", kernels.len());
+            let given = kernels[0].argv.iter().find(|a| a.starts_with("xterm="));
+            let given = given.map_or("", String::as_str);
+            let ours = given.contains("/marionnet-uml-xterm,") == opened.is_some();
+            ensure!(ours && given.ends_with(options), "{asked}, {m}: {given:?}");
+            let next = calls.iter().find_map(|c| {
+                let next = c.raw["env"]["MARIONNET_UML_XTERM_NEXT"].as_str()?;
+                c.argv.iter().any(|a| a == given).then_some(next)
+            });
+            ensure!(next == opened, "{asked}, {m}: a console in {next:?}");
+        }
+        start(&s, "s1")?;
+        let told = s.ok("notifications")?.json["notifications"].clone();
+        let bodies = told.as_array().into_iter().flatten();
+        let bodies: Vec<&str> = bodies.filter_map(|n| n["body"].as_str()).collect();
+        let right = said.iter().all(|x| bodies.iter().any(|b| b.ends_with(x)));
+        ensure!(right && bodies.len() == said.len(), "{asked}: {told}");
+        // the switch does without its terminal
+        s.ok("wait s1 --state=on --timeout=1")?;
+        // (`doctor` is of the program with the window)
+        if window {
+            let doctor = s.once_more(&["doctor"])?;
+            let all = String::from_utf8_lossy(&doctor.stdout).to_string();
+            let mut lines = all.lines();
+            let line = lines.find(|l| l.contains("Terminal of the consoles: "));
+            let line = line.unwrap_or_default();
+            let right = match said.is_empty() {
+                true => line.starts_with("  ok  ") && line.ends_with("sleep, installed"),
+                false => line.starts_with("  WARN") && line.contains(place),
+            };
+            ensure!(right, "{asked}: {line:?} in {all}");
+        }
+    }
+    Ok(std::fs::remove_dir_all(&without)?)
 }

@@ -465,8 +465,8 @@ fixes it on your distribution. The same report is in the window: main menu, **Sy
 - **Routers do not start, machines do**: the routers' kernel is a 32-bit program, and needs the
   32-bit C library: `lib32-glibc` on Arch Linux (its `[multilib]` repository, which is off until
   you enable it), `libc6-i386` on Debian and Ubuntu.
-- **No console window on Wayland** (Hyprland, Omarchy, GNOME...): the consoles are xterms,
-  which need XWayland.
+- **No console window on Wayland** (Hyprland, Omarchy, GNOME...): the consoles need XWayland,
+  also in [another terminal](USER-GUIDE.md#running-it) than xterm.
 - **Another Marionnet starts instead of this one**: another `marionnet` (an original in
   `/usr/local`, a launcher in `~/.local/bin`) comes first in the `PATH`;
   `/usr/bin/marionnet doctor` names it and gives the command that renames it. See "If you
@@ -481,7 +481,7 @@ labs in Kathará and here, and compares every device.
 | Level | Cases | What is compared |
 |---|---|---|
 | L1 | 30 | the project files, in both directions, and every answer of the control socket |
-| L2 | 52 | the programs that run behind a network and how they are called, also when one of them fails |
+| L2 | 53 | the programs that run behind a network and how they are called, also when one of them fails |
 | L3 | 27 | networks of real machines: routing, VLANs, STP, NAT, IPv6, defects, snapshots, exams |
 | K1, K2 | 7 | the reader of Kathará labs and the import, on every official lab and on thousands of generated ones |
 | K3, K4 | 32 | labs started in Kathará and here: addresses, routes, files, daemons, pings |
