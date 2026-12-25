@@ -1444,15 +1444,17 @@ fn begin_a_clock(s: &Session, m: &str) -> R {
 
 /// On the screen of the session there are these clocks of `m1` and `m2`, within a minute.
 fn clocks_shown(s: &Session, right: &[&str], after: &str) -> R {
+    // (it fails when a window that it has seen goes away before it has asked about it)
     let windows = || sh(&format!("xwininfo -display {} -root -tree", s.display));
-    windows()?;
-    let clocks = || -> Vec<&str> {
-        let windows = windows().unwrap_or_default();
-        let shown = |c: &&str| windows.contains(&format!("\"{c}\":"));
-        ["clock-m1", "clock-m2"].into_iter().filter(shown).collect()
+    let as_they_should = || {
+        windows().is_ok_and(|windows| {
+            let shown = |c: &&str| windows.contains(&format!("\"{c}\":"));
+            let clocks: Vec<&str> = ["clock-m1", "clock-m2"].into_iter().filter(shown).collect();
+            clocks == right
+        })
     };
     ensure!(
-        wait_until(Duration::from_secs(60), || clocks() == right),
+        wait_until(Duration::from_secs(60), as_they_should),
         "{after}, on the screen: {}",
         windows()?
     );
