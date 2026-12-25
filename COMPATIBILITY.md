@@ -32,9 +32,11 @@ corner case of the original is reproduced. There the port may improve on the ori
 
 - exact process command lines (for example the original gives `vde_switch` world-writable
   sockets with `-mod 777`);
-- waits and timings imitated from the original (a stop artificially lasting 2.5 s). A guest that
-  does not shut down is ended after 75 s in both; in the original a power off asked meanwhile
-  waits for that end, here it acts at once, and after 20 s the port says what is happening;
+- waits and timings: some are imitated from the original (the stop of a guest artificially lasts
+  2.5 s), others are not (a fifth of a second for each process that ends, two seconds for each
+  Quagga terminal of a router that starts). A guest that does not shut down is ended after 75 s in
+  both; in the original a power off asked meanwhile waits for that end, here it acts at once, and
+  after 20 s the port says what is happening;
 - bugs of the original, for example a cable's minimum/maximum delay applied as min ± max; a
   component that does not start when one of its defects is written `5%` or `0,5`, which the table
   takes, or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has

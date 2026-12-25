@@ -2596,6 +2596,22 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(240),
         run: l2_47,
     },
+    Case {
+        id: "L2-48",
+        level: Level::L2,
+        title: "a machine changed while it starts: nobody waits, and nothing is left of that start",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_48,
+    },
+    Case {
+        id: "L2-49",
+        level: Level::L2,
+        title: "a NAT bridge that takes its time to start and to stop: nobody waits, and it is given back",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_49,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3344,5 +3360,125 @@ fn l2_47(ctx: &mut Ctx) -> R {
             && has(true, &["RL2.250000", "RL3.000000"]),
         "not what is written: {filters:?}"
     );
+    Ok(())
+}
+
+// L2-48 — a machine is given another name while its kernel begins to run: that one is given up,
+// and the machine starts with its new name. The session does not wait for the end of the first,
+// which takes seconds, and the history has nothing of it: neither a state nor a disk. (In the
+// original the start fails.)
+fn l2_48(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    for (what, value) in [("BOOTS", "2"), ("IGNORE", "halt")] {
+        let what = format!("MRN_FAKE_UML_{what}");
+        o.extra_env.push((what, value.into()));
+    }
+    let s = ctx.launch(&o)?;
+    let lab = new_project(&s, "changed.mar")?;
+    play(&s, "add machine m1")?;
+    s.ok("start m1")?;
+    let kernels = |name: &str| {
+        let all = s.session_processes().into_iter();
+        all.filter(|p| p.1.contains(&format!(" umid={name} ")))
+            .count()
+    };
+    let begun = wait_until(Duration::from_secs(20), || kernels("m1") == 1);
+    ensure!(begun, "no kernel: {:?}", s.session_processes());
+    s.ok("rename m1 first")?;
+    let mut slowest = Duration::ZERO;
+    let on = wait_until(Duration::from_secs(60), || {
+        let asked = std::time::Instant::now();
+        let all = s.ok("ls").map(|r| r.json["nodes"][0]["state"] == "on");
+        slowest = slowest.max(asked.elapsed());
+        all.unwrap_or(false)
+    });
+    ensure!(on, "it does not start: {}", s.ok("ls")?.raw);
+    ensure!(
+        slowest < Duration::from_millis(1500),
+        "all waited {slowest:?} for the end of the first kernel"
+    );
+    ensure!(
+        kernels("m1") == 0 && kernels("first") == 1,
+        "{:?}",
+        s.session_processes()
+    );
+    // (its filesystem, and one state)
+    let history = s.ok("history first")?.raw;
+    ensure!(history.matches(".cow\"").count() == 2, "{history}");
+    stop(&s, "first")?;
+    s.ok("save")?;
+    let disks = read_mar(&lab)?.listing();
+    let disks: Vec<_> = disks.iter().filter(|f| f.ends_with(".cow")).collect();
+    ensure!(disks.len() == 1, "saved with {disks:?}");
+    Ok(())
+}
+
+// L2-49 — this computer takes its time to give a NAT bridge what it runs on, and to have it back:
+// who asks something meanwhile has the answer. Renamed or deleted before it runs, the bridge has
+// given back what it was given.
+fn l2_49(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    let script = stub("fake-natbridge.sh").display().to_string();
+    for (name, value) in [
+        ("MARIONNET_NATBRIDGE_SCRIPT", script.as_str()),
+        ("MRN_NATBRIDGE_TAKES", "2"),
+    ] {
+        o.extra_env.push((name.into(), value.into()));
+    }
+    let s = ctx.launch(&o)?;
+    new_project(&s, "slow.mar")?;
+    play(&s, "add nat_bridge n1")?;
+    let asked = || -> Vec<String> {
+        let all = spy::read(&s.spy_log()).into_iter();
+        let asked = all.filter(|c| c.tool == "natbridge-stub");
+        let verbs = asked.filter_map(|c| c.argv.first().cloned());
+        verbs.filter(|v| v == "up" || v == "down").collect()
+    };
+    let becomes = |name: &str, state: &str| -> R {
+        let mut slowest = Duration::ZERO;
+        let done = wait_until(Duration::from_secs(20), || {
+            let began = std::time::Instant::now();
+            let now = s.ok("ls").map(|r| r.json["nodes"][0].clone());
+            slowest = slowest.max(began.elapsed());
+            now.is_ok_and(|n| n["name"] == name && n["state"] == state)
+        });
+        ensure!(done, "{name} is not {state}: {}", s.ok("ls")?.raw);
+        let at_once = slowest < Duration::from_millis(1000);
+        ensure!(at_once, "{name} {state}: all waited {slowest:?}");
+        Ok(())
+    };
+    for (action, state) in [
+        ("start", "on"),
+        ("suspend", "sleeping"),
+        ("resume", "on"),
+        ("stop", "off"),
+    ] {
+        s.ok(&format!("{action} n1"))?;
+        becomes("n1", state)?;
+    }
+    ensure!(asked() == ["up", "down", "up", "down"], "{:?}", asked());
+
+    s.ok("start n1")?;
+    let begun = wait_until(Duration::from_secs(20), || asked().len() == 5);
+    ensure!(begun, "{:?}", asked());
+    s.ok("rename n1 n2")?;
+    becomes("n2", "on")?;
+    ensure!(asked()[4..] == ["up", "down", "up"], "{:?}", asked());
+    stop(&s, "n2")?;
+
+    s.ok("start n2")?;
+    let begun = wait_until(Duration::from_secs(20), || asked().len() == 9);
+    ensure!(begun, "{:?}", asked());
+    s.ok("del n2")?;
+    let back = wait_until(Duration::from_secs(20), || asked().len() == 10);
+    ensure!(back && asked()[8..] == ["up", "down"], "{:?}", asked());
+    let left = s.ok("ls")?;
+    ensure!(left.json["count"] == 0, "{}", left.raw);
     Ok(())
 }

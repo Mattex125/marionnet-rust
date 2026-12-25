@@ -13,8 +13,10 @@
 //! plugged and both endpoint nodes have a device (`alive_endpoint_no` = 3), and only if it is
 //! correct (straight or crossover as the polarities require).
 //!
-//! Every function here runs with the session state locked, in the task runner, the death
-//! monitor or the control thread, like the oracle's `*_right_now` methods.
+//! The functions of a [`State`] run with the session locked, in the task runner, the death
+//! monitor or the control thread, like the oracle's `*_right_now` methods. What takes its time
+//! (a guest that starts or shuts down, what a bridge asks of this computer) is done by the
+//! tasks without holding it: nobody waits for an answer meanwhile.
 
 use crate::model::{DevState, Kind};
 use crate::project::State;
@@ -134,6 +136,11 @@ fn start_once(sh: &Shared, id: u64) -> bool {
         if !st.net.nodes[i].state.can_startup() || !supported(st.net.nodes[i].kind) {
             return false;
         }
+        if let Some(wanted) = crate::bridge::wanted(&st, &name) {
+            create_node(&mut st, &name);
+            drop(st);
+            return bridge_up(sh, id, wanted, DevState::Off);
+        }
         if !st.net.nodes[i].kind.is_vm() {
             startup_node(&mut st, &name);
             return false;
@@ -151,7 +158,6 @@ fn start_once(sh: &Shared, id: u64) -> bool {
     };
     let spawned = uml.spawn(&sp);
     let kernel = file_name_of(&uml.kernel.display().to_string());
-    let state = uml.cow_copy.as_ref().map(|(_, new)| new.clone());
     let mut st = lock(sh);
     // (no name: it was deleted meanwhile)
     let name = st.net.name_of(id).unwrap_or_default();
@@ -165,11 +171,15 @@ fn start_once(sh: &Shared, id: u64) -> bool {
         without_its_disk(&mut st, &name, state, why);
         return changed;
     }
-    if !crate::vm::finish_spawn(&mut st, &name, uml) {
+    if let Some(mut given_up) = crate::vm::finish_spawn(&mut st, &name, uml) {
         // nothing was done with the disk it had been given
-        if let Some(file) = state.as_deref().and_then(Path::file_name) {
+        let its_disk = given_up.cow_file.clone();
+        if let Some(file) = its_disk.file_name() {
             st.net.history_forget(&file.to_string_lossy());
         }
+        drop(st); // the others do not wait for its end
+        given_up.terminate();
+        let _ = std::fs::remove_file(its_disk);
         return changed;
     }
     if let Some(i) = st.net.node_index(&name) {
@@ -188,6 +198,54 @@ fn start_once(sh: &Shared, id: u64) -> bool {
         }
     }
     false
+}
+
+/// This computer is asked for what a bridge runs on; then it starts, or goes on, unless it is
+/// not as it was any more. `true`: it was changed, and what starts is the bridge as it is now.
+fn bridge_up(sh: &Shared, id: u64, wanted: crate::bridge::Wanted, was: DevState) -> bool {
+    let mut said = vec![];
+    let got = wanted.ask(&mut said);
+    let mut st = lock(sh);
+    let name = st.net.name_of(id).unwrap_or_default();
+    let state = st.net.node_index(&name).map(|i| st.net.nodes[i].state);
+    if state != Some(was) {
+        drop(st);
+        got.give_back();
+        return state == Some(DevState::NoDevice);
+    }
+    for (kind, title, body) in said {
+        st.notes.push(kind, &title, &body, vec![]);
+    }
+    crate::bridge::give(&mut st, &name, got);
+    match was {
+        DevState::Sleeping => resume_node(&mut st, &name),
+        _ => startup_node(&mut st, &name),
+    }
+    false
+}
+
+/// A bridge stops, or is suspended: this computer has back what it gave, and takes seconds.
+/// Until then it is seen as it was.
+fn bridge_down(sh: &Shared, name: &str, to: DevState) {
+    let (id, was, running) = {
+        let mut st = lock(sh);
+        let Some(i) = st.net.node_index(name) else {
+            return;
+        };
+        let (id, was) = (st.net.nodes[i].id, st.net.nodes[i].state);
+        if !matches!(was, DevState::On | DevState::Sleeping) {
+            return;
+        }
+        (id, was, crate::bridge::take(&mut st, name))
+    };
+    if let Some(running) = running {
+        running.end();
+    }
+    let mut st = lock(sh);
+    let mut nodes = st.net.nodes.iter_mut();
+    if let Some(n) = nodes.find(|n| n.id == id && n.state == was) {
+        n.state = to;
+    }
 }
 
 /// The disk of a guest that was starting could not be copied to its new state: it does not
@@ -238,16 +296,51 @@ pub fn hurry(st: &State, name: &str) {
 }
 
 fn stop_unlocked(sh: &Shared, name: &str, graceful: bool, at_least: Duration) {
-    let guest = {
+    let kind = {
         let st = lock(sh);
         let i = st.net.node_index(name);
-        i.is_some_and(|i| st.net.nodes[i].kind.is_vm())
+        i.map(|i| st.net.nodes[i].kind)
     };
-    if guest {
-        crate::vm::shutdown_unlocked(sh, name, graceful, at_least);
-    } else {
-        shutdown_node(&mut lock(sh), name);
+    match kind {
+        Some(k) if k.is_vm() => crate::vm::shutdown_unlocked(sh, name, graceful, at_least),
+        Some(k) if crate::bridge::is_bridge(k) => bridge_down(sh, name, DevState::Off),
+        _ => shutdown_node(&mut lock(sh), name),
     }
+}
+
+/// The task of `suspend`.
+pub fn suspend_task(id: u64) -> Task {
+    Box::new(move |sh: &Shared| {
+        let mut st = lock(sh);
+        let running = |n: &&crate::model::Node| n.id == id && n.state == DevState::On;
+        let Some(n) = st.net.nodes.iter().find(running) else {
+            return;
+        };
+        let name = n.name.clone();
+        if crate::bridge::is_bridge(n.kind) {
+            drop(st);
+            return bridge_down(sh, &name, DevState::Sleeping);
+        }
+        suspend_node(&mut st, &name)
+    })
+}
+
+/// The task of `resume`.
+pub fn resume_task(id: u64) -> Task {
+    Box::new(move |sh: &Shared| {
+        let mut st = lock(sh);
+        let asleep = |n: &&crate::model::Node| n.id == id && n.state == DevState::Sleeping;
+        let Some(n) = st.net.nodes.iter().find(asleep) else {
+            return;
+        };
+        let name = n.name.clone();
+        if let Some(wanted) = crate::bridge::wanted(&st, &name) {
+            drop(st);
+            bridge_up(sh, id, wanted, DevState::Sleeping);
+            return;
+        }
+        resume_node(&mut st, &name)
+    })
 }
 
 #[derive(Default)]
@@ -256,8 +349,8 @@ pub struct NodeDevice {
     pub uml: Option<crate::uml::Uml>,
     /// The accessories a guest's device built and its start spawns (Quagga terminals).
     pub pending_accessories: Vec<(String, Vec<String>)>,
-    /// The tap and the host bridge of a NAT or LAN bridge.
-    pub bridge: Option<crate::bridge::BridgeState>,
+    /// What a NAT or LAN bridge has from this computer.
+    pub bridge: crate::bridge::BridgeState,
     pub hublets: Vec<Process>,
     pub hublet_sockets: Vec<PathBuf>,
     pub main: Option<Process>,
@@ -366,7 +459,7 @@ fn spawner(st: &State) -> Option<Arc<Spawner>> {
 }
 
 /// Terminate processes concurrently (`Task_runner.do_in_parallel`).
-fn terminate_all(ps: Vec<Process>) {
+pub fn terminate_all(ps: Vec<Process>) {
     let hs: Vec<_> = ps
         .into_iter()
         .map(|p| std::thread::spawn(move || p.terminate()))
@@ -404,9 +497,6 @@ pub fn create_node(st: &mut State, name: &str) {
     }
     if kind.is_vm() {
         crate::vm::prepare(st, name, &mut dev);
-    }
-    if crate::bridge::is_bridge(kind) {
-        crate::bridge::prepare(st, name, kind, &mut dev);
     }
     if let Some(s) = sim_of(st) {
         s.nodes.insert(name.to_string(), dev);
@@ -615,7 +705,9 @@ fn terminate_node_processes(st: &mut State, name: &str) {
         .map(|i| crate::bridge::is_bridge(st.net.nodes[i].kind))
         .unwrap_or(false)
     {
-        crate::bridge::terminate(st, name);
+        if let Some(running) = crate::bridge::take(st, name) {
+            running.end();
+        }
         return;
     }
     let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
@@ -654,7 +746,7 @@ pub fn shutdown_node(st: &mut State, name: &str) {
     }
 }
 
-pub fn suspend_node(st: &mut State, name: &str) {
+fn suspend_node(st: &mut State, name: &str) {
     let Some(i) = st.net.node_index(name) else {
         return;
     };
@@ -664,11 +756,6 @@ pub fn suspend_node(st: &mut State, name: &str) {
     let kind = st.net.nodes[i].kind;
     if kind.is_vm() {
         crate::vm::suspend(st, name);
-        st.net.nodes[i].state = DevState::Sleeping;
-        return;
-    }
-    if crate::bridge::is_bridge(kind) {
-        crate::bridge::terminate(st, name);
         st.net.nodes[i].state = DevState::Sleeping;
         return;
     }

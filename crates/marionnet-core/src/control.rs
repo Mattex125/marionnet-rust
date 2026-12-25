@@ -2236,8 +2236,8 @@ impl Server {
                     life::hurry(&st, name);
                     life::stop_task(name, false)
                 }
-                "suspend" => life::task_of(n.id, life::suspend_node),
-                "resume" => life::task_of(n.id, life::resume_node),
+                "suspend" => life::suspend_task(n.id),
+                "resume" => life::resume_task(n.id),
                 _ => {
                     life::gracefully_restart(&st, name);
                     return accepted();

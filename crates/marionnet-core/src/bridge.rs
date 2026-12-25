@@ -9,28 +9,41 @@
 //! bridge the NAT gate builds for this component, or the LAN bridge (built on the host's card
 //! by the LAN gate, or configured by an administrator with `MARIONNET_BRIDGE`).
 //!
-//! The tap is made when the device is created and again at every start after a stop (a
-//! bridge is stateless: `stop_processes` is `terminate_processes`); it is destroyed, and the
-//! host bridge given back, at every stop.
+//! The tap is made at every start (a bridge is stateless: `stop_processes` is
+//! `terminate_processes`); it is destroyed, and the host bridge given back, at every stop.
+//! What the host is asked for is commands that take most of a second, or some seconds: `life`
+//! has them done without holding the session.
 
-use crate::host::{self, Block, NatRequest};
-use crate::life::NodeDevice;
+use crate::host::{self, Block, NatRequest, Said};
 use crate::model::Kind;
 use crate::project::State;
 use crate::sim::{self, Process};
 use crate::uml;
 
-/// The bridge part of a device (the closure state of the oracle's `resolve_bridge_name` and
-/// `after_terminate`, plus `the_tap_name`).
+/// What a bridge has from this computer (the closure state of the oracle's
+/// `resolve_bridge_name` and `after_terminate`, plus `the_tap_name`).
 #[derive(Debug, Default)]
 pub struct BridgeState {
-    pub tap: Option<String>,
+    tap: Option<String>,
     /// The NAT bridge instance this component holds, while it holds it.
     instance: Option<i64>,
-    /// The NAT bridge warning was shown for this start-up.
-    warned: bool,
     /// This LAN bridge component is the reason the automatic bridge was built.
     asked_lan: bool,
+}
+
+impl BridgeState {
+    /// `after_terminate`: this computer has it back.
+    pub fn give_back(self) {
+        if let Some(tap) = self.tap {
+            uml::destroy_tap(&tap);
+        }
+        if let Some(n) = self.instance {
+            let _ = host::nat_release(n);
+        }
+        if self.asked_lan {
+            let _ = host::lan_release();
+        }
+    }
 }
 
 /// Impossible as a device name (longer than 15 characters): a tap asked to join it fails.
@@ -49,67 +62,89 @@ fn socket_prefix(kind: Kind) -> &'static str {
     }
 }
 
-/// `nat_bridge.ml`, `resolve_bridge_name`.
-fn resolve_nat(st: &mut State, name: &str, b: &mut BridgeState) -> String {
-    let Some(i) = st.net.node_index(name) else {
-        return NO_BRIDGE_AT_ALL.into();
-    };
-    let n = &st.net.nodes[i];
-    let subnet = {
-        let a = &n.network_address;
-        a.rsplit_once('.')
-            .map(|(p, _)| p.to_string())
-            .unwrap_or_else(|| a.clone())
-    };
-    let request = NatRequest {
-        subnet,
+/// What a bridge wants from this computer to start.
+pub struct Wanted {
+    name: String,
+    /// A private network; or else the one of this computer.
+    nat: Option<NatRequest>,
+}
+
+/// What the component `name` wants, if it is a bridge.
+pub fn wanted(st: &State, name: &str) -> Option<Wanted> {
+    let n = &st.net.nodes[st.net.node_index(name)?];
+    let subnet = n.network_address.rsplit_once('.').map(|(p, _)| p);
+    let nat = NatRequest {
+        subnet: subnet.unwrap_or(&n.network_address).to_string(),
         dhcp: n.dhcp_enabled,
         ipv6: n.ipv6_enabled.then(|| n.ipv6_address.clone()),
         radvd: n.radvd_enabled,
     };
+    is_bridge(n.kind).then(|| Wanted {
+        name: name.to_string(),
+        nat: (n.kind == Kind::NatBridge).then_some(nat),
+    })
+}
+
+impl Wanted {
+    /// `make_the_tap`: resolve the host bridge, then `Tap_provider.make_bridge_tap`.
+    pub fn ask(&self, said: &mut Said) -> BridgeState {
+        let mut b = BridgeState::default();
+        let bridge = match &self.nat {
+            Some(request) => resolve_nat(&self.name, request, &mut b, said),
+            None => resolve_lan(&mut b, said),
+        };
+        let tap = uml::fresh_tap_name();
+        if tap.len() > MAX_TAP_NAME_LENGTH {
+            return b;
+        }
+        match uml::tap_command(&format!("create-bridged {tap} {}", uml::quote(&bridge))) {
+            Ok(_) => b.tap = Some(tap),
+            // leave nothing half-built behind
+            Err(_) => uml::destroy_tap(&tap),
+        }
+        b
+    }
+}
+
+/// `nat_bridge.ml`, `resolve_bridge_name`.
+fn resolve_nat(name: &str, request: &NatRequest, b: &mut BridgeState, said: &mut Said) -> String {
     // the rights are only logged when refused: `ensure_block` told the user already
-    let _ = host::ensure_block(st, Block::Nat);
-    let n6 = request.ipv6.is_some();
-    let (instance, outcome) = host::nat_ensure(b.instance, &request);
-    match outcome {
-        Ok(info) => {
-            b.instance = instance;
-            if n6 && !info.ipv6 && !b.warned {
-                b.warned = true;
+    let _ = host::ensure_block(said, Block::Nat);
+    match host::nat_ensure(request) {
+        Ok((instance, info)) => {
+            b.instance = Some(instance);
+            if request.ipv6.is_some() && !info.ipv6 {
                 let title = format!("NAT bridge \"{name}\": no IPv6");
                 let body = format!(
                     "This computer has no IPv6 address and no IPv6 route of its own, and a bridge cannot give what the computer does not have: the virtual machines connected to \"{}\" have IPv4 only.",
                     host::markup_escape(name)
                 );
-                st.notes.push("warning", &title, &body, vec![]);
+                said.push(("warning", title, body));
             }
             info.bridge
         }
         Err(e) => {
-            if !b.warned {
-                b.warned = true;
-                let title = format!("NAT bridge \"{name}\": no private network");
-                let mut body = format!(
-                    "Marionnet could not build the private bridge of \"{name}\", which therefore has no network at all: the virtual machines connected to it will reach nothing.\n\n<tt><small>{}</small></tt>",
-                    host::markup_escape(&e.to_string())
-                );
-                if let Some(advice) = host::nat_advice_of_error(&e) {
-                    body.push_str("\n\n");
-                    body.push_str(&advice);
-                }
-                st.notes.push("warning", &title, &body, vec![]);
+            let title = format!("NAT bridge \"{name}\": no private network");
+            let mut body = format!(
+                "Marionnet could not build the private bridge of \"{name}\", which therefore has no network at all: the virtual machines connected to it will reach nothing.\n\n<tt><small>{}</small></tt>",
+                host::markup_escape(&e.to_string())
+            );
+            if let Some(advice) = host::nat_advice_of_error(&e) {
+                body.push_str("\n\n");
+                body.push_str(&advice);
             }
+            said.push(("warning", title, body));
             NO_BRIDGE_AT_ALL.into()
         }
     }
 }
 
 /// `lan_bridge.ml`, `resolve_bridge_name`.
-fn resolve_lan(st: &mut State, b: &mut BridgeState) -> String {
+fn resolve_lan(b: &mut BridgeState, said: &mut Said) -> String {
     if let Some(configured) = host::explicit_world_bridge_name() {
         return configured;
     }
-    let _ = host::ensure_block(st, Block::Lan);
+    let _ = host::ensure_block(said, Block::Lan);
     match host::lan_ensure() {
         Ok(bridge) => {
             b.asked_lan = true;
@@ -120,61 +155,10 @@ fn resolve_lan(st: &mut State, b: &mut BridgeState) -> String {
     }
 }
 
-/// `make_the_tap`: resolve the host bridge, then `Tap_provider.make_bridge_tap`.
-fn make_the_tap(st: &mut State, name: &str, kind: Kind, b: &mut BridgeState) {
-    if b.tap.is_some() {
-        return;
-    }
-    let bridge = if kind == Kind::NatBridge {
-        resolve_nat(st, name, b)
-    } else {
-        resolve_lan(st, b)
-    };
-    let tap = uml::fresh_tap_name();
-    if tap.len() > MAX_TAP_NAME_LENGTH {
-        return;
-    }
-    match uml::tap_command(&format!("create-bridged {tap} {}", uml::quote(&bridge))) {
-        Ok(_) => b.tap = Some(tap),
-        Err(_) => {
-            // leave nothing half-built behind
-            let _ = uml::tap_command(&format!("delete {tap}"));
-        }
-    }
-}
-
-/// `after_terminate`: the host bridge is given back (the NAT one releases its instance).
-fn after_terminate(kind: Kind, b: &mut BridgeState) {
-    if kind == Kind::NatBridge {
-        b.warned = false;
-        if let Some(n) = b.instance.take() {
-            let _ = host::nat_release(n);
-        }
-    } else if b.asked_lan {
-        b.asked_lan = false;
-        let _ = host::lan_release();
-    }
-}
-
-/// The device being created (its hublets are up): the tap is made at once (the oracle's
-/// `bridge_device` initializer).
-pub fn prepare(st: &mut State, name: &str, kind: Kind, dev: &mut NodeDevice) {
-    let mut b = BridgeState::default();
-    make_the_tap(st, name, kind, &mut b);
-    dev.bridge = Some(b);
-}
-
-fn take_state(st: &mut State, name: &str) -> BridgeState {
-    st.sim
-        .as_mut()
-        .and_then(|s| s.nodes.get_mut(name))
-        .and_then(|d| d.bridge.take())
-        .unwrap_or_default()
-}
-
-fn put_state(st: &mut State, name: &str, b: BridgeState) {
+/// The bridge `name` has what it wanted.
+pub fn give(st: &mut State, name: &str, what: BridgeState) {
     if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
-        d.bridge = Some(b);
+        d.bridge = what;
     }
 }
 
@@ -185,11 +169,10 @@ pub fn spawn(st: &mut State, name: &str) {
         return;
     };
     let kind = st.net.nodes[i].kind;
-    let mut b = take_state(st, name);
-    make_the_tap(st, name, kind, &mut b);
-    let tap = b.tap.clone();
-    put_state(st, name, b);
-    let Some(tap) = tap else { return };
+    let device = st.sim.as_ref().and_then(|s| s.nodes.get(name));
+    let Some(tap) = device.and_then(|d| d.bridge.tap.clone()) else {
+        return;
+    };
     let Some(sp) = st.sim.as_ref().map(|s| s.spawner.clone()) else {
         return;
     };
@@ -225,30 +208,28 @@ pub fn spawn(st: &mut State, name: &str) {
     }
 }
 
-/// `terminate_processes`: the switch and the internal cables (in parallel), then the tap,
-/// then what the component holds on the host.
-pub fn terminate(st: &mut State, name: &str) {
-    let Some(i) = st.net.node_index(name) else {
-        return;
-    };
-    let kind = st.net.nodes[i].kind;
-    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
-        return;
-    };
-    let mut ps: Vec<Process> = d.main.take().into_iter().collect();
-    ps.extend(std::mem::take(&mut d.internals));
+/// What a bridge runs, and has from this computer, taken from its device to be ended.
+pub struct Running {
+    processes: Vec<Process>,
+    has: BridgeState,
+}
+
+pub fn take(st: &mut State, name: &str) -> Option<Running> {
+    let d = st.sim.as_mut()?.nodes.get_mut(name)?;
     d.main_socket = None;
-    let mut b = d.bridge.take().unwrap_or_default();
-    let hs: Vec<_> = ps
-        .into_iter()
-        .map(|p| std::thread::spawn(move || p.terminate()))
-        .collect();
-    for h in hs {
-        let _ = h.join();
+    let mut processes: Vec<Process> = d.main.take().into_iter().collect();
+    processes.append(&mut d.internals);
+    Some(Running {
+        processes,
+        has: std::mem::take(&mut d.bridge),
+    })
+}
+
+impl Running {
+    /// `terminate_processes`: the switch and the internal cables (in parallel), then the tap,
+    /// then what the component holds on the host.
+    pub fn end(self) {
+        crate::life::terminate_all(self.processes);
+        self.has.give_back();
     }
-    if let Some(tap) = b.tap.take() {
-        uml::destroy_tap(&tap);
-    }
-    after_terminate(kind, &mut b);
-    put_state(st, name, b);
 }

@@ -281,7 +281,10 @@ pub struct Uml {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub console_journal: Option<PathBuf>,
-    pub cow_copy: Option<(PathBuf, PathBuf)>,
+    /// The file of the disk state that this start has put in the history.
+    pub cow_file: PathBuf,
+    /// The disk that it starts from, if it is to be copied there.
+    pub cow_source: Option<PathBuf>,
     pub process: Option<Process>,
     pub debug: bool,
     /// See [`Guest::container`]: no tap, no swap, no X server's access.
@@ -559,7 +562,8 @@ impl Uml {
             args,
             env,
             console_journal,
-            cow_copy: cow_source.map(|s| (s, g.cow_file.clone())),
+            cow_file: g.cow_file.clone(),
+            cow_source,
             process: None,
             debug: o.debug,
             container: g.container,
@@ -571,8 +575,8 @@ impl Uml {
 
     /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel.
     pub fn spawn(&mut self, sp: &Spawner) -> Result<Process, NotStarted> {
-        if let Some((from, to)) = &self.cow_copy {
-            copy_disk(from, to)?;
+        if let Some(from) = &self.cow_source {
+            copy_disk(from, &self.cow_file)?;
         }
         if !self.container {
             let redirection = if self.debug {

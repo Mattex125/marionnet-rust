@@ -183,6 +183,11 @@ fn main() {
     if let Some(c) = cow.as_ref().filter(|c| !c.exists()) {
         let _ = std::fs::write(c, b"fake-uml COW\n");
     }
+    // MRN_FAKE_UML_BOOTS=2: a kernel that takes so many seconds to begin to answer.
+    let boots = std::env::var("MRN_FAKE_UML_BOOTS").ok();
+    if let Some(s) = boots.and_then(|s| s.parse().ok()) {
+        std::thread::sleep(Duration::from_secs(s));
+    }
     let dir = folder(&umid);
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("pid"), format!("{}\n", std::process::id()));

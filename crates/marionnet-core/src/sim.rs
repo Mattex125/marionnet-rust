@@ -68,22 +68,28 @@ impl Process {
             }
         }
     }
-    /// `process#terminate`: SIGINT, then SIGKILL until it is gone (ten tries).
+    /// `process#terminate`: SIGINT, then SIGKILL until it is gone (ten tries). (The original
+    /// waits 100 ms before the first signal, and after each one: a network has hundreds of
+    /// processes, and these end at once.)
     pub fn terminate(&self) {
         self.stop_monitoring();
-        std::thread::sleep(Duration::from_millis(100));
         self.signal(libc::SIGINT);
-        std::thread::sleep(Duration::from_millis(100));
         for _ in 0..10 {
-            if !self.is_alive() {
+            if self.ends_within(Duration::from_millis(100)) {
                 break;
             }
             self.signal(libc::SIGKILL);
-            std::thread::sleep(Duration::from_millis(100));
         }
         for s in &self.sockets {
             let _ = std::fs::remove_file(s);
         }
+    }
+    fn ends_within(&self, time: Duration) -> bool {
+        let asked = Instant::now();
+        while self.is_alive() && asked.elapsed() < time {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        !self.is_alive()
     }
     /// SIGSTOP / SIGCONT.
     pub fn stop(&self) {
@@ -1035,6 +1041,33 @@ mod tests {
         assert!(!is_listened_to(&folder.join("001.12")));
         drop((one, other));
         assert!(!is_listened_to(&folder));
+    }
+
+    #[test]
+    fn nobody_waits_for_a_process_that_has_ended() {
+        let (deaths, dead) = channel();
+        let sp = Spawner::new(deaths).unwrap();
+        let ended_in = |program: &str, args: &[&str], after: u64| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let p = sp.spawn(program, &args).unwrap();
+            std::thread::sleep(Duration::from_millis(after));
+            assert!(p.is_alive());
+            let asked = Instant::now();
+            p.terminate();
+            assert!(!p.is_alive());
+            asked.elapsed()
+        };
+        // (the best of ten: this computer may have other things to do)
+        let at_once = (0..10)
+            .map(|_| ended_in("sleep", &["60"], 5))
+            .min()
+            .unwrap();
+        assert!(at_once < Duration::from_millis(90), "{at_once:?}");
+        // one that does not listen is killed 100 ms later
+        let deaf = "trap '' INT; while :; do sleep 0.01; done";
+        let killed = ended_in("sh", &["-c", deaf], 500);
+        assert!(killed >= Duration::from_millis(100), "{killed:?}");
+        assert!(dead.try_recv().is_err(), "these ends were asked for");
     }
 
     #[test]

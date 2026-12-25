@@ -10,7 +10,7 @@
 //! writes the hostfs directory; starting it spawns the kernel and the wirefilters; a machine
 //! or a router loses its device at every stop (the next start gets a new COW file).
 
-use crate::life::{NodeDevice, Shared};
+use crate::life::{terminate_all, NodeDevice, Shared};
 use crate::model::{DevState, Kind, QUAGGA};
 use crate::project::State;
 use crate::sim::{self, Defects, Process};
@@ -197,10 +197,6 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
                 .find(|(a, _, _)| *a == q.acronym)
                 .map(|(_, _, p)| *p)
                 .unwrap_or(2601);
-            if !uml.container {
-                // `telnet_process ~delay:2.`: the delay is spent in its constructor
-                std::thread::sleep(Duration::from_secs(2));
-            }
             let mut args = vec![
                 "-T".into(),
                 format!(
@@ -240,10 +236,10 @@ pub fn begin_spawn(st: &mut State, name: &str) -> Option<(Uml, std::sync::Arc<si
     Some((uml, sp))
 }
 
-/// The second half: the guest goes back into its device and the accessories are spawned.
-/// `false` when the device went away meanwhile (the component was deleted or changed): the
-/// guest just spawned is then powered off here.
-pub fn finish_spawn(st: &mut State, name: &str, mut uml: Uml) -> bool {
+/// The second half: the guest goes back into its device and the accessories are spawned. If the
+/// device went away meanwhile (the component was deleted or changed), the guest is given back,
+/// to be ended: that takes its time.
+pub fn finish_spawn(st: &mut State, name: &str, uml: Uml) -> Option<Uml> {
     let sp = st.sim.as_ref().map(|s| s.spawner.clone());
     let still_off = st
         .net
@@ -260,12 +256,9 @@ pub fn finish_spawn(st: &mut State, name: &str, mut uml: Uml) -> bool {
                     d.accessories.push(p);
                 }
             }
-            true
+            None
         }
-        _ => {
-            uml.terminate();
-            false
-        }
+        _ => Some(uml),
     }
 }
 
@@ -287,20 +280,10 @@ fn take_processes(st: &mut State, name: &str) -> Option<Running> {
     })
 }
 
-fn terminate_list(ps: Vec<Process>) {
-    let hs: Vec<_> = ps
-        .into_iter()
-        .map(|p| std::thread::spawn(move || p.terminate()))
-        .collect();
-    for h in hs {
-        let _ = h.join();
-    }
-}
-
 /// The processes of a guest, terminated: gracefully (mconsole `cad`, …) or not.
 fn terminate(running: Running, graceful: bool) {
     let Running { uml, hurried, .. } = running;
-    terminate_list(running.accessories);
+    terminate_all(running.accessories);
     let h = std::thread::spawn(move || {
         if let Some(mut u) = uml {
             if graceful {
@@ -310,7 +293,7 @@ fn terminate(running: Running, graceful: bool) {
             }
         }
     });
-    terminate_list(running.internals);
+    terminate_all(running.internals);
     let _ = h.join();
 }
 

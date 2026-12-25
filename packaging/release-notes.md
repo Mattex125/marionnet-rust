@@ -37,9 +37,12 @@ started Marionnet ended everything at once: it now asks, like the window's close
 `geany`…) open on your screen, as in the original; before, they answered "Can't open display".
 Only your own machines can use the screen this way, and nobody on the network.
 
-**Start All is quick.** Each switch took almost two seconds, one after the other, and whatever you
-asked meanwhile waited for the last of them. Now twelve switches are on in half a second, and the
-window answers all the time.
+**Starting and stopping are quick.** Each switch took almost two seconds to start, one after the
+other, and half a second to go when you closed the project; whatever you asked meanwhile waited for
+the last of them. Now twelve switches are on in half a second, and off, or closed, in less. A
+classic router waited two seconds for each of its Quagga terminals before it began to start: no
+more. And the window answers all the time, also while a NAT bridge, whose commands take seconds,
+starts or stops.
 
 **What failed in silence is said.** A project that could not be written (a full disk) was called
 "saved", and its file was lost: now the file stays what it was, and the window says why. A
