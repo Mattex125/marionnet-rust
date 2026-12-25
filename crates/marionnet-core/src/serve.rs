@@ -267,8 +267,18 @@ pub fn serve(server: Arc<Server>, listener: UnixListener) {
 /// Where [`tell`] writes.
 static TOLD: AtomicI32 = AtomicI32::new(-1);
 
+/// The last of the ending signals.
+static ENDING: AtomicI32 = AtomicI32::new(0);
+
+/// The signal that has asked this process to end, if one has: known at once, before whoever
+/// listens (`on_ending_signals`) has its turn.
+pub fn told_to_end() -> Option<i32> {
+    Some(ENDING.load(Ordering::Relaxed)).filter(|s| *s != 0)
+}
+
 /// A signal handler: it may only do this much.
 extern "C" fn tell(signal: i32) {
+    ENDING.store(signal, Ordering::Relaxed);
     unsafe {
         let errno = *libc::__errno_location();
         libc::write(
@@ -411,25 +421,42 @@ mod tests {
         assert_eq!(e, "an absolute path is required (got \"here.sock\")");
     }
 
-    /// The test is started again, as a program that is told to quit: what a library has to do
-    /// at an `exit` is not done.
+    /// The test that is running, started once more as a program of its own which does `what` and
+    /// ends: its exit code. (There, this does not return.)
+    fn alone(what: impl FnOnce()) -> Option<i32> {
+        const ALONE: &str = "MARIONNET_TEST_ALONE";
+        if std::env::var_os(ALONE).is_some() {
+            what();
+            unreachable!("it does not end");
+        }
+        let test = std::thread::current().name().unwrap().to_string();
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", &test]).env(ALONE, "1");
+        again.stdout(Stdio::null()).status().unwrap().code()
+    }
+
     #[test]
     fn to_quit_does_not_put_away_what_the_window_draws_with() {
-        const TOLD: &str = "MARIONNET_TEST_TOLD_TO_QUIT";
         extern "C" fn put_away() {
             unsafe { libc::_exit(7) }
         }
-        if std::env::var_os(TOLD).is_some() {
+        let code = alone(|| {
             unsafe { libc::atexit(put_away) };
             let server = Server::new(State::new(Arc::default())).unwrap();
             let _ = std::thread::spawn(move || quit(&server)).join();
-            unreachable!("it has quit");
-        }
-        let name = "serve::tests::to_quit_does_not_put_away_what_the_window_draws_with";
-        let mut again = Command::new(std::env::current_exe().unwrap());
-        again.args(["--exact", name]).env(TOLD, "1");
-        let ended = again.stdout(Stdio::null()).status().unwrap();
-        assert_eq!(ended.code(), Some(0));
+        });
+        assert_eq!(code, Some(0));
+    }
+
+    #[test]
+    fn an_ending_signal_is_known_before_who_listens_has_its_turn() {
+        let code = alone(|| {
+            on_ending_signals(|_| std::thread::sleep(Duration::from_secs(60)));
+            assert_eq!(told_to_end(), None);
+            unsafe { libc::raise(libc::SIGTERM) };
+            std::process::exit(told_to_end().unwrap_or(0));
+        });
+        assert_eq!(code, Some(libc::SIGTERM));
     }
 
     #[test]
