@@ -137,6 +137,7 @@ fn make_eth42_tap(ip42: &str) -> Result<String, (TapError, bool)> {
     }
 }
 
+/// The card of a guest that has none, and until it has its own.
 const NO_TAP: &str = "wrong-tap-name";
 
 /// The eth42 address of a component, and the tap that routes it. Every Marionnet gives the same
@@ -291,6 +292,9 @@ pub struct Uml {
     pub container: bool,
     /// The folder of a container ([`crate::container::control_dir`]).
     pub folder: PathBuf,
+    guest: Guest,
+    /// It has a tap and a swap of this computer, to be given back.
+    lent: bool,
 }
 
 /// Where a guest that runs listens to what Marionnet asks of it (mconsole).
@@ -376,9 +380,9 @@ fn iface_bindings(i: usize, f: &Iface) -> Vec<(String, String)> {
 }
 
 impl Uml {
-    /// The oracle's `uml_process` constructor: swap name, tap, argv, console journal, and
-    /// the content of the hostfs directory (boot_parameters included).
-    pub fn prepare(g: &Guest, cow_source: Option<PathBuf>, rng: &mut Rng) -> Uml {
+    /// The oracle's `uml_process` constructor: swap name, argv, console journal, and the content
+    /// of the hostfs directory. Its tap comes with [`Uml::spawn`]: nobody waits for `sudo`.
+    pub fn prepare(g: Guest, cow_source: Option<PathBuf>, rng: &mut Rng) -> Uml {
         let o = crate::config::options();
         let swap = if g.container {
             PathBuf::new()
@@ -441,11 +445,6 @@ impl Uml {
             (None, Some((r, t, e))) => format!("{},{t},{e}", r.display()),
             (None, None) => terminal,
         };
-        let (ip42, tap) = if g.container {
-            (ip42_of_id(g.id), String::new())
-        } else {
-            ghost_network(g.id)
-        };
         let mut args: Vec<String> = g
             .ifaces
             .iter()
@@ -473,7 +472,7 @@ impl Uml {
         ]);
         if !g.container {
             let mac42 = random_mac_42(rng);
-            args.push(format!("eth42=tuntap,{tap},{mac42},172.23.0.254"));
+            args.push(format!("eth42=tuntap,{NO_TAP},{mac42},172.23.0.254"));
         }
         args.push(format!("debug_mode={}", if o.debug { "true" } else { "" }));
         // not in ~/.uml/<umid>: two sessions may each have a machine called m1
@@ -553,10 +552,11 @@ impl Uml {
             args.push("systemd.mask=systemd-networkd-wait-online.service".into());
             args.push("systemd.mask=getty.target".into());
         }
-        let uml = Uml {
+        make_hostfs_content(&g);
+        Uml {
             umid: g.umid.clone(),
-            ip42: ip42.clone(),
-            tap: tap.clone(),
+            ip42: ip42_of_id(g.id),
+            tap: NO_TAP.into(),
             swap,
             kernel: g.kernel_file.clone(),
             args,
@@ -568,16 +568,25 @@ impl Uml {
             debug: o.debug,
             container: g.container,
             folder: control,
-        };
-        make_hostfs_content(g, &ip42, &tap);
-        uml
+            guest: g,
+            lent: false,
+        }
     }
 
-    /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel.
+    /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel; before the
+    /// last three, the tap and what the guest is told of it.
     pub fn spawn(&mut self, sp: &Spawner) -> Result<Process, NotStarted> {
         if let Some(from) = &self.cow_source {
             copy_disk(from, &self.cow_file)?;
         }
+        if !self.container {
+            self.lent = true;
+            (self.ip42, self.tap) = ghost_network(self.guest.id);
+            for a in self.args.iter_mut().filter(|a| a.starts_with("eth42=")) {
+                *a = a.replace(NO_TAP, &self.tap);
+            }
+        }
+        write_boot_parameters(&self.guest, &self.ip42, &self.tap);
         if !self.container {
             let redirection = if self.debug {
                 ""
@@ -666,8 +675,9 @@ impl Uml {
         }
     }
 
-    fn cleanup(&self) {
-        if self.container {
+    /// What it was lent is given back, once.
+    fn cleanup(&mut self) {
+        if !std::mem::take(&mut self.lent) {
             return;
         }
         system(&format!(
@@ -720,7 +730,8 @@ impl Uml {
         self.cleanup();
     }
 
-    /// `terminate` (poweroff). A guest whose kernel never started has only something to give back.
+    /// `terminate` (poweroff). A guest whose kernel never started, or ended, has only something to
+    /// give back. Blocking, too.
     pub fn terminate(&mut self) {
         if let (Some(console), Some(p)) = (self.console(), self.process.take()) {
             p.stop_monitoring();
@@ -822,7 +833,7 @@ fn left_down_by_its_relay(g: &Guest) -> bool {
 }
 
 /// The hostfs directory of a guest, written when its device is created.
-fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
+fn make_hostfs_content(g: &Guest) {
     let h = &g.hostfs;
     let _ = std::fs::create_dir_all(h);
     reopen(h);
@@ -859,6 +870,10 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
     } else {
         let _ = std::fs::remove_file(h.join(relay_ipv6));
     }
+}
+
+/// What a guest is told of its network cards, and of the way to this computer.
+fn write_boot_parameters(g: &Guest, ip42: &str, tap: &str) {
     // (a container has no way to the screen)
     let screen = match g.container {
         true => "0.0".to_string(),
@@ -881,7 +896,7 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
     }
     let text: String = bp.iter().map(|(k, v)| format!("{k}='{v}'\n")).collect();
     let text = crate::ocaml::bytes_of_str(&text);
-    write("boot_parameters".as_ref(), &text, 0o777);
+    let _ = new_guest_file(&g.hostfs.join("boot_parameters"), text, 0o777);
 }
 
 // ---- processes ---------------------------------------------------------------------------

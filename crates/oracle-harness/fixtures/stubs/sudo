@@ -3,6 +3,8 @@
 # otherwise both route the same 172.23.x.y/32 (ip42 is derived from the component id) and the
 # second one would fail. Everything else goes to the real sudo ($MRN_SPY_REAL), whose call
 # mrn-spy has already recorded.
+# With $MRN_SUDO_TAKES (L2-50, L2-52) it takes that many seconds more for a tap: there are
+# computers where sudo looks for their name, or for the users, on the network.
 # SPDX-License-Identifier: GPL-2.0-or-later
 sim="${MRN_SPY_LOG%/*}/simulated-taps"
 args=("$@")
@@ -11,6 +13,7 @@ args=("$@")
 gate="${args[0]##*/}"
 verb="${args[1]}"
 if [[ $gate == marionnet-tap.sh ]]; then
+  [[ -z ${MRN_SUDO_TAKES:-} ]] || sleep "$MRN_SUDO_TAKES"
   case "$verb" in
     probe)        exit 0 ;;
     create-ghost) echo "${args[2]}" >> "$sim"; exit 0 ;;
