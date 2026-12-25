@@ -4,8 +4,8 @@
 
 //! A [`Scene`] is a copy of the parts of the session the canvas shows: the components and
 //! their states, the cables and their endpoints, the saved positions, the addresses of the
-//! interfaces, and the oracle's DOT of the network (for the placement of what has no
-//! position). It is built on a worker thread, under a read-only guard (no event is published
+//! interfaces, and the DOT of the network (for the placement of what has no position). It is
+//! built on a worker thread, under a read-only guard (no event is published
 //! by reading), and sent to the main thread.
 
 use marionnet_core::layout::Layout;
@@ -52,7 +52,7 @@ pub struct Scene {
     /// The ports (`(node, port)`) and the cables (`(cable, "")`) with an active defect
     /// (loss, duplication, flipped bits or delay above zero, in a direction).
     pub defective: std::collections::BTreeSet<(String, String)>,
-    /// The oracle's drawing of the network (`dot::sketch`), for placement.
+    /// The question for Graphviz: where does each component go (`dot::placement`)?
     pub dot: String,
     /// `dotoptions`: rankdir, nodesep, curved lines (the auto-arrange popover).
     pub rankdir: String,
@@ -134,7 +134,7 @@ impl Scene {
                 .collect(),
             layout: net.layout.clone(),
             addresses,
-            dot: marionnet_core::dot::sketch(net, ""),
+            dot: marionnet_core::dot::placement(net),
             rankdir: net.dot.rankdir.clone(),
             nodesep: net.dot.nodesep,
             curved: net.dot.curved_lines,
