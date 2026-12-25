@@ -625,13 +625,10 @@ impl Ui {
     // ---- events ---------------------------------------------------------------------------
 
     fn listen(self: &Rc<Self>) {
-        let rx = self.link.events();
         let ui = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while let Ok(e) = rx.recv().await {
-                let Some(ui) = ui.upgrade() else { break };
-                ui.apply(e);
-            }
+        self.link.listen(move |e| {
+            let ui = ui.upgrade();
+            ui.map(|ui| ui.apply(e)).is_some()
         });
     }
 

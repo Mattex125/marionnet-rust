@@ -8,14 +8,16 @@
 //! requests that wait by design (`exec`, `report`, `wait`, `wait-all`), so that they never
 //! hold up the others, and one for what cannot wait for them: powering off a guest, while a
 //! project that is being closed waits for it to shut down. Their results come back through
-//! channels, awaited on the main loop; the core's events arrive the same way. A remote session
-//! (another process's control socket) is a later variant of the same link (Phase 4, step 4.8).
+//! channels, awaited on the main loop; the core's events arrive the same way, and before the
+//! answer to the request that caused them. A remote session (another process's control socket) is
+//! a later variant of the same link (Phase 4, step 4.8).
 
+use gtk::glib;
 use marionnet_core::control::Server;
 use marionnet_core::events::Event;
 use marionnet_core::project::State;
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 type Job = Box<dyn FnOnce(&Server) + Send>;
 
@@ -26,6 +28,8 @@ pub struct CoreLink {
     ordered: async_channel::Sender<Job>,
     long: async_channel::Sender<Job>,
     urgent: async_channel::Sender<Job>,
+    /// The events that the window has not heard of yet.
+    news: Arc<OnceLock<async_channel::Receiver<Event>>>,
     /// Verbs sent so far (tests: what is shown comes from events, not from polling).
     requests: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -73,6 +77,7 @@ impl CoreLink {
             ordered,
             long,
             urgent,
+            news: Arc::default(),
             requests: Arc::default(),
         }
     }
@@ -101,7 +106,12 @@ impl CoreLink {
             Queue::Urgent => &self.urgent,
         };
         queue.send(job).await.ok()?;
-        rx.recv().await.ok()
+        let answer = rx.recv().await.ok();
+        // what the job did was published before its answer: the window hears of it first
+        if self.news.get().is_some_and(|n| !n.is_empty()) {
+            glib::timeout_future(std::time::Duration::ZERO).await;
+        }
+        answer
     }
 
     /// A request of the control protocol; its JSON reply (`{"ok":false,…}` when the core is
@@ -164,30 +174,38 @@ impl CoreLink {
     }
 
     /// The core's events (the complete state first, then the changes). Subscribing takes the
-    /// core's lock: it is done by the ordered worker, never by the caller (the GTK thread);
-    /// a thread of its own relays the events.
+    /// core's lock: it is done by the ordered worker, never by the caller (the GTK thread).
     pub fn events(&self) -> async_channel::Receiver<Event> {
         let (tx, rx) = async_channel::unbounded();
-        let job: Job = Box::new(move |s| {
-            let sub = s.subscribe();
-            let _ = std::thread::Builder::new()
-                .name("core-events".into())
-                .spawn(move || {
-                    while let Ok(e) = sub.recv_blocking() {
-                        if tx.send_blocking(e).is_err() {
-                            break; // the window is gone
-                        }
-                    }
-                });
-        });
+        let job: Job = Box::new(move |s| s.subscribe_with(tx));
         let _ = self.ordered.send_blocking(job);
         rx
+    }
+
+    /// The window hears every event, on the main loop, until `hear` says that it is gone
+    /// (`false`). Before anything else that waits there: whoever asked for something finds the
+    /// window as the answer says.
+    pub fn listen(&self, hear: impl Fn(Event) -> bool + 'static) {
+        let news = self.events();
+        let _ = self.news.set(news.clone());
+        let heard = async move {
+            while let Ok(e) = news.recv().await {
+                if !hear(e) {
+                    break;
+                }
+            }
+            news.close();
+        };
+        glib::MainContext::ref_thread_default()
+            .spawn_local_with_priority(glib::Priority::HIGH, heard);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
     fn new_link() -> CoreLink {
         let inventory = marionnet_core::inventory::Inventory::default();
@@ -198,7 +216,43 @@ mod tests {
     /// Wait for an answer in a main loop of one's own: the tests run together, and the
     /// application's belongs to one thread at a time.
     fn wait<T>(f: impl std::future::Future<Output = T>) -> T {
-        gtk::glib::MainContext::new().block_on(f)
+        glib::MainContext::new().block_on(f)
+    }
+
+    #[test]
+    fn what_a_request_did_is_heard_before_its_answer() {
+        let link = new_link();
+        let file = std::env::temp_dir().join(format!("mrn-news-{}.mar", std::process::id()));
+        let (last, listens) = (Rc::new(RefCell::default()), Rc::new(Cell::new(true)));
+        let (heard, still) = (last.clone(), listens.clone());
+        let requests = async {
+            link.listen(move |e| {
+                if let Event::NodeState { name, .. } = e {
+                    *heard.borrow_mut() = name;
+                }
+                still.get()
+            });
+            link.request(format!("new {}", file.display())).await;
+            let mut first = vec![];
+            for k in 0..300 {
+                let name = format!("h{k}");
+                let answer = link.request(format!("add hub {name}")).await;
+                if answer["ok"] != true || *last.borrow() != name {
+                    first.push(answer);
+                }
+            }
+            // (its loop goes away after this: nobody may be listening there)
+            listens.set(false);
+            link.request("close --no-save").await;
+            first
+        };
+        let main_loop = glib::MainContext::new();
+        let first = main_loop.with_thread_default(|| main_loop.block_on(requests));
+        assert_eq!(
+            first.unwrap(),
+            Vec::<Value>::new(),
+            "answers before the news"
+        );
     }
 
     #[test]

@@ -483,10 +483,16 @@ impl Server {
     /// The subscriber receives the complete state at once (this guard is released mutably),
     /// then the changes.
     pub fn subscribe(&self) -> async_channel::Receiver<crate::events::Event> {
-        let mut g = self.st();
-        let rx = g.events.subscribe();
-        g.mark_published_stale();
+        let (tx, rx) = async_channel::unbounded();
+        self.subscribe_with(tx);
         rx
+    }
+
+    /// The same, with a channel that somebody listens to already.
+    pub fn subscribe_with(&self, tx: async_channel::Sender<crate::events::Event>) {
+        let mut g = self.st();
+        g.events.subscribe_with(tx);
+        g.mark_published_stale();
     }
 
     pub fn dispatch(&self, line: &str) -> (Reply, After) {

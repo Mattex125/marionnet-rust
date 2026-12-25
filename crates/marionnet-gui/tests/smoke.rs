@@ -233,9 +233,12 @@ async fn leaving(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
         return Err(format!("documents after an exam: {papers:?}"));
     }
     closed_at_once(ui, file).await?;
-    let _ = ui.link.request("add hub h3").await;
+    let r = ui.link.request("add hub h3").await;
+    if r["ok"] != true {
+        return Err(format!("add: {r}"));
+    }
     until("h3 listed, not saved", || {
-        names(ui).len() == 3 && !ui.project().saved
+        names(ui).len() == 3 && ui.project().active && !ui.project().saved
     })
     .await
 }
