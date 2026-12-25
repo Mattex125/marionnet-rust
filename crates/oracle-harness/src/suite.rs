@@ -342,6 +342,8 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
     let copies = env2.copies.clone();
     env2.sessions = Arc::default();
     let sessions = env2.sessions.clone();
+    env2.fallen = Arc::default();
+    let fallen = env2.fallen.clone();
     let backend = cfg.backend.clone();
     let mode = cfg.mode;
     // a native case's goldens come from the port (contract.rs), and live apart
@@ -410,7 +412,12 @@ pub fn run_one(env: &Env, cfg: &RunConfig, case: &Case) -> Result_ {
         Some((r, skipped, g, mut notes, diverged)) => {
             notes.append(&mut copies.lock().unwrap_or_else(|p| p.into_inner()));
             res.goldens = g;
+            let fallen = fallen.lock().unwrap_or_else(|p| p.into_inner());
             match r {
+                Ok(()) if !fallen.is_empty() => {
+                    res.outcome = "FAIL".into();
+                    res.detail = fallen.join(", ");
+                }
                 Ok(()) if !diverged.is_empty() => {
                     res.outcome = "DIVERGED".into();
                     res.detail = diverged.join(", ");
