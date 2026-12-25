@@ -45,9 +45,10 @@ case ${1:-} in
     mkdir /played
     for t in "${tests[@]}"; do install -m 0755 "/tests/$t" "/played/$t"; done
     cd crates/marionnet-gui
+    # a screen for each: two `xvfb-run -a` at once may choose the same
     one() {
       local began=$SECONDS log=/played/$1.log
-      if xvfb-run -a -s "-screen 0 1280x1024x24" timeout 300 "/played/$1" >"$log" 2>&1 \
+      if xvfb-run -n "$2" -s "-screen 0 1280x1024x24" timeout 300 "/played/$1" >"$log" 2>&1 \
         && grep -qx "$1: ok" "$log"; then
         echo "ok    $1 ($((SECONDS - began)) s)"
       else
@@ -59,7 +60,8 @@ case ${1:-} in
       fi
     }
     export -f one
-    printf '%s\n' "${tests[@]}" | xargs -P 2 -I{} bash -c 'one {}' ;;
+    for i in "${!tests[@]}"; do echo "${tests[i]} $((101 + i))"; done \
+      | xargs -P 2 -L 1 bash -c 'one "$0" "$1"' ;;
   *)
     sed -n '2,10s/^# //p' "$0" >&2
     exit 2 ;;

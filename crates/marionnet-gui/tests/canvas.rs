@@ -295,6 +295,64 @@ async fn built_by_a_script(ui: Rc<Ui>, dir: PathBuf) -> R {
     Ok(())
 }
 
+/// Names that are words of Graphviz's language, and a label with its marks: these components
+/// too have their place in the drawing, and its source can be given to Graphviz.
+async fn words_of_graphviz(ui: Rc<Ui>, dir: PathBuf) -> R {
+    for line in [
+        format!("new {}", dir.join("words.mar").display()),
+        "add switch edge".into(),
+        "add switch node --label=R&D".into(),
+        "add hub graph".into(),
+        "connect c1 edge:port1 node:port1 --crossover".into(),
+        "connect c2 node:port2 graph:port1 --crossover".into(),
+    ] {
+        let r = ui.link.request(line.clone()).await;
+        if r["ok"] != true {
+            return Err(format!("{line}: {r}"));
+        }
+    }
+    let place = |name: &str| {
+        let places = ui.canvas.places();
+        let found = places.iter().find(|p| p.0 == name).map(|p| (p.1, p.2));
+        found.unwrap_or_default()
+    };
+    // (what Graphviz says nothing about is put in a row)
+    until("edge above node above graph", 10, || {
+        ui.components().len() == 3
+            && ui.all_placed()
+            && place("edge").1 < place("node").1
+            && place("node").1 < place("graph").1
+    })
+    .await?;
+    act(&ui, "win.arrange-with", Some("LR 0.5 true"));
+    until("edge, node and graph from left to right", 10, || {
+        place("edge").0 < place("node").0
+            && place("node").0 < place("graph").0
+            && place("edge").1 == place("graph").1
+    })
+    .await?;
+    let file = dir.join("words.dot");
+    act(&ui, "win.export-dot-at", Some(&file.display().to_string()));
+    until("the source of the drawing", 10, || {
+        std::fs::read(&file).is_ok_and(|t| t.ends_with(b"//END of digraph\n"))
+    })
+    .await?;
+    let out = std::process::Command::new("dot")
+        .arg("-Tsvg")
+        .arg(&file)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let (svg, said) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    if !out.status.success() || !said.is_empty() || !svg.contains("R&amp;D") {
+        return Err(format!("Graphviz and the exported source: {said:?}"));
+    }
+    ui.link.request("close --no-save").await;
+    until("closed", 10, || !ui.project().active).await
+}
+
 /// What is chosen is in sight: beside the border where the properties open, let go under the
 /// palette or beyond a border, moved by the keys, just added to a drawing without room. So is
 /// what a script adds, unless the user looks elsewhere. What is dragged is under the pointer.
@@ -744,7 +802,9 @@ fn main() {
         eprintln!("canvas: skipped (no display; run under xvfb-run)");
         return;
     }
-    if marionnet_core::dot::layout("digraph { a }").is_none() {
+    if marionnet_core::dot::layout("digraph { a }")
+        == Err(marionnet_core::dot::NoLayout::NotInstalled)
+    {
         eprintln!("canvas: skipped (Graphviz's dot is not installed)");
         return;
     }
@@ -775,6 +835,9 @@ fn main() {
             }
             if r.is_ok() {
                 r = built_by_a_script(ui.clone(), d.clone()).await;
+            }
+            if r.is_ok() {
+                r = words_of_graphviz(ui.clone(), d.clone()).await;
             }
             if r.is_ok() {
                 r = the_chosen_is_in_sight(&ui, &d).await;

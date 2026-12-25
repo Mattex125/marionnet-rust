@@ -772,7 +772,7 @@ impl Ui {
             let positions = gio::spawn_blocking(move || marionnet_core::dot::layout(&dot))
                 .await
                 .ok()
-                .flatten()
+                .and_then(Result::ok)
                 .unwrap_or_default();
             self.canvas.place(&positions, false);
             self.placing.set(false);
@@ -789,26 +789,31 @@ impl Ui {
             .link
             .with_state(move |st| {
                 marionnet_core::api::set_dot_options(st, &rankdir, nodesep, curved);
-                marionnet_core::dot::sketch(&st.net, "")
+                marionnet_core::dot::placement(&st.net)
             })
             .await;
         let Some(dot) = dot else { return };
         self.placing.set(true);
-        let positions = gio::spawn_blocking(move || marionnet_core::dot::layout(&dot))
-            .await
-            .ok()
-            .flatten();
+        let positions = gio::spawn_blocking(move || marionnet_core::dot::layout(&dot)).await;
         self.placing.set(false);
         match positions {
-            Some(p) => self.canvas.place(&p, true),
-            None => self.toast("Graphviz (dot) is needed to arrange the components"),
+            Ok(Ok(p)) => self.canvas.place(&p, true),
+            Ok(Err(e)) => self.toast(&e.to_string()),
+            Err(_) => {}
         }
     }
 
     /// Export the drawing: `png`, `svg`, or `dot` (the oracle's Graphviz source).
     pub async fn export(&self, path: &Path, format: &str) {
         let r = match format {
-            "dot" => std::fs::write(path, &self.scene.borrow().dot).map_err(|e| e.to_string()),
+            "dot" => {
+                let text = self
+                    .link
+                    .read_state(|st| marionnet_core::dot::export(&st.net))
+                    .await;
+                let Some(text) = text else { return };
+                std::fs::write(path, text).map_err(|e| e.to_string())
+            }
             f => crate::canvas::draw::export(
                 &self.canvas.model(),
                 &crate::canvas::draw::Palette::light(),
