@@ -2,9 +2,10 @@
 # ci/elsewhere.sh BACKEND LEVELS — (branch for trials) in a container where the package has just
 # been installed: the suite, with the programs of that distribution
 set -euo pipefail
+trap 'echo "::error title=elsewhere.sh::line $LINENO: $BASH_COMMAND"' ERR
 if command -v pacman >/dev/null; then
   pacman -S --noconfirm --needed jq dnsmasq xdotool xorg-xwininfo strace psmisc iputils socat ttf-dejavu cantarell-fonts >/dev/null 2>&1
-  pacman -Q bash tar vde2 xterm iproute2 iptables dnsmasq jq graphviz podman 2>/dev/null | tr '\n' ' '
+  pacman -Q bash tar vde2 xterm iproute2 iptables dnsmasq jq graphviz 2>&1 | tr '\n' ' ' || true
 else
   apt-get install -y -q --no-install-recommends jq dnsmasq-base xdotool x11-utils strace psmisc iputils-ping socat fonts-dejavu-core fonts-cantarell >/dev/null
   dpkg-query -W -f '${Package} ${Version} ' bash tar vde2 xterm iproute2 iptables dnsmasq-base jq graphviz

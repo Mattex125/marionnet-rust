@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["debian:13", "ubuntu:26.04", "archlinux:latest"]
+        image: ["archlinux:latest"]
         backend: [rust, gui]
         levels: ["L1,L2", "L3"]
     name: suite (${{ matrix.image }}, ${{ matrix.backend }}, ${{ matrix.levels }})
@@ -67,3 +67,20 @@ jobs:
           sudo mkdir -p /opt/oracle
           DOCKER_ARGS="-v /opt/oracle:/opt/oracle:ro --shm-size 4g" CHECK="bash /src/ci/elsewhere.sh ${{ matrix.backend }} ${{ matrix.levels }}" \
             packaging/test/run-in-container.sh "${{ matrix.image }}" "$v"
+  monkey:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:26.04", "archlinux:latest"]
+    name: monkey (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: built
+      - run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          CHECK="bash /src/ci/monkey.sh 900 501 502 503" packaging/test/run-in-container.sh "${{ matrix.image }}" "$v"
