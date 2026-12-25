@@ -82,7 +82,10 @@ the right border its own properties covered it, and a double click there never o
 On a Wayland desktop without GNOME's settings (Hyprland, Sway) some texts were a column one word
 wide. The window could die, on a busy computer, just after a menu closed under the pointer (a fault
 of GTK before 4.18). Ctrl+C in the terminal, while a project was being written for the first time,
-left nothing of it: what was asked before is now done before Marionnet ends.
+left nothing of it: what was asked before is now done before Marionnet ends. Nothing was arranged in
+the drawing with the Graphviz that Arch Linux has now (16), nor with any other when a component was
+called `edge` or `node`; and the drawing exported for Graphviz can be rendered again, with the kind of
+each component written in its place.
 
 **An independent test** went through the whole program before this release. What it found, some
 fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionnets open at once

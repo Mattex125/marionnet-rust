@@ -64,4 +64,4 @@ esac
 # Podman's own storage cannot be on Docker's
 # shellcheck disable=SC2086
 docker run --rm --privileged -v /home ${DOCKER_ARGS:-} -e VERSION="$version" -v "$here/dist:/dist:ro" -v "$here:/src:ro" "$image" \
-  bash -c "${MRN_CONTAINER_PRELUDE:-true} && $install && /src/packaging/test/check-installed.sh $version"
+  bash -c "${MRN_CONTAINER_PRELUDE:-true} && $install && ${CHECK:-/src/packaging/test/check-installed.sh $version}"
