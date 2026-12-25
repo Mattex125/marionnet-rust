@@ -221,6 +221,16 @@ pub fn run(args: Vec<String>) -> i32 {
     if let Some(Err(d)) = socket.map(serve::check_path) {
         return refused(d);
     }
+    // asked here, before anything is begun: GTK would say little of it, and end the program (the
+    // name is the class of the window, taken when the display is opened: the desktop entry has it)
+    glib::set_prgname(Some("marionnet"));
+    if gtk::init().is_err() {
+        eprintln!(
+            "marionnet: there is no screen to open the window on (from another computer, `ssh -X` \
+             lends its own). Without a window: marionnet --headless --control-socket=PATH"
+        );
+        return 1;
+    }
     // the order of the oracle: options, start-up probes, the socket, the session
     config::set_options(config::Options::from_args(&cli.args));
     serve::startup_probes();

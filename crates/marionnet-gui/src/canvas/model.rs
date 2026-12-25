@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Half the side of a component's icon box, in world units.
 pub const HALF: f64 = 30.0;
+/// How round its corners are.
+pub const CORNER: f64 = 9.0;
 /// The height under the box taken by the name (and the label).
 pub const TEXT_BELOW: f64 = 30.0;
 /// The distance between two components placed by Graphviz, at least.
@@ -191,12 +193,38 @@ pub fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     dist2(p, (a.0 + t * dx, a.1 + t * dy)).sqrt()
 }
 
+/// How far the border of a box is from a point in it (`from`, seen from its middle), going in a
+/// direction `(dx, dy)` of length 1.
+fn to_the_border(from: (f64, f64), (dx, dy): (f64, f64)) -> f64 {
+    let side = |p: f64, d: f64| {
+        if d == 0.0 {
+            f64::INFINITY
+        } else {
+            (HALF * d.signum() - p) / d
+        }
+    };
+    let far = side(from.0, dx).min(side(from.1, dy));
+    let (x, y) = (from.0 + far * dx, from.1 + far * dy);
+    let straight = HALF - CORNER;
+    if x.abs() <= straight || y.abs() <= straight {
+        return far;
+    }
+    // out through a corner: where the line meets its circle
+    let (cx, cy) = (
+        from.0 - straight * x.signum(),
+        from.1 - straight * y.signum(),
+    );
+    let along = cx * dx + cy * dy;
+    let within = CORNER * CORNER - cx * cx - cy * cy;
+    (along * along + within).max(0.0).sqrt() - along
+}
+
 /// The line a cable is drawn along, from its left end to its right one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Path {
     pub points: Vec<(f64, f64)>,
-    /// How much of it, at each end, the component covers.
-    covered: f64,
+    /// How much of it the components cover, at the left end and at the right one.
+    covered: (f64, f64),
 }
 
 impl Path {
@@ -215,7 +243,7 @@ impl Path {
         };
         Path {
             points: (0..=24).map(point).collect(),
-            covered: 0.0,
+            covered: (0.0, 0.0),
         }
     }
 
@@ -242,10 +270,30 @@ impl Path {
         to
     }
 
-    /// The point at a distance from the component at one end.
+    fn covered(&self, left: bool) -> f64 {
+        if left {
+            self.covered.0
+        } else {
+            self.covered.1
+        }
+    }
+
+    /// The point at a distance from the border of the component at one end.
     pub fn near(&self, left: bool, far: f64) -> (f64, f64) {
-        let far = self.covered + far;
+        let far = self.covered(left) + far;
         self.at(if left { far } else { self.length() - far })
+    }
+
+    /// From the border of the component at one end to the middle.
+    pub fn half(&self, left: bool) -> f64 {
+        self.length() / 2.0 - self.covered(left)
+    }
+
+    /// The direction in which the line leaves the component at one end, of length 1.
+    pub fn direction(&self, left: bool) -> (f64, f64) {
+        let (a, b) = (self.near(left, 0.0), self.near(left, 1.0));
+        let far = dist2(a, b).sqrt().max(1e-9);
+        ((b.0 - a.0) / far, (b.1 - a.1) / far)
     }
 
     /// The point in the middle, or `aside` of it along the line.
@@ -540,9 +588,13 @@ impl Model {
         // on the same side, whichever way each was connected
         let k = if c.left.0 == ends.0 { aside } else { -aside } / far;
         let (dx, dy) = ((a.1 - b.1) * k, (b.0 - a.0) * k);
+        let to = ((b.0 - a.0) / far, (b.1 - a.1) / far);
         Some(Path {
             points: vec![(a.0 + dx, a.1 + dy), (b.0 + dx, b.1 + dy)],
-            covered: HALF,
+            covered: (
+                to_the_border((dx, dy), to),
+                to_the_border((dx, dy), (-to.0, -to.1)),
+            ),
         })
     }
 
@@ -921,6 +973,40 @@ mod tests {
                 for (n, end) in [(&m.cables[i].left.0, 0), (&m.cables[i].right.0, 1)] {
                     let far = dist2(m.node(n).unwrap().pos, p.points[end]).sqrt();
                     assert!(far < HALF, "{far}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cable_is_measured_from_the_border_of_its_components_in_every_direction() {
+        // how far out of a box with round corners a point is
+        let out = |(x, y): (f64, f64)| {
+            let (x, y) = (x.abs() - HALF + CORNER, y.abs() - HALF + CORNER);
+            x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - CORNER
+        };
+        for (many, turn) in [1, 2, 8]
+            .into_iter()
+            .flat_map(|n| (0..72).map(move |t| (n, t)))
+        {
+            let mut s = scene(&["a", "b"]);
+            for i in 1..=many {
+                s.cables.push(cable(&format!("c{i}"), "a", "b"));
+            }
+            let mut m = Model::default();
+            m.apply(&s, true);
+            let angle = f64::from(turn) * std::f64::consts::PI / 36.0;
+            let b = (200.0 * angle.cos(), 200.0 * angle.sin());
+            m.nodes[1].pos = b;
+            m.nodes.iter_mut().for_each(|n| n.placed = true);
+            for path in m.cables.iter().filter_map(|c| m.cable_path(c)) {
+                for (left, at) in [(true, (0.0, 0.0)), (false, b)] {
+                    let far = |d: f64| {
+                        let p = path.near(left, d);
+                        out((p.0 - at.0, p.1 - at.1))
+                    };
+                    assert!(far(0.0).abs() < 1e-6, "{many}, {turn}: {}", far(0.0));
+                    assert!(far(-1.0) < 0.0 && far(9.0) > 0.0, "{many}, {turn}");
                 }
             }
         }
