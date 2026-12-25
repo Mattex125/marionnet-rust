@@ -1,0 +1,4 @@
+#!/bin/bash
+# tar — the real one, that takes $MRN_TAR_TAKES seconds more.
+sleep "${MRN_TAR_TAKES:-0}"
+exec "$MRN_SPY_REAL" "$@"

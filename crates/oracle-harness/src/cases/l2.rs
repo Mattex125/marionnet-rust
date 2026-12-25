@@ -2620,6 +2620,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(120),
         run: l2_50,
     },
+    Case {
+        id: "L2-51",
+        level: Level::L2,
+        title: "Ctrl+C in the terminal while a project is written for the first time: it is written",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l2_51,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3561,5 +3569,45 @@ fn l2_50(ctx: &mut Ctx) -> R {
             ensure!(ok, "{what}: {} in {said}", k.display());
         }
     }
+    Ok(())
+}
+
+// L2-51 — Ctrl+C in a terminal is said to every program that was started there, `tar` among them.
+// The project whose save was asked for before is saved all the same: there may be no other copy.
+fn l2_51(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    o.stubs.insert("tar".into(), stub("tar"));
+    o.extra_env.push(("MRN_TAR_TAKES".into(), "2".into()));
+    let mut s = ctx.launch(&o)?;
+    let file = new_project(&s, "first.mar")?;
+    play(&s, "add machine m1")?;
+    let _ = std::fs::remove_file(&file);
+    let mark = spy::read(&s.spy_log()).len();
+    let answer = std::thread::scope(|t| {
+        let save = t.spawn(|| s.ctl("save").map(|r| r.raw).unwrap_or_default());
+        let written = || {
+            spy::read(&s.spy_log())[mark..]
+                .iter()
+                .any(|c| c.tool == "tar")
+        };
+        wait_until(Duration::from_secs(10), written);
+        std::thread::sleep(Duration::from_millis(300));
+        unsafe { libc::killpg(s.pid as i32, libc::SIGINT) };
+        save.join().unwrap_or_default()
+    });
+    ensure!(answer.contains(r#""saved":true"#), "the save: {answer}");
+    let saved = read_mar(&file)?.listing();
+    ensure!(
+        saved.iter().any(|f| f.ends_with("states-forest.json")),
+        "{saved:?}"
+    );
+    if !matches!(ctx.backend, Backend::Gui(_)) {
+        let ended = wait_until(Duration::from_secs(30), || !s.is_alive());
+        ensure!(ended, "it did not end");
+    }
+    s.quit();
     Ok(())
 }

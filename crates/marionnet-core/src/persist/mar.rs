@@ -14,6 +14,7 @@ use super::marshal;
 use super::{counters, fail, treeview, xforest, Error, Result};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -327,10 +328,12 @@ impl Documents {
     }
 }
 
-/// `tar`, and what it complains of when it fails.
+/// `tar`, and what it complains of when it fails. A Ctrl+C in the terminal is for Marionnet, which
+/// ends when the project is written, and not for `tar`: the file would be left half done.
 fn tar(args: &[String]) -> std::result::Result<(), String> {
     let st = Command::new("tar")
         .args(args)
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

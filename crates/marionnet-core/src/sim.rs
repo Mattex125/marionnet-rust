@@ -1045,6 +1045,8 @@ mod tests {
 
     #[test]
     fn nobody_waits_for_a_process_that_has_ended() {
+        // (started in the background by a script, this test is deaf to SIGINT, and what it starts)
+        unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
         let (deaths, dead) = channel();
         let sp = Spawner::new(deaths).unwrap();
         let ended_in = |program: &str, args: &[&str], after: u64| {
