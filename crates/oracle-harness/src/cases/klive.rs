@@ -815,6 +815,8 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     let m_boot = probe_all(&w, &m, false)?;
     let (m_conv, m_time) = converge(&w, &m, quiet_for(&k_boot))?;
     let m_reach = reachability(&w, &m, &addresses(&k_conv))?;
+    // (a process that died, say, is the reason of what differs)
+    let told = s.ok("notifications")?.json["notifications"].clone();
     let _ = s.ctl("poweroff-all");
 
     let mut problems = differences("after boot", &k_boot, &m_boot);
@@ -884,8 +886,9 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
             choices.len()
         ));
     }
-    // what the guest's routing daemons decide may differ where declared (divergences.toml)
-    for obs in ["converged", "reachability"] {
+    // what the guest's routing daemons decide may differ where declared (divergences.toml); the
+    // pings first: they are fewer, and say where nothing goes through
+    for obs in ["reachability", "converged"] {
         let here: Vec<String> = behaviour
             .iter()
             .filter(|(o, _)| *o == obs)
@@ -926,8 +929,14 @@ fn run_lab(ctx: &mut Ctx, src: &Source) -> R {
     ));
     let _ = std::fs::remove_dir_all(&base);
     if !problems.is_empty() {
+        let bodies = told.as_array().into_iter().flatten();
+        let bodies: Vec<&str> = bodies.filter_map(|n| n["body"].as_str()).collect();
+        let said = match bodies.is_empty() {
+            true => String::new(),
+            false => format!(", and Marionnet said {bodies:?}"),
+        };
         return fail(format!(
-            "{} differences:\n{}",
+            "{} differences{said}:\n{}",
             problems.len(),
             problems
                 .iter()
