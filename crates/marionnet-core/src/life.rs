@@ -196,7 +196,7 @@ fn start_once(sh: &Shared, id: u64) -> bool {
         Err(NotStarted::Disk(..)) => {}
         Err(NotStarted::Kernel(e)) => {
             let what = format!("could not be started ({e})");
-            say_that_it_ended(&mut st, &name, &kernel, &what);
+            say_that_it_ended(&mut st, &name, &kernel, &what, None);
             destroy_node(&mut st, &name)
         }
     }
@@ -613,22 +613,25 @@ fn spawn_node_processes(st: &mut State, name: &str) {
         let active_before = sim::Mgmt::connect(&m, None)
             .and_then(|mut c| c.count_active_ports())
             .unwrap_or(0);
-        for (k, a) in internal_args.iter().enumerate() {
-            if let Ok(p) = sp.spawn(&wirefilter, a) {
-                internals.push(p);
-            }
-            let numports = active_before + k + 1;
+        for a in &internal_args {
+            let Ok(filter) = sp.spawn(&wirefilter, a) else {
+                continue;
+            };
+            // (one that ended has no port, nor takes any)
+            let before = internals.iter().filter(|p: &&Process| p.is_alive());
+            let numports = active_before + before.count() + 1;
             if let Ok(mut c) = sim::Mgmt::connect(&m, None) {
                 let t0 = std::time::Instant::now();
-                while c
-                    .count_active_ports()
-                    .map(|k| k < numports)
-                    .unwrap_or(false)
+                while filter.is_alive()
+                    && c.count_active_ports()
+                        .map(|k| k < numports)
+                        .unwrap_or(false)
                     && t0.elapsed().as_secs() < 30
                 {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                 }
             }
+            internals.push(filter);
         }
         match rc_content {
             None => sim::write_rc_journal_without_rc(&journal, name),
@@ -1016,14 +1019,14 @@ pub fn on_death(st: &mut State, pid: u32) {
         let (cable, dead) = (cable.clone(), p.clone());
         return cable_died(st, &cable, dead);
     }
-    let Some((name, process)) = owner_of(st, pid) else {
+    let Some((name, dead)) = owner_of(st, pid) else {
         return;
     };
     if takes_its_time(st, &name) {
         // (a task: nobody waits for it meanwhile, and no other touches the component)
         return enqueue(st, Box::new(move |sh: &Shared| left_without(sh, pid)));
     }
-    say_that_it_ended(st, &name, &process, "died unexpectedly");
+    say_that_it_died(st, &name, &dead);
     // (what this computer lent to a guest is given back by a task: `sudo` may take its time)
     let device = st.sim.as_mut().and_then(|s| s.nodes.get_mut(&name));
     if let Some(mut guest) = device.and_then(|d| d.uml.take()) {
@@ -1032,9 +1035,8 @@ pub fn on_death(st: &mut State, pid: u32) {
     destroy_node(st, &name);
 }
 
-/// The component that `pid`, which ended, was a process of, and how that was called. (Another may
-/// have its number by now.)
-fn owner_of(st: &State, pid: u32) -> Option<(String, String)> {
+/// The component that `pid`, which ended, was a process of. (Another may have its number by now.)
+fn owner_of(st: &State, pid: u32) -> Option<(String, Process)> {
     st.sim.as_ref()?.nodes.iter().find_map(|(name, d)| {
         d.hublets
             .iter()
@@ -1043,10 +1045,7 @@ fn owner_of(st: &State, pid: u32) -> Option<(String, String)> {
             .chain(d.internals.iter())
             .chain(d.accessories.iter())
             .find(|p| p.pid == pid && !p.is_alive())
-            .map(|p| {
-                let process = format!("{} with pid {pid}", file_name_of(&p.program));
-                (name.clone(), process)
-            })
+            .map(|p| (name.clone(), p.clone()))
     })
 }
 
@@ -1067,10 +1066,10 @@ fn left_without(sh: &Shared, pid: u32) {
     let name = {
         let mut st = lock(sh);
         // (none: it was stopped before this task came)
-        let Some((name, process)) = owner_of(&st, pid) else {
+        let Some((name, dead)) = owner_of(&st, pid) else {
             return;
         };
-        say_that_it_ended(&mut st, &name, &process, "died unexpectedly");
+        say_that_it_died(&mut st, &name, &dead);
         name
     };
     stop_unlocked(sh, &name, false, Duration::ZERO);
@@ -1138,8 +1137,26 @@ fn why_a_kernel_ends(st: &State, name: &str, kernel: &Path) -> Option<String> {
     }
 }
 
+fn say_that_it_died(st: &mut State, name: &str, dead: &Process) {
+    let program = file_name_of(&dead.program);
+    // (one that is not there ends as soon as it begins)
+    let missing = crate::doctor::which(&dead.program).is_none();
+    let reason = missing.then(|| {
+        let doctor = crate::doctor::command_name();
+        format!("{program} is not installed on this computer; {doctor} doctor says what to do")
+    });
+    let process = format!("{program} with pid {}", dead.pid);
+    say_that_it_ended(st, name, &process, "died unexpectedly", reason);
+}
+
 /// A process that `name` needs is not there any more: why, and that the component is stopped.
-fn say_that_it_ended(st: &mut State, name: &str, process: &str, what: &str) {
+fn say_that_it_ended(
+    st: &mut State,
+    name: &str,
+    process: &str,
+    what: &str,
+    reason: Option<String>,
+) {
     let node = st.net.node_index(name).map(|i| &st.net.nodes[i]);
     let (kind, id) = node.map_or((Kind::Switch, None), |n| (n.kind, Some(n.id)));
     if let Some(s) = st.sim.as_mut() {
@@ -1153,6 +1170,7 @@ fn say_that_it_ended(st: &mut State, name: &str, process: &str, what: &str) {
             let it_ended = !uml.container && process.starts_with(&kernel);
             it_ended.then(|| why_a_kernel_ends(st, name, &uml.kernel))?
         })
+        .or(reason)
         .map(|r| format!(" The reason: {r}."))
         .unwrap_or_default();
     let body = format!(
