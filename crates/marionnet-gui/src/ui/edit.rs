@@ -416,10 +416,7 @@ impl Ui {
         let pop = gtk::Popover::builder().child(&grid).build();
         pop.set_parent(&self.canvas.area);
         pop.set_pointing_to(Some(&gdk::Rectangle::new(at.0 as i32, at.1 as i32, 1, 1)));
-        pop.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
+        super::gone_when_closed(&pop);
         let ui = self.clone();
         let p2 = pop.clone();
         go.connect_clicked(move |_| {

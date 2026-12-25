@@ -33,10 +33,7 @@ pub(super) fn popup_menu(over: &gtk::Widget, menu: &gio::Menu, at: (f64, f64)) {
     pop.set_parent(over);
     pop.set_has_arrow(false);
     pop.set_pointing_to(Some(&gdk::Rectangle::new(at.0 as i32, at.1 as i32, 1, 1)));
-    pop.connect_closed(|p| {
-        let p = p.clone();
-        glib::idle_add_local_once(move || p.unparent());
-    });
+    super::gone_when_closed(pop.upcast_ref());
     // (a menu gets the lines between its parts in a moment of rest: measured before, it would be
     // too short for its last entry)
     glib::idle_add_local_once(move || pop.popup());

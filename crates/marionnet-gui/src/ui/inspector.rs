@@ -663,7 +663,7 @@ impl Inspector {
 
 /// Put `content` in a page, in the place of what is there.
 fn fill(page: &adw::Bin, content: &adw::PreferencesPage) {
-    super::take_focus_off(page.upcast_ref());
+    super::leave(page.upcast_ref());
     page.set_child(Some(content));
 }
 

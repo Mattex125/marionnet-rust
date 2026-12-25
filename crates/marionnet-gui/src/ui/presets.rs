@@ -94,7 +94,7 @@ impl Ui {
     /// The templates section of the dock, made again.
     pub fn show_templates(&self) {
         let b = &self.templates_box;
-        super::take_focus_off(b.upcast_ref());
+        super::leave(b.upcast_ref());
         while let Some(c) = b.first_child() {
             b.remove(&c);
         }

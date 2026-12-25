@@ -79,7 +79,8 @@ up, and says so. In the drawing the light of a port, and its name, could end up 
 under what is written there: now they are always in sight. So is the component you choose: beside
 the right border its own properties covered it, and a double click there never opened its terminal.
 On a Wayland desktop without GNOME's settings (Hyprland, Sway) some texts were a column one word
-wide.
+wide. The window could die, on a busy computer, just after a menu closed under the pointer (a fault
+of GTK before 4.18).
 
 **An independent test** went through the whole program before this release. What it found, some
 fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionnets open at once

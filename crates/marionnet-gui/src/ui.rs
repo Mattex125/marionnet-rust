@@ -304,15 +304,32 @@ fn canvas_toolbar() -> gtk::Box {
     bar
 }
 
-/// Take the keyboard's focus off what `w` holds, before that goes away: GTK (4.14) goes on
-/// giving the keys to what is no longer in the window, until the next frame, and if the window
-/// becomes the active one before that, the program dies.
-fn take_focus_off(w: &gtk::Widget) {
+/// Take the keyboard's focus and the pointer off `w` and what it holds, before that goes away.
+/// GTK (4.14) goes on giving the keys to what is no longer in the window, until the next frame,
+/// and if the window becomes the active one before that, the program dies. It dies too (before
+/// 4.18) when the window is laid out with the pointer on a menu that is gone: the pointer comes
+/// back on a menu that has just been closed, with what the screen had said of it before.
+fn leave(w: &gtk::Widget) {
     if let Some(root) = w.root() {
         if root.focus().is_some_and(|f| f.is_ancestor(w)) {
             root.set_focus(None::<&gtk::Widget>);
         }
     }
+    // (GTK looks again for what is under the pointer)
+    let sensitive = w.get_sensitive();
+    w.set_sensitive(!sensitive);
+    w.set_sensitive(sensitive);
+}
+
+/// Take a menu away, once it has been closed.
+fn gone_when_closed(menu: &gtk::Popover) {
+    menu.connect_closed(|menu| {
+        let menu = menu.clone();
+        glib::idle_add_local_once(move || {
+            leave(menu.upcast_ref());
+            menu.unparent();
+        });
+    });
 }
 
 fn exam_banner(delete_allowed: bool) -> &'static str {

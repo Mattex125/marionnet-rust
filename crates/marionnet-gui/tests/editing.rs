@@ -9,14 +9,14 @@
 //! is reported as skipped.
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gdk, glib};
 use marionnet_core::control::Server;
 use marionnet_core::inventory::Inventory;
 use marionnet_core::project::State;
 use marionnet_gui::link::CoreLink;
 use marionnet_gui::ui::Ui;
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -305,16 +305,7 @@ async fn gio_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
 async fn first_entry(ui: &Ui) -> Result<(String, String, String), String> {
     ui.canvas.keyboard_menu();
     let area = &ui.canvas.area;
-    let menu = || {
-        let mut c = area.first_child();
-        while let Some(w) = c {
-            c = w.next_sibling();
-            if let Ok(p) = w.downcast::<gtk::PopoverMenu>() {
-                return Some(p);
-            }
-        }
-        None
-    };
+    let menu = || menu_of(area);
     until("the menu", || menu().is_some_and(|m| m.is_visible())).await?;
     let pop = menu().ok_or("no menu")?;
     let model = pop.menu_model().ok_or("an empty menu")?;
@@ -347,6 +338,99 @@ async fn unplugging(ui: Rc<Ui>) -> R {
         .await?;
     }
     Ok(())
+}
+
+/// The pointer was on a menu that has been closed, and the screen says so late: GTK believes it.
+/// When the menu goes away the pointer must not be there: before GTK 4.18, the program died as
+/// soon as the window had something new to show.
+async fn the_pointer_on_a_closed_menu(ui: Rc<Ui>) -> R {
+    let area = &ui.canvas.area;
+    let pointer = WidgetExt::display(area)
+        .default_seat()
+        .and_then(|s| s.pointer());
+    let Some((Some(_), x, y)) = pointer.map(|p| p.surface_at_position()) else {
+        eprintln!("editing: no pointer over the window: a closed menu is not tried");
+        return Ok(());
+    };
+    // the menu of a component, which opens under the pointer
+    let (dx, dy) = ui.window.surface_transform();
+    let here = gtk::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+    let here = ui.window.compute_point(area, &here).ok_or("no drawing")?;
+    let m = ui.canvas.model();
+    let n = m.nodes.first().ok_or("no component")?;
+    ui.canvas.select(&[n.name.as_str()]);
+    let at = m.to_screen(n.pos);
+    let (right, down) = (f64::from(here.x()) - at.0, f64::from(here.y()) - at.1);
+    ui.canvas.pan_by(right, down - 30.0);
+    ui.canvas.keyboard_menu();
+    until("the menu", || menu_of(area).is_some_and(|m| m.is_mapped())).await?;
+    let menu = menu_of(area).ok_or("no menu")?;
+    let over = gtk::EventControllerMotion::new();
+    over.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let event = Rc::new(RefCell::new(None));
+    let e = event.clone();
+    over.connect_motion(move |over, _, _| *e.borrow_mut() = over.current_event());
+    menu.add_controller(over.clone());
+    until("the pointer on the menu", || {
+        // (when it is laid out again, a menu asks where the pointer is)
+        menu.queue_allocate();
+        if let Some(clock) = menu.frame_clock() {
+            clock.request_phase(gdk::FrameClockPhase::FLUSH_EVENTS);
+        }
+        event.borrow().is_some()
+    })
+    .await?;
+    // the menu closes, and the screen says that the pointer is elsewhere; then the event comes
+    // again, before the menu goes away
+    let came = Rc::new(Cell::new(false));
+    let c = came.clone();
+    menu.connect_closed(move |menu| {
+        WidgetExt::display(menu).sync();
+        let c = c.clone();
+        over.connect_enter(move |_, _, _| c.set(true));
+        let (surface, event) = (menu.surface(), event.take());
+        glib::idle_add_local_full(glib::Priority::from(199), move || {
+            if let (Some(surface), Some(event)) = (&surface, &event) {
+                again(surface, event);
+            }
+            glib::ControlFlow::Break
+        });
+    });
+    let gone = Rc::new(Cell::new(false));
+    let (g, window) = (gone.clone(), ui.window.clone());
+    menu.connect_parent_notify(move |menu| {
+        if menu.parent().is_none() && !g.replace(true) {
+            eprintln!("editing: a closed menu is gone: the window is laid out again");
+            window.queue_allocate();
+            if let Some(s) = window.surface() {
+                s.emit_by_name::<()>("layout", &[&s.width(), &s.height()]);
+            }
+        }
+    });
+    menu.popdown();
+    until("the menu gone", || gone.get()).await?;
+    if !came.get() {
+        return Err("the closed menu did not hear of the pointer".into());
+    }
+    Ok(())
+}
+
+/// What the screen said of a surface, said again.
+fn again(surface: &gdk::Surface, event: &gdk::Event) {
+    let event: glib::Pointer = event.as_ptr().cast();
+    surface.emit_by_name::<bool>("event", &[&event]);
+}
+
+/// The menu open over the canvas.
+fn menu_of(area: &gtk::DrawingArea) -> Option<gtk::PopoverMenu> {
+    let mut c = area.first_child();
+    while let Some(w) = c {
+        c = w.next_sibling();
+        if let Ok(p) = w.downcast::<gtk::PopoverMenu>() {
+            return Some(p);
+        }
+    }
+    None
 }
 
 /// For every pair of kinds, the cable tool builds a cable the core finds correct.
@@ -457,7 +541,8 @@ fn main() {
                 let canvas = canvas_equals_verbs(ui.clone(), d.clone()).await?;
                 oracle_reads(ui.clone(), canvas).await?;
                 every_pair(ui.clone(), d).await?;
-                unplugging(ui.clone()).await
+                unplugging(ui.clone()).await?;
+                the_pointer_on_a_closed_menu(ui.clone()).await
             }
             .await;
             *out.borrow_mut() = Some(r);
