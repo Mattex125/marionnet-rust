@@ -206,5 +206,5 @@ jobs:
             echo "no tag: a rehearsal, nothing is published"
             exit 0
           fi
-          gh release create "v$VERSION" dist/* --title "marionnet-rs $VERSION" \
+          gh release create "v$VERSION" dist/* --title "Marionnet Rust $VERSION" \
             --notes-file packaging/release-notes.md --generate-notes

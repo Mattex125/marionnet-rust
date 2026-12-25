@@ -1,7 +1,7 @@
 # Maintainer: marionnet-rs contributors <marionnet-rs@users.noreply.github.com>
 # The binaries of a release (built on Ubuntu 24.04); only slirpvde is compiled (below).
 pkgname=marionnet-rs-bin
-pkgver=0.1.0
+pkgver=1.0.0
 pkgrel=1
 # vde2 2.3.3 (Arch's) no longer has slirpvde, the program of the world gateway: it is built
 # here from Debian's vde2 2.3.2 (sources and patches as Debian ships them) and installed in

@@ -356,7 +356,7 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
 }
 
 /// The working folder of a session that died at work on `file`, never saved. The mark in it is
-/// as version 0.3.0 writes it: a later one reads it too.
+/// as version 1.0.0 writes it: a later one reads it too.
 fn dead_session(tmp: &Path, file: &Path) -> PathBuf {
     let mut st = State::new(Arc::new(Inventory::default()));
     st.new_project(file).unwrap();

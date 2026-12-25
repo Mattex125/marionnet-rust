@@ -42,6 +42,7 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
 - [How it is used](#how-it-is-used)
 - [Kathará labs](#kathará-labs)
 - [When something does not work](#when-something-does-not-work)
+- [How it is tested](#how-it-is-tested)
 - [Repository layout](#repository-layout)
 - [Roadmap](#roadmap)
 - [Licence and credits](#licence-and-credits)
@@ -76,7 +77,7 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
   | Processor | The machines are |
   |---|---|
   | Intel, AMD (x86-64) | the original Marionnet's: User-Mode Linux kernels, with its Debian and Quagga systems |
-  | ARM (aarch64), from version 0.3.0: ARM laptops, Macs with Apple Silicon ([how](#on-a-mac)) | [containers](#machines-that-are-containers), run by Podman without any privilege, with Kathará's systems (Debian, FRRouting, Quagga) |
+  | ARM (aarch64), from version 1.0.0: ARM laptops, Macs with Apple Silicon ([how](#on-a-mac)) | [containers](#machines-that-are-containers), run by Podman without any privilege, with Kathará's systems (Debian, FRRouting, Quagga) |
 
 - **Linux, from 2024 on:**
 
@@ -470,6 +471,28 @@ fixes it on your distribution. The same report is in the window: main menu, **Sy
   `/usr/local`, a launcher in `~/.local/bin`) comes first in the `PATH`;
   `/usr/bin/marionnet doctor` names it and gives the command that renames it. See "If you
   already have the original Marionnet".
+
+## How it is tested
+
+It has to do what Marionnet and Kathará do, so its tests ask them. One suite gives the same
+commands to the original Marionnet and to this one, and compares the outcomes; it starts the same
+labs in Kathará and here, and compares every device.
+
+| Level | Cases | What is compared |
+|---|---|---|
+| L1 | 30 | the project files, in both directions, and every answer of the control socket |
+| L2 | 52 | the programs that run behind a network and how they are called, also when one of them fails |
+| L3 | 27 | networks of real machines: routing, VLANs, STP, NAT, IPv6, defects, snapshots, exams |
+| K1, K2 | 7 | the reader of Kathará labs and the import, on every official lab and on thousands of generated ones |
+| K3, K4 | 32 | labs started in Kathará and here: addresses, routes, files, daemons, pings |
+| C | 13 | the machines that are containers, on their own |
+
+GitHub plays it every night: all of it on PCs, and on ARM computers whatever has machines in it;
+L1, L2 and L3 once more in Debian 13, Ubuntu 26.04 and Arch, on what the package installs there. The
+window has tests of its own, with the GTK of each of these. A version is published only when all is
+green on exactly that version. What this program does differently from the original, and why, is
+listed in [COMPATIBILITY.md](COMPATIBILITY.md); how to run the suite yourself is in
+[DEVELOPMENT.md](DEVELOPMENT.md#running-the-suite).
 
 ## Repository layout
 

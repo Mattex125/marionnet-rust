@@ -1,4 +1,11 @@
-## What's new in 0.3
+## What's new in 1.0
+
+**Why 1.0.** What the original Marionnet does is here, on the same projects, with the same guests
+and for the same scripts, and Kathará's labs open beside them, on PCs and on ARM computers. What
+differs from the original is listed, one thing at a time, in
+[COMPATIBILITY.md](https://github.com/Mattex125/marionnet-rust/blob/main/COMPATIBILITY.md). From
+here on, a project or a script that works with 1.0 is meant to work with every later 1.x. This
+version follows 0.2.0: there was no 0.3.
 
 **ARM computers.** marionnet-rs now runs on Linux laptops with an ARM processor and, in a Linux
 virtual machine, on Macs with Apple Silicon

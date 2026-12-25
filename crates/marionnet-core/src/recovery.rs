@@ -17,7 +17,7 @@
 //!   (`State::keep_recoverable`), and with it a mark: which file it is of, and whether that
 //!   file has it all.
 //!
-//! A folder without a mark is one of the original, or of a Marionnet before 0.3.0. Nothing says
+//! A folder without a mark is one of the original, or of a Marionnet before 1.0.0. Nothing says
 //! whether it is in use: it is never touched, and made a project of only if the user names it.
 
 use crate::ocaml;
@@ -794,7 +794,7 @@ mod tests {
         assert!(!has_components(&dir, &root));
     }
 
-    /// A folder of the original, or of a Marionnet before 0.3.0, has no mark: it is made a
+    /// A folder of the original, or of a Marionnet before 1.0.0, has no mark: it is made a
     /// project of when the user names it, and stays.
     #[test]
     fn a_folder_without_a_mark_is_not_touched() {

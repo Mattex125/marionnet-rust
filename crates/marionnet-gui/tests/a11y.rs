@@ -223,6 +223,11 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
     let mut reachable = BTreeSet::new();
     tree_actions(ui.window.upcast_ref(), &mut reachable);
     // the context menus, as the Menu key opens them: a component, a cable, the background
+    let menu = || {
+        let children = std::iter::successors(ui.canvas.area.first_child(), |c| c.next_sibling());
+        let mut menus = children.filter_map(|c| c.downcast::<gtk::Popover>().ok());
+        menus.find(|m| m.is_mapped())
+    };
     for select in [Some("m1"), None, Some("")] {
         match select {
             Some("") => ui.canvas.select(&[]),
@@ -230,16 +235,13 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
             None => ui.canvas.select_cable(Some("c1")),
         }
         ui.canvas.keyboard_menu();
+        until("the menu", || menu().is_some()).await?;
         glib::timeout_future(Duration::from_millis(300)).await;
         tree_actions(ui.canvas.area.upcast_ref(), &mut reachable);
-        let mut c = ui.canvas.area.first_child();
-        while let Some(x) = c {
-            c = x.next_sibling();
-            if let Some(p) = x.downcast_ref::<gtk::Popover>() {
-                whole(p)?;
-                p.popdown();
-            }
-        }
+        let menu_open = menu().ok_or("the menu went away by itself")?;
+        whole(&menu_open)?;
+        menu_open.popdown();
+        until("the menu closed", || menu().is_none()).await?;
     }
     let mut missing = vec![];
     for (group, names) in [
