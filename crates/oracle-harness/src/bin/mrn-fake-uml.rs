@@ -14,6 +14,8 @@
 //  - has a session of its own, as a UML kernel.
 
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -131,6 +133,20 @@ fn serve_hostfs(hostfs: &Path, umid: &str) {
     }
 }
 
+/// The header of a disk made for this image (`struct cow_header_v3`, in arch/um/drivers).
+fn made_on(image: &Path) -> Option<Vec<u8>> {
+    let file = image.metadata().ok()?;
+    let mut header = b"OOOM\0\0\0\x03".to_vec();
+    header.extend((file.mtime() as u32).to_be_bytes());
+    header.extend(file.len().to_be_bytes());
+    for n in [512u32, 4096, 0] {
+        header.extend(n.to_be_bytes());
+    }
+    header.extend(image.as_os_str().as_bytes());
+    header.resize(32 + 4096, 0);
+    Some(header)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let argv0 = std::env::args().next().unwrap_or_default();
@@ -176,12 +192,25 @@ fn main() {
 
     // Like a real kernel, create the COW file of ubda= (`ubda=<cow>,<backing>`) if absent, so
     // that the history treeview has a state to copy (L2-08).
-    let cow = param(&args, "ubda")
-        .and_then(|u| u.split(',').next())
-        .map(|c| PathBuf::from(c.replace('\\', "")))
-        .filter(|c| !c.as_os_str().is_empty());
+    let mut disk = param(&args, "ubda").unwrap_or_default().split(',');
+    let mut next = || PathBuf::from(disk.next().unwrap_or_default().replace('\\', ""));
+    let (cow, image) = (Some(next()).filter(|c| !c.as_os_str().is_empty()), next());
+    // MRN_FAKE_UML_LOOKS=1: like a real kernel in this too, it makes a disk for the image that it
+    // is given, and refuses one that was made for another.
+    let looks = std::env::var_os("MRN_FAKE_UML_LOOKS").is_some();
     if let Some(c) = cow.as_ref().filter(|c| !c.exists()) {
-        let _ = std::fs::write(c, b"fake-uml COW\n");
+        let made = if looks { made_on(&image) } else { None };
+        let _ = std::fs::write(c, made.as_deref().unwrap_or(b"fake-uml COW\n"));
+    } else if let Some(c) = cow.as_ref().filter(|_| looks) {
+        let disk = std::fs::read(c).unwrap_or_default();
+        let named = disk.get(32..).unwrap_or_default();
+        let named = named.split(|b| *b == 0).next().unwrap_or_default();
+        let named = PathBuf::from(std::ffi::OsStr::from_bytes(named));
+        // (its first bytes: the date and the length of the image are among them)
+        let is_it = |image: &Path| made_on(image).is_some_and(|m| disk.starts_with(&m[..32]));
+        if !is_it(&image) && !is_it(&named) {
+            std::process::exit(1);
+        }
     }
     // MRN_FAKE_UML_BOOTS=2: a kernel that takes so many seconds to begin to answer.
     let boots = std::env::var("MRN_FAKE_UML_BOOTS").ok();

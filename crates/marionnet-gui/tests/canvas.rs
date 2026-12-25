@@ -18,7 +18,7 @@ use marionnet_core::project::State;
 use marionnet_gui::canvas::draw::{cable_labels, export_frame, Palette, Says};
 use marionnet_gui::canvas::model::{shared_area, Model, VNode, GRID, HALF};
 use marionnet_gui::link::CoreLink;
-use marionnet_gui::scene::SceneCable;
+use marionnet_gui::scene::{Scene, SceneCable};
 use marionnet_gui::ui::Ui;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -37,6 +37,18 @@ async fn until(what: &str, secs: u64, cond: impl Fn() -> bool) -> R {
         glib::timeout_future(Duration::from_millis(20)).await;
     }
     Err(format!("timed out waiting for: {what}"))
+}
+
+/// How long this thread has waited for a processor that other programs were using.
+fn kept_waiting() -> Duration {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    let waited = stat.split_whitespace().nth(1).and_then(|w| w.parse().ok());
+    Duration::from_nanos(waited.unwrap_or(0))
+}
+
+/// The time that has passed, but for what the others on a busy computer have taken of it.
+fn since((then, waited): (Instant, Duration)) -> Duration {
+    then.elapsed().saturating_sub(kept_waiting() - waited)
 }
 
 /// Wait for a condition on the core's state.
@@ -431,9 +443,29 @@ async fn the_chosen_is_in_sight(ui: &Ui, dir: &Path) -> R {
     seen("with its properties open", "S1")?;
     canvas.select(&[]);
     settled(false, wide).await?;
-    if !near(at("S1"), beside) {
-        return Err(format!("the view has not come back: {:?}", at("S1")));
+    let back = |how: &str| match near(at("S1"), beside) {
+        true => Ok(()),
+        false => Err(format!("the view has not come back{how}: {:?}", at("S1"))),
+    };
+    back("")?;
+    // the same on a slow computer, where its properties are ready before it is drawn
+    let scene = ui.link.read_state(Scene::of).await.ok_or("no scene")?;
+    let without = Scene {
+        nodes: vec![],
+        ..scene.clone()
+    };
+    canvas.set_scene(&without, false);
+    canvas.select_added("S1");
+    glib::timeout_future(Duration::from_millis(400)).await;
+    if size().0 < wide {
+        return Err("the properties of what is not drawn yet".into());
     }
+    canvas.set_scene(&scene, false);
+    settled(true, wide).await?;
+    seen("drawn late", "S1")?;
+    canvas.select(&[]);
+    settled(false, wide).await?;
+    back(" (drawn late)")?;
 
     // a script
     script("add hub H1").await?;
@@ -461,6 +493,13 @@ async fn the_chosen_is_in_sight(ui: &Ui, dir: &Path) -> R {
     if canvas.model().pan != pan {
         return Err("a script has moved the view of the user".into());
     }
+
+    // drawn before the answer that chooses it
+    canvas.pan_by(-3.0 * wide, 0.0);
+    canvas.select_added("S1");
+    seen("drawn early", "S1")?;
+    canvas.select(&[]);
+    settled(false, wide).await?;
 
     // the second click of two finds what the first one has found
     let put = |to: (f64, f64)| canvas.pan_by(to.0 - at("S1").0, to.1 - at("S1").1);
@@ -719,13 +758,12 @@ async fn big_project(ui: Rc<Ui>, dir: PathBuf) -> R {
     until("closed", 10, || !ui.project().active).await?;
 
     // the ticker: the longest time the main loop did not run it
-    let last = Rc::new(Cell::new(Instant::now()));
+    let last = Rc::new(Cell::new((Instant::now(), kept_waiting())));
     let worst = Rc::new(Cell::new(Duration::ZERO));
     let (l2, w2) = (last.clone(), worst.clone());
     let ticker = glib::timeout_add_local(Duration::from_millis(5), move || {
-        let now = Instant::now();
-        w2.set(w2.get().max(now - l2.get()));
-        l2.set(now);
+        w2.set(w2.get().max(since(l2.get())));
+        l2.set((Instant::now(), kept_waiting()));
         glib::ControlFlow::Continue
     });
     let t0 = Instant::now();
@@ -764,7 +802,7 @@ async fn big_project(ui: Rc<Ui>, dir: PathBuf) -> R {
     let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 1600, 1000)
         .map_err(|e| e.to_string())?;
     let cr = gtk::cairo::Context::new(&surface).map_err(|e| e.to_string())?;
-    let t1 = Instant::now();
+    let t1 = (Instant::now(), kept_waiting());
     marionnet_gui::canvas::draw::draw(
         &cr,
         &m,
@@ -776,7 +814,7 @@ async fn big_project(ui: Rc<Ui>, dir: PathBuf) -> R {
         1600.0,
         1000.0,
     );
-    let drawn_in = t1.elapsed();
+    let drawn_in = since(t1);
     eprintln!(
         "canvas: 200 components placed in {placed_in:?}; longest main-loop stall {:?}; one drawing {drawn_in:?}",
         worst.get()

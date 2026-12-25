@@ -1,4 +1,11 @@
-## What's new in 0.3
+## What's new in 1.0
+
+**Why 1.0.** What the original Marionnet does is here, on the same projects, with the same guests
+and for the same scripts, and Kathará's labs open beside them, on PCs and on ARM computers. What
+differs from the original is listed, one thing at a time, in
+[COMPATIBILITY.md](https://github.com/Mattex125/marionnet-rust/blob/main/COMPATIBILITY.md). From
+here on, a project or a script that works with 1.0 is meant to work with every later 1.x. This
+version follows 0.2.0: there was no 0.3.
 
 **ARM computers.** marionnet-rs now runs on Linux laptops with an ARM processor and, in a Linux
 virtual machine, on Macs with Apple Silicon
@@ -48,9 +55,12 @@ starts or stops.
 "saved", and its file was lost: now the file stays what it was, and the window says why. A
 machine that could not start (without Podman, or with a kernel that this computer refuses) stayed
 "on" for ever: now it goes off, and the notice says why (for the routers on Arch Linux, a C library
-that is not installed by itself). A notice showed its title only: a *Details* button opens the whole
-text, and what a project loses when it is opened, because an image is not installed, is said in a
-dialog, before you save it.
+that is not installed by itself). One whose console was to open in a terminal that is not installed
+stopped halfway through its boot, in the original too: it opens in an xterm, and you are told. A
+switch or a router that was to show its terminal, on a computer without xterm, went off as soon as
+it was on: it does without. When a program that the networks need is not installed, the notice names
+it. A notice showed its title only: a *Details* button opens the whole text, and what a project loses
+when it is opened, because an image is not installed, is said in a dialog, before you save it.
 
 **IPv6 everywhere.** Between machines, across routers (static routes, RIPng, OSPFv3), out to the
 Internet through a NAT bridge, and in Kathará's own IPv6 lab, with both kinds of machines. A Debian
@@ -69,6 +79,9 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
 - *Cables.* One can be unplugged while the network runs, and plugged in again, from its menu
   (*Disconnect*, *Reconnect*), as in the original: only a script could do it. A loss written `5%`,
   with the sign, or `0,5`, with a comma, is that loss: both counted for nothing.
+- *Hubs and switches.* On a busy computer one could start with two ports that never heard each
+  other, in the original too: VDE's switch mistakes one program for another when they plug in
+  together. Now they plug in one after the other.
 - *Machines.* *Restart Now*, after a change to a running machine's address, restarts it. One that
   does not want to shut down kept you waiting for more than a minute, in silence, also when you
   closed the project: now you are told, and *Power Off* ends it at once. When the kernel of one
@@ -93,18 +106,23 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
   column one word wide.
 - *Images.* Where an old Marionnet was installed, a new machine gets the newest kernel it can run
   on, no longer an old one that does not boot; and the kernels, images and variants you keep in
-  `~/.marionnet` are seen. `marionnet images` waited for ever for a site that does not answer: now
-  it gives up, and says so.
+  `~/.marionnet` are seen. Their folder can have any name: with a space in it (or an `à`) no
+  machine started. Nor did one ever again that you had started while its image was still being
+  installed, in the original too: now it waits for the whole of it, and you are told. The banner
+  about the images that are not installed goes away once they are. An image that was copied
+  without its date, which the kernels look at, is told to you with the command that puts it right,
+  as in the original. `marionnet images` waited for ever for a site that does not answer: now it
+  gives up, and says so.
 - Started by root, Marionnet says that it should not be, as the original does.
 
 **An independent test** went through the whole program before this release. What it found, some
 fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionnets open at once
-stopped each other's machines; a full temporary folder, or one with a long path, blocked
-everything; an image whose download was interrupted was taken for good; a name typed without
-`.mar` replaced a project without asking; two cables between the same components were drawn as one;
-a renamed cable lost its defects; the lock of an exam could be lifted by who sits it, and closing
-the window threw their work away (an exam is now always saved, without asking); a Kathará lab
-written on Windows, or with links among its files, did not start as in Kathará.
+stopped each other's machines; a full temporary folder, or one with a long path or a space in it,
+blocked everything; an image whose download was interrupted was taken for good; a name typed
+without `.mar` replaced a project without asking; two cables between the same components were drawn
+as one; a renamed cable lost its defects; the lock of an exam could be lifted by who sits it, and
+closing the window threw their work away (an exam is now always saved, without asking); a Kathará
+lab written on Windows, or with links among its files, did not start as in Kathará.
 
 **The projects of others.** A `.mar` file made on purpose could lead Marionnet to other files of
 the computer (by a link in it, or by the name of a document): it is not opened now. Nor does

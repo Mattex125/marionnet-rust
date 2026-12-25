@@ -78,8 +78,10 @@ MARIONNET_TMPDIR=/var/tmp
 ```
 
 It must be a folder on a disk of this computer, not on a USB stick: the networks need files there
-that the format of the sticks does not have. Marionnet says so, and uses another. A project
-itself can be on a stick: opened, saved, started from there.
+that the format of the sticks does not have. And its path must be short and plain, at most 48
+characters with no space, comma or quote among them (nor an `à`, in which the kernel of a machine
+sees a space). When the folder will not do Marionnet says why, and uses another. A project itself
+can be on a stick, in a folder with any name: opened, saved, started from there.
 
 ## Drawing the network
 
@@ -122,6 +124,18 @@ change something by hand.
 - **Double-click** a running router (or select it and press `Enter`) to open a Quagga terminal, a
   switch its VDE terminal, a machine that is a [container](#machines-that-are-containers) its
   console, if you closed it. The console of the other machines stays open as long as they run.
+
+Each machine opens its console in an xterm. You can have your own terminal instead, with a line in
+the file `~/.marionnet/marionnet.conf`, as in the original Marionnet:
+
+```bash
+MARIONNET_TERMINAL=gnome-terminal,-t,--
+```
+
+It is the name of the program, then its option for the title of the window and the one for what to
+run in it. The others that were tried: `konsole,-T,-e`, `xfce4-terminal,-T,-x`, `kitty,-T,-e`,
+`alacritty,-T,-e` and `rxvt,-title,-e`. If the program is not installed, an xterm opens, and
+Marionnet says so. The terminals of the routers and of the switches are always xterms.
 
 ### Graphical programs of the machines
 

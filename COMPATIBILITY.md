@@ -16,7 +16,7 @@ difference is declared, so none happens by accident.
 | Control channel | The same 44 verbs with the same replies and error texts, so that scripts and course labs written for the original work unchanged. New verbs (so far `import-kathara`) are added without changing the others: where a reply lists every verb (`help`, an unknown command), the original's part of the list is compared, byte for byte | L1-01 … L1-22, L1-24 … L1-30 |
 | Labs | The guests see the same network: reachability, routing, VLANs, STP, NAT, cable defects give the same results, with IPv6 as with IPv4 (alone too: across routers, with RIPng and OSPFv3, and out through a NAT bridge). Their graphical programs are on the user's screen | L3-01 … L3-27 |
 | Privileged helpers | The original helper scripts (carried unmodified in `host/`) are called with the arguments they accept | L2-14, L2-15, L2-21 |
-| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original (before it runs on containers), and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-03, K3-01 … K3-18, K4-01 … K4-14 |
+| Kathará labs | A lab is read exactly as Kathará 3.9.0 reads it (devices, interfaces, options, collision domains, boot order, warnings, or the same error). The import refuses what Kathará refuses and what no Marionnet guest can run; otherwise every device becomes a machine, every interface lands on the segment of its collision domain, and the report names everything not translated. The imported project opens identically in the original (before it runs on containers), and once started its devices are in the state Kathará's are in; what their routing daemons then decide (routes, reachability) is compared too, and may differ only where declared below | K1-01 … K1-03, K2-01 … K2-04, K3-01 … K3-18, K4-01 … K4-14 |
 
 A difference in one of these cases fails the CI, and it cannot be declared away: the suite
 refuses a declared divergence on a contract case, but for single observations named one by one in
@@ -48,8 +48,14 @@ corner case of the original is reproduced. There the port may improve on the ori
   given it a network that is none, refuses every right one; a cable that loses its defects when it
   is renamed; a guest whose clock stays at UTC where the computer has its time zone in
   `/etc/localtime` only, as on the newest distributions; a machine that ends as soon as it starts
-  where the folder of its memory (`/dev/shm`) is mounted `noexec`; a project whose file could not
-  be read, which still takes components, that can then be neither started nor saved;
+  where the folder of its memory (`/dev/shm`) is mounted `noexec`, one that stops halfway through
+  its boot where the terminal chosen for its console is not installed, and one that never starts
+  again once it was started on half an image, which was still being installed (its disk is made
+  for that half: here it does not start before the image is whole); a project whose file
+  could not be read, which still takes components, that can then be neither started nor saved; on
+  a busy computer, a hub or a switch with two ports that never hear each other (`vde_switch`
+  mistakes one program for another when several plug in at the same time, as the cables inside a
+  hub do in the original: here each one waits until the switch has done with the one before);
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
   was. What is not a file (a pipe, a device) is neither opened nor written. A project called
@@ -79,7 +85,9 @@ corner case of the original is reproduced. There the port may improve on the ori
   original on what there is of it, with a warning; here it does not start, and says why. When the
   kernel of a machine ends at once, the original says that it "died unexpectedly", and so does the
   port, with the reason where it is in the computer: a processor that it does not run on, a C
-  library that is not installed, a file that is not executable or was downloaded by halves. A NAT
+  library that is not installed, a file that is not executable. A disk that was made on an image
+  with another date, or another length, is refused by the kernel: the port does not start the
+  machine, and says how it can start. A NAT
   bridge asked for IPv6 on a computer that has none starts with IPv4 only in both, and the port
   says that too. An IPv6 address that the tables take and a guest does not (`2001:db8:1:10/64`,
   a `::` forgotten) leaves its card without one in both: the port says it, on the card and when

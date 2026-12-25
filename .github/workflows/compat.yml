@@ -17,7 +17,8 @@
 #    software and machines this project does not control (the original under load, Docker
 #    Hub, GitHub's runners and caches), so they do not block a push: a failure shows on the
 #    nightly run and is looked into; it blocks a release.
-#  - weekly: the contract cases against the original's latest commit (drift; never blocks).
+#  - weekly: the contract cases on the original's latest commit, when it is not the pinned one
+#    (drift: it warns, and is never red).
 name: compat
 
 on:
@@ -36,7 +37,7 @@ on:
     branches: [main]
   schedule:
     - cron: "17 2 * * *"      # nightly, the pinned original
-    - cron: "41 3 * * 0"      # weekly, the original's latest commit
+    - cron: "41 3 * * 0"      # weekly, the original's latest commit, when it has moved
   workflow_dispatch:
     inputs:
       levels:
@@ -78,6 +79,7 @@ jobs:
       oracle_commit: ${{ steps.p.outputs.oracle_commit }}
       drift: ${{ steps.p.outputs.drift }}
     steps:
+      - uses: actions/checkout@v7
       - id: p
         env:
           EVENT: ${{ github.event_name }}
@@ -85,6 +87,7 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
           INPUT_COMMIT: ${{ inputs.oracle_commit }}
         run: |
+          EVENT=schedule SCHEDULE="41 3 * * 0" # (trial: as on Sunday)
           heavy=false; drift=false; commit="$INPUT_COMMIT"
           # a run called by packages.yml carries the caller's event: the push of a tag
           case $EVENT in
@@ -92,8 +95,12 @@ jobs:
             push) [[ $REF == refs/tags/v* ]] && heavy=true ;;
           esac
           if [[ $EVENT == schedule && $SCHEDULE == "41 3 * * 0" ]]; then
-            drift=true
-            commit=$(git ls-remote https://git.launchpad.net/marionnet refs/heads/master | cut -f1)
+            if ! commit=$(bash ci/original-moved.sh); then
+              echo "::warning title=The original did not answer::its latest commit is not known, and nothing was compared"
+            elif [[ -z $commit ]]; then
+              echo "::notice title=The original has not moved::it is at the commit that every night is compared with"
+            fi
+            if [[ -n $commit ]]; then drift=true; else heavy=false; fi
           fi
           if [[ -n $commit && ! $commit =~ ^[0-9a-f]{7,40}$ ]]; then
             echo "::error::not a commit id: $commit"; exit 1
@@ -172,6 +179,8 @@ jobs:
   oracle:
     needs: plan
     if: needs.plan.outputs.heavy == 'true'
+    # (the original's latest commit may not even build with what builds the pinned one)
+    continue-on-error: ${{ needs.plan.outputs.drift == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     outputs:
@@ -229,6 +238,7 @@ jobs:
   contract:
     needs: [plan, build, oracle, images]
     if: needs.plan.outputs.heavy == 'true'
+    continue-on-error: ${{ needs.plan.outputs.drift == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:

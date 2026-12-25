@@ -426,7 +426,7 @@ pub fn system_check_dialog(parent: &impl IsA<gtk::Widget>) {
         };
         text.buffer().set_text(&format!(
             "{report}\nThe same report in a terminal: {m} doctor\n\
-             Guest images: {m} images fetch{everybody},\nthen restart Marionnet.\n"
+             Guest images: {m} images fetch{everybody}\n"
         ));
     });
 }

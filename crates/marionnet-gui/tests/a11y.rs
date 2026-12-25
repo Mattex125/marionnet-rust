@@ -129,17 +129,25 @@ async fn the_keyboard_and_the_dialogs(ui: &Rc<Ui>) -> R {
     let split = find(window, &|w| w.is::<adw::OverlaySplitView>());
     let split = split.and_downcast::<adw::OverlaySplitView>();
     let panel = split.and_then(|s| s.sidebar()).ok_or("no panel")?;
-    let mut stops = BTreeSet::new();
-    for _ in 0..100 {
-        ui.window.child_focus(gtk::DirectionType::TabForward);
-        let Some(f) = focus() else { continue };
-        if f == panel || f.is_ancestor(&panel) {
-            return Err(format!("Tab went to {f:?}, in the panel that is hidden"));
+    let round = || {
+        let mut stops = BTreeSet::new();
+        for _ in 0..100 {
+            ui.window.child_focus(gtk::DirectionType::TabForward);
+            let Some(f) = focus() else { continue };
+            if f == panel || f.is_ancestor(&panel) {
+                return Err(format!("Tab went to {f:?}, in the panel that is hidden"));
+            }
+            stops.insert(f.as_ptr() as usize);
         }
-        stops.insert(f.as_ptr() as usize);
-    }
-    if stops.len() < 10 {
-        return Err(format!("Tab stops at {} places only", stops.len()));
+        Ok(stops.len())
+    };
+    // (the buttons of a project that was just made are off for a moment)
+    let t0 = Instant::now();
+    while round()? < 10 {
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("Tab stops at {} places only", round()?));
+        }
+        glib::timeout_future(Duration::from_millis(50)).await;
     }
 
     let act =
@@ -215,6 +223,11 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
     let mut reachable = BTreeSet::new();
     tree_actions(ui.window.upcast_ref(), &mut reachable);
     // the context menus, as the Menu key opens them: a component, a cable, the background
+    let menu = || {
+        let children = std::iter::successors(ui.canvas.area.first_child(), |c| c.next_sibling());
+        let mut menus = children.filter_map(|c| c.downcast::<gtk::Popover>().ok());
+        menus.find(|m| m.is_mapped())
+    };
     for select in [Some("m1"), None, Some("")] {
         match select {
             Some("") => ui.canvas.select(&[]),
@@ -222,16 +235,13 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
             None => ui.canvas.select_cable(Some("c1")),
         }
         ui.canvas.keyboard_menu();
+        until("the menu", || menu().is_some()).await?;
         glib::timeout_future(Duration::from_millis(300)).await;
         tree_actions(ui.canvas.area.upcast_ref(), &mut reachable);
-        let mut c = ui.canvas.area.first_child();
-        while let Some(x) = c {
-            c = x.next_sibling();
-            if let Some(p) = x.downcast_ref::<gtk::Popover>() {
-                whole(p)?;
-                p.popdown();
-            }
-        }
+        let menu_open = menu().ok_or("the menu went away by itself")?;
+        whole(&menu_open)?;
+        menu_open.popdown();
+        until("the menu closed", || menu().is_none()).await?;
     }
     let mut missing = vec![];
     for (group, names) in [

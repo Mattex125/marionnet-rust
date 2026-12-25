@@ -13,7 +13,7 @@ use crate::ocaml::Rng;
 use crate::sim::{Process, Spawner};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -72,7 +72,45 @@ fn copy_disk(from: &Path, to: &Path) -> Result<(), NotStarted> {
         return Ok(());
     }
     let _ = std::fs::remove_file(to);
-    Err(NotStarted::Disk(to.to_path_buf(), said.trim().to_string()))
+    Err(NotStarted::NoRoom(said.trim().to_string()))
+}
+
+/// What a disk says of the image that it was made on.
+struct MadeOn {
+    image: PathBuf,
+    mtime: i64,
+    size: u64,
+}
+
+impl MadeOn {
+    /// `None`: `disk` is not one, or not of a kind that is known here.
+    fn read(disk: &Path) -> Option<MadeOn> {
+        // (version 3 of `struct cow_header`, which every kernel here writes)
+        let mut head = [0; 32 + 4096];
+        let file = std::fs::File::open(disk).ok()?;
+        file.read_exact_at(&mut head, 0).ok()?;
+        let number = |at: usize, long: usize| {
+            let bytes = head[at..at + long].iter();
+            bytes.fold(0, |n, b| n << 8 | u64::from(*b))
+        };
+        let known =
+            head.starts_with(b"OOOM\0\0\0\x03") && (number(20, 4), number(28, 4)) == (512, 0);
+        let path = head[32..].split(|b| *b == 0).next().unwrap_or_default();
+        known.then(|| MadeOn {
+            image: PathBuf::from(std::ffi::OsStr::from_bytes(path)),
+            mtime: number(8, 4) as i64,
+            size: number(12, 8),
+        })
+    }
+
+    /// A kernel takes a disk on the image that it is given, or else on the one that the disk
+    /// names, when its date and its length are those of the image that it was made on.
+    fn is_taken_on(&self, image: &Path) -> bool {
+        [image, &self.image].into_iter().any(|file| {
+            let is_it = |m: std::fs::Metadata| m.len() == self.size && m.mtime() == self.mtime;
+            file.metadata().is_ok_and(is_it)
+        })
+    }
 }
 
 /// The bytes that this user can still write in a folder.
@@ -309,11 +347,6 @@ pub enum Console {
     Kernel { umid: String, pid: u32 },
 }
 
-fn split_terminal(spec: &str) -> Option<(String, String, String)> {
-    let v: Vec<&str> = spec.split(',').collect();
-    (v.len() == 3).then(|| (v[0].to_string(), v[1].to_string(), v[2].to_string()))
-}
-
 /// Write a script that the kernels run: in the project's folder, as the oracle, or where the
 /// kernels have theirs if nothing can be run from there (a /tmp mounted `noexec`). There other
 /// sessions may be reading it: it is put in place whole.
@@ -394,10 +427,13 @@ impl Uml {
         } else {
             g.console.clone()
         };
+        // A kernel waits for ever for a window that a script of ours cannot open: where there is
+        // no terminal it finds that out by itself, and goes on without a console.
         let terminal = crate::config::marionnet_terminal();
+        let window = terminal.clone().filter(|_| console == "xterm");
         let mut env: Vec<(String, String)> = vec![];
-        let recording = if o.terminal_log && console == "xterm" {
-            split_terminal(&terminal).and_then(|(binary, t, e)| {
+        let recording = if o.terminal_log {
+            window.clone().and_then(|[binary, t, e]| {
                 deposit(&g.working_dir, "marionnet-terminal-record", TERMINAL_RECORD).map(|r| {
                     env.push(("MARIONNET_TERMINAL_RECORD_BINARY".into(), binary));
                     env.push(("MARIONNET_TERMINAL_RECORD_EXEC_SWITCH".into(), e.clone()));
@@ -414,37 +450,34 @@ impl Uml {
         } else {
             None
         };
-        let wrapping = if console == "xterm" {
-            split_terminal(&terminal).and_then(|(binary, t, e)| {
-                deposit(&g.working_dir, "marionnet-uml-xterm", UML_XTERM).map(|w| {
-                    let next = recording
-                        .as_ref()
-                        .map(|(r, _, _)| r.display().to_string())
-                        .unwrap_or(binary);
-                    env.push((
-                        "MARIONNET_UML_PORT_HELPER".into(),
-                        crate::config::companion_binary_path("marionnet_uml_port_helper"),
-                    ));
-                    // the window's colours, for an xterm (not through the recorder)
-                    let colours = crate::config::xterm_colours();
-                    if recording.is_none()
-                        && next.rsplit('/').next() == Some("xterm")
-                        && !colours.is_empty()
-                    {
-                        env.push(("MARIONNET_UML_XTERM_ARGS".into(), colours.join(" ")));
-                    }
-                    env.push(("MARIONNET_UML_XTERM_NEXT".into(), next));
-                    (w, t, e)
-                })
+        let wrapping = window.and_then(|[binary, t, e]| {
+            deposit(&g.working_dir, "marionnet-uml-xterm", UML_XTERM).map(|w| {
+                let next = recording
+                    .as_ref()
+                    .map(|(r, _, _)| r.display().to_string())
+                    .unwrap_or(binary);
+                env.push((
+                    "MARIONNET_UML_PORT_HELPER".into(),
+                    crate::config::companion_binary_path("marionnet_uml_port_helper"),
+                ));
+                // the window's colours, for an xterm (not through the recorder)
+                let colours = crate::config::xterm_colours();
+                if recording.is_none()
+                    && next.rsplit('/').next() == Some("xterm")
+                    && !colours.is_empty()
+                {
+                    env.push(("MARIONNET_UML_XTERM_ARGS".into(), colours.join(" ")));
+                }
+                env.push(("MARIONNET_UML_XTERM_NEXT".into(), next));
+                (w, t, e)
             })
-        } else {
-            None
-        };
+        });
         let terminal_spec = match (&wrapping, &recording) {
             (Some((w, t, e)), _) => format!("{},{t},{e}", w.display()),
             (None, Some((r, t, e))) => format!("{},{t},{e}", r.display()),
-            (None, None) => terminal,
+            (None, None) => terminal.map_or("xterm,-T,-e".into(), |t| t.join(",")),
         };
+        let image = path_for_a_kernel(&g);
         let mut args: Vec<String> = g
             .ifaces
             .iter()
@@ -452,11 +485,7 @@ impl Uml {
             .enumerate()
             .map(|(i, (f, h))| format!("eth{i}=daemon,{},unix,{}/ctl", f.mac, h.display()))
             .collect();
-        args.push(format!(
-            "ubda={},{}",
-            g.cow_file.display(),
-            g.filesystem_file.display()
-        ));
+        args.push(format!("ubda={},{}", g.cow_file.display(), image.display()));
         if !g.container {
             args.push(format!("ubdb={}", swap.display()));
         }
@@ -573,9 +602,61 @@ impl Uml {
         }
     }
 
+    /// Why no kernel would start from what this guest has: its kernel or its image are being
+    /// installed, or its disk was made on another image. The kernel does not say it, and a disk
+    /// made now on half an image would be refused for ever.
+    fn refused(&self) -> Option<String> {
+        let image = &self.guest.filesystem_file;
+        let escape = |file: &Path| crate::host::markup_escape(&file.display().to_string());
+        for file in [&self.kernel, image] {
+            if let Some(left) = crate::inventory::cut_short(file) {
+                return Some(format!(
+                    "Of {} there is only {left}: it is being installed, or its download stopped \
+                     halfway ({} doctor says then how to download it again).",
+                    escape(file),
+                    crate::doctor::command_name(),
+                ));
+            }
+        }
+        let disk = self.cow_source.as_ref()?;
+        let made_on = MadeOn::read(disk).filter(|m| !m.is_taken_on(image))?;
+        let (what, instead) = if disk.parent() == self.cow_file.parent() {
+            (
+                "Its disk".to_string(),
+                "To do without that disk, start it from its first state (Snapshots, Start in \
+                 This State).",
+            )
+        } else {
+            let variant = escape(Path::new(disk.file_name().unwrap_or_default()));
+            (
+                format!("Its variant {variant}"),
+                "To do without it, choose another variant in its properties, or none.",
+            )
+        };
+        let there = image.metadata().ok()?.len();
+        let file = escape(image);
+        Some(if there == made_on.size {
+            let command = crate::doctor::date_command(image, made_on.mtime);
+            format!(
+                "{what} was made when {file} had another date, and User-Mode Linux refuses it now. \
+                 If it is still the same file, it starts once that date is given back to \
+                 it:\n\n<tt>{}</tt>\n\n{instead}",
+                crate::host::markup_escape(&command),
+            )
+        } else {
+            let sizes = crate::inventory::two_sizes(made_on.size, "long, and this one is", there);
+            format!(
+                "{what} was made on another {file}, {sizes}: User-Mode Linux refuses it. {instead}"
+            )
+        })
+    }
+
     /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel; before the
     /// last three, the tap and what the guest is told of it.
     pub fn spawn(&mut self, sp: &Spawner) -> Result<Process, NotStarted> {
+        if let Some(why) = Some(&*self).filter(|u| !u.container).and_then(Uml::refused) {
+            return Err(NotStarted::Refused(why));
+        }
         if let Some(from) = &self.cow_source {
             copy_disk(from, &self.cow_file)?;
         }
@@ -612,6 +693,10 @@ impl Uml {
         let mut env = self.env.clone();
         if let (false, Ok(Some(folder))) = (self.container, memory_folder()) {
             env.push(("TMPDIR".into(), folder.display().to_string()));
+        }
+        // (it plugs into them when it boots)
+        for hublet in &self.guest.hublet_sockets {
+            sp.wait_plugged(hublet);
         }
         let p = sp.spawn_full(
             &self.kernel.display().to_string(),
@@ -824,6 +909,21 @@ pub(crate) fn reopen(path: &Path) -> bool {
     mine
 }
 
+/// The image of a guest by a path that its kernel takes: its own or, if the images are in a folder
+/// with a space in its name, say, that of a link to it in the working folder.
+fn path_for_a_kernel(g: &Guest) -> PathBuf {
+    let image = &g.filesystem_file;
+    if crate::model::not_for_the_networks(image).is_none() {
+        return image.clone();
+    }
+    let link = g.working_dir.join(format!("{}-image", g.umid));
+    let _ = std::fs::remove_file(&link);
+    match std::os::unix::fs::symlink(image, &link) {
+        Ok(()) => link,
+        Err(_) => image.clone(),
+    }
+}
+
 /// Has this guest a card that its image would leave down, with an IPv6 address and no IPv4 one?
 /// The images with systemd, the newer ones, bring it up; a container's cards are configured from
 /// outside.
@@ -903,8 +1003,10 @@ fn write_boot_parameters(g: &Guest, ip42: &str, tap: &str) {
 
 /// Why a guest did not start.
 pub enum NotStarted {
-    /// The disk that it starts from could not be copied to this file: why.
-    Disk(PathBuf, String),
+    /// The disk that it starts from could not be copied: why.
+    NoRoom(String),
+    /// Its kernel would refuse its disk, or its image: why, and what to do.
+    Refused(String),
     /// Its kernel could not be run.
     Kernel(std::io::Error),
 }

@@ -169,8 +169,18 @@ fn start_once(sh: &Shared, id: u64) -> bool {
     // was said, and would happen again)
     let ended = st.sim.as_ref().is_some_and(|s| s.ended.contains(&id));
     let changed = !ended && st.net.nodes.iter().any(is_it);
-    if let Err(NotStarted::Disk(state, why)) = &spawned {
-        without_its_disk(&mut st, &name, state, why);
+    let no_disk = match &spawned {
+        Err(NotStarted::NoRoom(why)) => Some(format!(
+            "Its disk could not be copied for this start ({}). Nothing is lost: once there is room \
+             in {}, it starts from the state where it was left.",
+            crate::host::markup_escape(why),
+            st.net.temporary_folder(),
+        )),
+        Err(NotStarted::Refused(why)) => Some(why.clone()),
+        _ => None,
+    };
+    if let Some(why) = no_disk {
+        was_not_started(&mut st, &name, &uml.cow_file, &why);
         return changed;
     }
     if let Some(mut given_up) = crate::vm::finish_spawn(&mut st, &name, uml) {
@@ -193,10 +203,10 @@ fn start_once(sh: &Shared, id: u64) -> bool {
     match spawned {
         Ok(p) if !p.is_alive() => on_death(&mut st, p.pid),
         Ok(_) => crate::vm::tell_of_little_room(&mut st),
-        Err(NotStarted::Disk(..)) => {}
+        Err(NotStarted::NoRoom(_) | NotStarted::Refused(_)) => {}
         Err(NotStarted::Kernel(e)) => {
             let what = format!("could not be started ({e})");
-            say_that_it_ended(&mut st, &name, &kernel, &what);
+            say_that_it_ended(&mut st, &name, &kernel, &what, None);
             destroy_node(&mut st, &name)
         }
     }
@@ -251,9 +261,9 @@ fn bridge_down(sh: &Shared, name: &str, to: DevState) {
     }
 }
 
-/// The disk of a guest that was starting could not be copied to its new state: it does not
-/// start, and that state never was, so that the next start takes the same disk.
-fn without_its_disk(st: &mut State, name: &str, state: &Path, why: &str) {
+/// A guest that was starting has no disk that it can start from: it does not start, and its new
+/// state never was, so that the next start takes the same disk as this one.
+fn was_not_started(st: &mut State, name: &str, state: &Path, why: &str) {
     if let Some(file) = state.file_name() {
         st.net.history_forget(&file.to_string_lossy());
     }
@@ -262,14 +272,8 @@ fn without_its_disk(st: &mut State, name: &str, state: &Path, why: &str) {
         return;
     }
     destroy_node(st, name);
-    let body = format!(
-        "Its disk could not be copied for this start ({}). Nothing is lost: once there is room in \
-         {}, it starts from the state where it was left.",
-        crate::host::markup_escape(why),
-        st.net.temporary_folder(),
-    );
     let title = format!("\"{name}\" was not started");
-    st.notes.push("error", &title, &body, vec![]);
+    st.notes.push("error", &title, why, vec![]);
 }
 
 /// The task of `stop` / `poweroff`. A guest told to shut down is seen `on` for a while.
@@ -564,7 +568,8 @@ fn spawn_node_processes(st: &mut State, name: &str) {
             &hublet_sockets[0],
             &hublet_sockets[1],
         );
-        if let Ok(p) = sp.spawn(&wirefilter, &args) {
+        let ends = [&*hublet_sockets[0], &*hublet_sockets[1]];
+        if let Ok(p) = sp.spawn_plugged(&wirefilter, &args, &ends) {
             if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
                 d.internals = vec![p];
             }
@@ -584,74 +589,46 @@ fn spawn_node_processes(st: &mut State, name: &str) {
     sockets.extend(mgmt.clone());
     let program = format!("{}vde_switch", sim::vde_prefix());
     let main = sim::spawn_with_sockets(&sp, &program, &args, &sockets).ok();
-    // internal cables: main socket ↔ hublet i
+    // internal cables: main socket ↔ hublet i (one at a time, so that hublet i is port i+1 of the
+    // switch)
     let last_visible = if n.kind == Kind::WorldGateway {
         n.port_no as usize - 1
     } else {
         hn.saturating_sub(1)
     };
-    let internal_args: Vec<Vec<String>> = (0..hn)
-        .map(|k| {
-            let (inward, outward) = if k <= last_visible {
-                port_defects(&st.net.defects, name, k)
-            } else {
-                (Defects::default(), Defects::default())
-            };
-            sim::wirefilter_args(None, &outward, &inward, &socket, &hublet_sockets[k])
-        })
-        .collect();
     let mut internals = vec![];
+    for (k, hublet) in hublet_sockets.iter().enumerate() {
+        let (inward, outward) = if k <= last_visible {
+            port_defects(&st.net.defects, name, k)
+        } else {
+            (Defects::default(), Defects::default())
+        };
+        let args = sim::wirefilter_args(None, &outward, &inward, &socket, hublet);
+        internals.extend(sp.spawn_plugged(&wirefilter, &args, &[&socket, hublet]));
+    }
     let rc_content = match (&n.rc, n.kind) {
         (Some(rc), Kind::Switch) if rc.active => Some(rc.content.clone()),
         _ => None,
     };
     let terminal = n.kind == Kind::Switch && n.show_vde_terminal;
-    let journal = sim::rc_journal_path(&dir, name);
-    if switch_like && (terminal || rc_content.is_some()) {
-        // allocate the ports one by one, so that hublet i is port i+1 of the switch
-        let m = mgmt.clone().unwrap_or_default();
-        let active_before = sim::Mgmt::connect(&m, None)
-            .and_then(|mut c| c.count_active_ports())
-            .unwrap_or(0);
-        for (k, a) in internal_args.iter().enumerate() {
-            if let Ok(p) = sp.spawn(&wirefilter, a) {
-                internals.push(p);
-            }
-            let numports = active_before + k + 1;
-            if let Ok(mut c) = sim::Mgmt::connect(&m, None) {
-                let t0 = std::time::Instant::now();
-                while c
-                    .count_active_ports()
-                    .map(|k| k < numports)
-                    .unwrap_or(false)
-                    && t0.elapsed().as_secs() < 30
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-            }
-        }
-        match rc_content {
-            None => sim::write_rc_journal_without_rc(&journal, name),
-            Some(commands) => {
+    if switch_like {
+        let journal = sim::rc_journal_path(&dir, name);
+        match (rc_content, mgmt.clone()) {
+            (Some(commands), Some(m)) => {
+                // (its commands are about the ports)
+                sp.wait_plugged(&socket);
                 let name = name.to_string();
                 std::thread::spawn(move || {
                     sim::send_commands_and_journal(&m, &commands, &name, &journal)
                 });
             }
-        }
-    } else {
-        if switch_like {
-            sim::write_rc_journal_without_rc(&journal, name);
-        }
-        for a in &internal_args {
-            if let Ok(p) = sp.spawn(&wirefilter, a) {
-                internals.push(p);
-            }
+            _ => sim::write_rc_journal_without_rc(&journal, name),
         }
     }
     // accessories
     let mut accessories = vec![];
     if terminal {
+        crate::vm::tell_of_no_xterm(st);
         if let Some(m) = &mgmt {
             let args = vec![
                 "-T".to_string(),
@@ -659,10 +636,7 @@ fn spawn_node_processes(st: &mut State, name: &str) {
                 "-e".into(),
                 sim::unixterm_command(m),
             ];
-            if let Ok(p) = sp.spawn("xterm", &crate::config::xterm_args(args)) {
-                p.stop_monitoring();
-                accessories.push(p);
-            }
+            accessories.extend(sp.spawn_terminal(args));
         }
     }
     if n.kind == Kind::WorldGateway {
@@ -677,9 +651,8 @@ fn spawn_node_processes(st: &mut State, name: &str) {
         if n.dhcp_enabled {
             args.push("--dhcp".into());
         }
-        if let Ok(p) = sp.spawn(&sim::slirpvde_program(), &args) {
-            accessories.push(p);
-        }
+        let hublet = &*hublet_sockets[n.port_no as usize];
+        accessories.extend(sp.spawn_plugged(&sim::slirpvde_program(), &args, &[hublet]));
     }
     if let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
         d.main = main;
@@ -885,9 +858,9 @@ fn hublet_socket(st: &State, node: &str, port: &str) -> Option<(PathBuf, String,
 /// A port, as the leds know it: its component's id, and its index.
 type Led = (i64, i64);
 
-/// The command line of a cable's wirefilter, as the tables are now, and its two ports.
-/// `None`: its ends do not run.
-fn wirefilter_of(st: &State, name: &str) -> Option<(Vec<String>, [Led; 2])> {
+/// The command line of a cable's wirefilter, as the tables are now, the hublets it joins, and
+/// its two ports. `None`: its ends do not run.
+fn wirefilter_of(st: &State, name: &str) -> Option<(Vec<String>, [PathBuf; 2], [Led; 2])> {
     let cable = &st.net.cables[st.net.cable_index(name)?];
     let (ls, lb, lk) = hublet_socket(st, &cable.left.0, &cable.left.1)?;
     let (rs, rb, rk) = hublet_socket(st, &cable.right.0, &cable.right.1)?;
@@ -895,7 +868,7 @@ fn wirefilter_of(st: &State, name: &str) -> Option<(Vec<String>, [Led; 2])> {
     let (leftward, rightward) = cable_defects(&st.net.defects, name);
     let id = format!("({lb}{rb})");
     let args = sim::wirefilter_args(Some((&blinker, &id)), &rightward, &leftward, &ls, &rs);
-    Some((args, [lk, rk]))
+    Some((args, [ls, rs], [lk, rk]))
 }
 
 /// `startup_right_now` of a cable: only a correct cable runs.
@@ -907,10 +880,12 @@ pub fn startup_cable(st: &mut State, name: &str) {
     if !st.net.cable_is_correct(cable) || cable.state == DevState::On {
         return;
     }
-    let (Some((args, ports)), Some(sp)) = (wirefilter_of(st, name), spawner(st)) else {
+    let (Some((args, [left, right], ports)), Some(sp)) = (wirefilter_of(st, name), spawner(st))
+    else {
         return;
     };
-    if let Ok(p) = sp.spawn(&format!("{}wirefilter", sim::vde_prefix()), &args) {
+    let wirefilter = format!("{}wirefilter", sim::vde_prefix());
+    if let Ok(p) = sp.spawn_plugged(&wirefilter, &args, &[&left, &right]) {
         if let Some(s) = sim_of(st) {
             s.blinker.register(name, &ports);
             s.cables.insert(name.to_string(), p);
@@ -930,7 +905,7 @@ pub fn renew_cable(st: &mut State, name: &str) {
     }
     let running = st.sim.as_ref().and_then(|s| s.cables.get(name));
     let running = running.map(|p| p.args.clone());
-    if wirefilter_of(st, name).is_some_and(|(args, _)| Some(args) != running) {
+    if wirefilter_of(st, name).is_some_and(|(args, ..)| Some(args) != running) {
         disconnect_cable(st, name);
         connect_cable(st, name);
     }
@@ -1018,14 +993,14 @@ pub fn on_death(st: &mut State, pid: u32) {
         let (cable, dead) = (cable.clone(), p.clone());
         return cable_died(st, &cable, dead);
     }
-    let Some((name, process)) = owner_of(st, pid) else {
+    let Some((name, dead)) = owner_of(st, pid) else {
         return;
     };
     if takes_its_time(st, &name) {
         // (a task: nobody waits for it meanwhile, and no other touches the component)
         return enqueue(st, Box::new(move |sh: &Shared| left_without(sh, pid)));
     }
-    say_that_it_ended(st, &name, &process, "died unexpectedly");
+    say_that_it_died(st, &name, &dead);
     // (what this computer lent to a guest is given back by a task: `sudo` may take its time)
     let device = st.sim.as_mut().and_then(|s| s.nodes.get_mut(&name));
     if let Some(mut guest) = device.and_then(|d| d.uml.take()) {
@@ -1034,9 +1009,8 @@ pub fn on_death(st: &mut State, pid: u32) {
     destroy_node(st, &name);
 }
 
-/// The component that `pid`, which ended, was a process of, and how that was called. (Another may
-/// have its number by now.)
-fn owner_of(st: &State, pid: u32) -> Option<(String, String)> {
+/// The component that `pid`, which ended, was a process of. (Another may have its number by now.)
+fn owner_of(st: &State, pid: u32) -> Option<(String, Process)> {
     st.sim.as_ref()?.nodes.iter().find_map(|(name, d)| {
         d.hublets
             .iter()
@@ -1045,10 +1019,7 @@ fn owner_of(st: &State, pid: u32) -> Option<(String, String)> {
             .chain(d.internals.iter())
             .chain(d.accessories.iter())
             .find(|p| p.pid == pid && !p.is_alive())
-            .map(|p| {
-                let process = format!("{} with pid {pid}", file_name_of(&p.program));
-                (name.clone(), process)
-            })
+            .map(|p| (name.clone(), p.clone()))
     })
 }
 
@@ -1069,10 +1040,10 @@ fn left_without(sh: &Shared, pid: u32) {
     let name = {
         let mut st = lock(sh);
         // (none: it was stopped before this task came)
-        let Some((name, process)) = owner_of(&st, pid) else {
+        let Some((name, dead)) = owner_of(&st, pid) else {
             return;
         };
-        say_that_it_ended(&mut st, &name, &process, "died unexpectedly");
+        say_that_it_died(&mut st, &name, &dead);
         name
     };
     stop_unlocked(sh, &name, false, Duration::ZERO);
@@ -1119,29 +1090,31 @@ fn file_name_of(program: &str) -> String {
     program.rsplit('/').next().unwrap_or(program).to_string()
 }
 
-/// What of this computer can be the reason why the kernel of `name` ended.
-fn why_a_kernel_ends(st: &State, name: &str, kernel: &Path) -> Option<String> {
-    let node = &st.net.nodes[st.net.node_index(name)?];
-    let image = st
-        .net
-        .installations(node.kind)
-        .filesystem_realpath(&node.epithet);
-    let cut = std::iter::once(kernel.to_path_buf())
-        .chain(image)
-        .find_map(|f| crate::inventory::cut_short(&f).map(|left| (f, left)));
-    match cut {
-        Some((file, left)) => Some(format!(
-            "of {} there is only {left}, its download stopped halfway; {} doctor says how to \
-             download it again",
-            file.display(),
-            crate::doctor::command_name()
-        )),
-        None => crate::doctor::kernel_trouble(kernel).or_else(|| crate::uml::memory_folder().err()),
-    }
+/// What of this computer can be the reason why a kernel ended.
+fn why_a_kernel_ends(kernel: &Path) -> Option<String> {
+    crate::doctor::kernel_trouble(kernel).or_else(|| crate::uml::memory_folder().err())
+}
+
+fn say_that_it_died(st: &mut State, name: &str, dead: &Process) {
+    let program = file_name_of(&dead.program);
+    // (one that is not there ends as soon as it begins)
+    let missing = crate::doctor::which(&dead.program).is_none();
+    let reason = missing.then(|| {
+        let doctor = crate::doctor::command_name();
+        format!("{program} is not installed on this computer; {doctor} doctor says what to do")
+    });
+    let process = format!("{program} with pid {}", dead.pid);
+    say_that_it_ended(st, name, &process, "died unexpectedly", reason);
 }
 
 /// A process that `name` needs is not there any more: why, and that the component is stopped.
-fn say_that_it_ended(st: &mut State, name: &str, process: &str, what: &str) {
+fn say_that_it_ended(
+    st: &mut State,
+    name: &str,
+    process: &str,
+    what: &str,
+    reason: Option<String>,
+) {
     let node = st.net.node_index(name).map(|i| &st.net.nodes[i]);
     let (kind, id) = node.map_or((Kind::Switch, None), |n| (n.kind, Some(n.id)));
     if let Some(s) = st.sim.as_mut() {
@@ -1153,8 +1126,9 @@ fn say_that_it_ended(st: &mut State, name: &str, process: &str, what: &str) {
             let uml = st.sim.as_ref()?.nodes.get(name)?.uml.as_ref()?;
             let kernel = file_name_of(&uml.kernel.display().to_string());
             let it_ended = !uml.container && process.starts_with(&kernel);
-            it_ended.then(|| why_a_kernel_ends(st, name, &uml.kernel))?
+            it_ended.then(|| why_a_kernel_ends(&uml.kernel))?
         })
+        .or(reason)
         .map(|r| format!(" The reason: {r}."))
         .unwrap_or_default();
     let body = format!(

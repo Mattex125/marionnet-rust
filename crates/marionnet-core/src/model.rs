@@ -2035,6 +2035,18 @@ pub fn host_kernel_breaks_old_uml_stubs() -> bool {
 /// when that is not enough: `sim::reserve_socket_name`) and what VDE adds, as `/012.345`.
 const LONGEST_TEMPORARY_DIRECTORY: usize = 48;
 
+/// The first character of this path that the programs of the networks do not take in it. The path
+/// of a file ends, for a kernel, where there is a space (and one is the second byte of an `à`), a
+/// comma or a double quote; for VDE the others mean something else.
+pub fn not_for_the_networks(path: &Path) -> Option<char> {
+    let refused = |b: u8| b.is_ascii_control() || b == 0xa0 || b" ,:\"'\\[".contains(&b);
+    let of_it = |c: &char| c.encode_utf8(&mut [0; 4]).bytes().any(refused);
+    match path.to_str() {
+        Some(path) => path.chars().find(of_it),
+        None => Some(char::REPLACEMENT_CHARACTER),
+    }
+}
+
 /// Why a project cannot be unpacked in this folder, when it cannot.
 pub fn why_not_temporary(dir: &Path) -> Option<String> {
     use std::os::unix::ffi::OsStrExt;
@@ -2049,6 +2061,16 @@ pub fn why_not_temporary(dir: &Path) -> Option<String> {
         Some("its path does not begin with /".into())
     } else if !writable() {
         Some("it is not writable".into())
+    } else if let Some(c) = not_for_the_networks(dir) {
+        let what = match c {
+            ' ' => "a space".into(),
+            char::REPLACEMENT_CHARACTER => "something other than text".into(),
+            c if c.is_control() => "a control character".into(),
+            c => format!("\"{c}\""),
+        };
+        Some(format!(
+            "there is {what} in its path, which the virtual networks do not take"
+        ))
     } else if bytes.len() > LONGEST_TEMPORARY_DIRECTORY {
         Some(format!(
             "its path has {} characters, and the sockets of the virtual networks leave room for \
@@ -2125,6 +2147,44 @@ mod temporary_folders {
         if queues.is_dir() {
             let why = why_not_temporary(queues).unwrap_or_default();
             assert!(why.contains("sockets"), "{why}");
+        }
+    }
+
+    #[test]
+    fn nor_where_a_name_stops_a_kernel_or_a_switch() {
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let why = |name: &str| {
+            let folder = d.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            why_not_temporary(&folder)
+        };
+        for (name, what) in [
+            ("New folder", "a space"),
+            ("Universit\u{e0}", "\"\u{e0}\""),
+            ("a\u{a0}b", "\"\u{a0}\""),
+            ("a\tb", "a control character"),
+            ("a,b", "\",\""),
+            ("a:b", "\":\""),
+            ("a\"b", "\"\"\""),
+            ("a'b", "\"'\""),
+            ("a\\b", "\"\\\""),
+            ("a[b]", "\"[\""),
+        ] {
+            let said = why(name).unwrap_or_default();
+            let expected = format!("there is {what} in its path, ");
+            assert!(said.starts_with(&expected), "{name:?}: {said:?}");
+        }
+        // (each of these was tried with a network that runs)
+        for name in [
+            "perch\u{e9}",
+            "a$b`c",
+            "a&b;c",
+            "(1)",
+            "a]b{c}",
+            "<>|?*!#%=~@+^-_",
+            "\u{20ac}",
+        ] {
+            assert_eq!(why(name), None, "{name:?}");
         }
     }
 }

@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 const JOURNALS: [&str; 7] = [
     "rc_config",
@@ -714,17 +715,23 @@ impl Ui {
             // what is still being read is of before
             i.shown.set(i.asked.get());
         }
-        let hide = target.is_none();
         *i.target.borrow_mut() = target.clone();
-        if hide {
+        let Some(name) = target.clone() else {
             *i.loaded.borrow_mut() = None;
             self.split.set_show_sidebar(false);
             return;
-        }
+        };
         let ui = self.clone();
         glib::spawn_future_local(async move {
             if !ui.read_inspected().await {
                 return;
+            }
+            // What was just added is drawn first: the view goes aside for it, and comes back.
+            for _ in 0..250 {
+                if ui.split.shows_sidebar() || ui.canvas.draws(&name) {
+                    break;
+                }
+                glib::timeout_future(Duration::from_millis(20)).await;
             }
             // Where it opens a second click may be coming, or a component be on its way.
             let width = ui.split.max_sidebar_width();

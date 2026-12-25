@@ -207,8 +207,7 @@ impl Ui {
             .await
             .unwrap_or_else(|| (json!({"ok": false}), String::new(), vec![]));
         if self.report(&r) {
-            self.canvas.expect_rename(&node, &node, true);
-            self.canvas.select(&[node.as_str()]);
+            self.canvas.select_added(&node);
         }
         if !refused.is_empty() {
             let why = refused.join("; ");

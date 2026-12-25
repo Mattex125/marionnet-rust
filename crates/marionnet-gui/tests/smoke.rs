@@ -233,9 +233,12 @@ async fn leaving(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
         return Err(format!("documents after an exam: {papers:?}"));
     }
     closed_at_once(ui, file).await?;
-    let _ = ui.link.request("add hub h3").await;
+    let r = ui.link.request("add hub h3").await;
+    if r["ok"] != true {
+        return Err(format!("add: {r}"));
+    }
     until("h3 listed, not saved", || {
-        names(ui).len() == 3 && !ui.project().saved
+        names(ui).len() == 3 && ui.project().active && !ui.project().saved
     })
     .await
 }
@@ -356,7 +359,7 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
 }
 
 /// The working folder of a session that died at work on `file`, never saved. The mark in it is
-/// as version 0.3.0 writes it: a later one reads it too.
+/// as version 1.0.0 writes it: a later one reads it too.
 fn dead_session(tmp: &Path, file: &Path) -> PathBuf {
     let mut st = State::new(Arc::new(Inventory::default()));
     st.new_project(file).unwrap();
@@ -459,6 +462,24 @@ async fn words_of_the_empty_page(ui: &Ui) -> Result<(), String> {
         lines => Err(format!(
             "the words of the empty page are on {lines:?} lines"
         )),
+    }
+}
+
+/// The guest images are installed while the window is open: it does not go on saying that there
+/// are none, and a machine can be drawn at once.
+async fn images_installed_meanwhile(ui: &Ui, installed: &Path) -> Result<(), String> {
+    if !ui.says_no_images() {
+        return Err("no image is installed, and nothing says so".into());
+    }
+    for (folder, file) in [("filesystems", "machine-here"), ("kernels", "linux-here")] {
+        std::fs::create_dir_all(installed.join(folder)).unwrap();
+        std::fs::write(installed.join(folder).join(file), "").unwrap();
+    }
+    until("no banner any more", || !ui.says_no_images()).await?;
+    let r = ui.link.request("add machine m1").await;
+    match r["fields"]["distrib"].as_str() {
+        Some("here") => Ok(()),
+        _ => Err(format!("add machine, with the image just installed: {r}")),
     }
 }
 
@@ -631,6 +652,14 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
     }
     not_saved_and_why(&ui, &dir.join("no/such/folder/five.mar")).await?;
 
+    // (a computer whose images are in the usual places keeps them out of this test: the session
+    // was told that there are none)
+    if Inventory::discover().machine.filesystems.is_empty() {
+        images_installed_meanwhile(&ui, &installed(&dir)).await?;
+    } else {
+        eprintln!("smoke: there are images here: to install some was not tried");
+    }
+
     // the application's dialogs build and show
     let app = ui.window.application().ok_or("no application")?;
     for a in ["preferences", "about"] {
@@ -638,6 +667,11 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
     }
     glib::timeout_future(Duration::from_millis(200)).await;
     Ok(())
+}
+
+/// Where this test installs guest images.
+fn installed(dir: &Path) -> PathBuf {
+    dir.join("installed")
 }
 
 fn main() {
@@ -651,7 +685,11 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("mrn-gui-smoke-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::env::set_var("MARIONNET_TMPDIR", &dir);
-    let server = Arc::new(Server::new(State::new(Arc::new(Inventory::default()))).unwrap());
+    std::env::set_var("MARIONNET_PREFIX", installed(&dir));
+    let found = Inventory::discover();
+    let none = found.machine.filesystems.is_empty();
+    let inventory = if none { found } else { Inventory::default() };
+    let server = Arc::new(Server::new(State::new(Arc::new(inventory))).unwrap());
     let outcome: Rc<RefCell<Option<Result<(), String>>>> = Rc::default();
     let out = outcome.clone();
     let d = dir.clone();

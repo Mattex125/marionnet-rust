@@ -189,22 +189,29 @@ pub fn open_console(server: &crate::control::Server, name: &str) -> Result<Strin
         }
     };
     match plan {
-        Plan::Mconsole(guest) => guest
-            .ask("config con0=xterm", 5.0)
-            .map(|_| format!("the console of {name} is open"))
-            .map_err(|e| {
-                // (a User-Mode Linux kernel does not notice that its terminal was closed by
-                // force, and never opens another one, in the original too)
-                if e.to_string().contains("already open") {
-                    return format!("the console of {name} is open already");
-                }
-                format!("the console of {name} could not be opened: {e}")
-            }),
+        Plan::Mconsole(guest) => {
+            let container = matches!(guest, crate::uml::Console::Container(_));
+            if let Some(why) = crate::config::no_console(container) {
+                return Err(format!("the console of {name} does not open: {why}"));
+            }
+            guest
+                .ask("config con0=xterm", 5.0)
+                .map(|_| format!("the console of {name} is open"))
+                .map_err(|e| {
+                    // (a User-Mode Linux kernel does not notice that its terminal was closed by
+                    // force, and never opens another one, in the original too)
+                    if e.to_string().contains("already open") {
+                        return format!("the console of {name} is open already");
+                    }
+                    format!("the console of {name} could not be opened: {e}")
+                })
+        }
         Plan::Spawn(sp, args) => {
-            let p = sp
-                .spawn("xterm", &crate::config::xterm_args(args))
-                .map_err(|e| format!("xterm: {e}"))?;
-            p.stop_monitoring();
+            if let Some(why) = crate::config::no_xterm() {
+                return Err(format!("the terminal of {name} does not open: {why}"));
+            }
+            let terminal = sp.spawn_terminal(args);
+            let p = terminal.map_err(|e| format!("xterm: {e}"))?;
             let mut st = server.lock();
             match st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) {
                 Some(dev) => dev.accessories.push(p),

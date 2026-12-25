@@ -1,0 +1,210 @@
+# The packages: built once per processor (x86-64 and ARM, on Ubuntu 24.04, the oldest supported
+# Debian-family release), installed and checked in a fresh container of every supported
+# distribution (Arch has an image for x86-64 only), and, on a tag
+# v<version>, published as a GitHub release with the AUR recipes, once the whole compatibility
+# suite (compat.yml, called here: the real original, Kathará, real guests) is green on the
+# tagged commit. Without a tag the release job runs all the same, up to the publication, and
+# without that suite: the path a tag takes is checked at every push.
+name: packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      compat:
+        description: "also run the whole compatibility suite, as a release does (a rehearsal of the release's whole path; nothing is published without a tag)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cpu: x86_64, runner: ubuntu-24.04 }
+          - { cpu: aarch64, runner: ubuntu-24.04-arm }
+    name: build (${{ matrix.cpu }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: GTK 4, libadwaita, GtkSourceView, dpkg-dev
+        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev
+      - name: Version (Cargo.toml; a tag must say the same)
+        id: version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [[ $GITHUB_REF == refs/tags/v* && ${GITHUB_REF#refs/tags/v} != "$v" ]]; then
+            echo "the tag ${GITHUB_REF#refs/tags/} does not match the version $v of Cargo.toml" >&2
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: cargo build --release --locked -p marionnet-gui -p marionnet-core
+      - name: The .deb and the tarball
+        run: |
+          packaging/deb/build-deb.sh "${{ steps.version.outputs.version }}"
+          packaging/tarball.sh "${{ steps.version.outputs.version }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.cpu }}
+          path: dist/
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x86_64, aarch64]
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13"]
+        include:
+          - { cpu: x86_64, image: "archlinux:latest" }
+          - { cpu: x86_64, image: "archlinux-source" }
+    name: install (${{ matrix.image }}, ${{ matrix.cpu }})
+    runs-on: ${{ matrix.cpu == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-${{ matrix.cpu }}
+          path: dist/
+      - name: Install and check in ${{ matrix.image }}
+        run: packaging/test/run-in-container.sh "${{ matrix.image }}" "${{ needs.build.outputs.version }}"
+
+  # the one-line install of the README (install.sh, piped as from curl), run by a user with
+  # sudo on the release's files
+  installer:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: [x86_64, aarch64]
+        image: ["ubuntu:24.04", "ubuntu:26.04", "debian:13"]
+        include:
+          - { cpu: x86_64, image: "archlinux:latest" }
+          # too old (its GTK): the installer must refuse it in words
+          - { cpu: x86_64, image: "ubuntu:22.04" }
+    name: installer (${{ matrix.image }}, ${{ matrix.cpu }})
+    runs-on: ${{ matrix.cpu == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-${{ matrix.cpu }}
+          path: dist/
+      - name: install.sh in ${{ matrix.image }}
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD:/src:ro" "${{ matrix.image }}" \
+            bash /src/packaging/test/check-installer.sh "${{ needs.build.outputs.version }}"
+
+  # a release only of what passes the whole compatibility suite, on this very commit; when a
+  # job of it fails for a reason outside the code (a runner, a cache, a download), "Re-run
+  # failed jobs" on this run tries it again, and the release follows
+  compat:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.compat
+    uses: ./.github/workflows/compat.yml
+
+  release:
+    needs: [build, install, installer, compat]
+    # without a tag: the rehearsal, which waits for the suite only when it was asked for
+    if: >-
+      !cancelled()
+      && needs.build.result == 'success' && needs.install.result == 'success'
+      && needs.installer.result == 'success'
+      && (needs.compat.result == 'success'
+          || (needs.compat.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist/
+      - name: The AUR recipes, with their checksums and .SRCINFO
+        # pipefail: a failed download must not become the checksum of nothing
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            curl -fsSL --retry 3 --connect-timeout 30 --speed-time 60 -o source.tar.gz \
+              "https://github.com/$REPO/archive/refs/tags/v$VERSION.tar.gz"
+          else
+            # a rehearsal: the archive GitHub would serve for the tag, made here
+            git archive --format=tar.gz --prefix="marionnet-rust-$VERSION/" -o source.tar.gz HEAD
+          fi
+          [[ -s source.tar.gz ]] || { echo "the source archive of v$VERSION is empty" >&2; exit 1; }
+          src_sum=$(sha256sum source.tar.gz | cut -d' ' -f1)
+          mkdir -p aur
+          for p in marionnet-rs marionnet-rs-bin; do
+            mkdir -p "aur/$p"
+            sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=('SKIP'/sha256sums=('$src_sum'/" \
+              "packaging/arch/$p/PKGBUILD" > "aur/$p/PKGBUILD"
+            cp "packaging/arch/$p/marionnet-rs.install" "aur/$p/"
+          done
+          for cpu in x86_64 aarch64; do
+            sum=$(sha256sum "dist/marionnet-rs-$VERSION-$cpu-linux.tar.gz" | cut -d' ' -f1)
+            sed -i "s/^sha256sums_$cpu=('SKIP')/sha256sums_$cpu=('$sum')/" aur/marionnet-rs-bin/PKGBUILD
+          done
+          if grep -n "'SKIP'" aur/*/PKGBUILD; then echo "a source without its checksum" >&2; exit 1; fi
+          # makepkg (in the image's pacman) only reads the PKGBUILD here: no package to install,
+          # so no Arch mirror to depend on; the image pull is tried again
+          RETRY_SECONDS=600 ci/retry.sh 3 docker pull -q archlinux:latest
+          docker run --rm -v "$PWD/aur:/aur" archlinux:latest bash -euc '
+            useradd -m b && chown -R b /aur
+            for p in /aur/*/; do su b -c "cd $p && makepkg --printsrcinfo > .SRCINFO"; done'
+          for p in marionnet-rs marionnet-rs-bin; do
+            grep -q "^pkgbase = $p\$" "aur/$p/.SRCINFO" || { echo "no .SRCINFO for $p" >&2; exit 1; }
+          done
+          for p in marionnet-rs marionnet-rs-bin; do
+            tar -C aur -czf "dist/aur-$p-$VERSION.tar.gz" "$p"
+          done
+      - name: The release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # the same files under names without the version: the README links to
+          # releases/latest/download/<name>, which then always gives the newest
+          for a in amd64 arm64; do
+            cp "dist/marionnet-rs_${VERSION}_$a.deb" "dist/marionnet-rs_$a.deb"
+          done
+          for cpu in x86_64 aarch64; do
+            cp "dist/marionnet-rs-$VERSION-$cpu-linux.tar.gz" "dist/marionnet-rs-$cpu-linux.tar.gz"
+          done
+          cp "dist/aur-marionnet-rs-bin-$VERSION.tar.gz" dist/aur-marionnet-rs-bin.tar.gz
+          # the one-line installer, bound to this release
+          sed "s/^VERSION=@VERSION@$/VERSION=$VERSION/" packaging/install-release.sh > dist/install.sh
+          grep -qx "VERSION=$VERSION" dist/install.sh || { echo "install.sh is not bound to $VERSION" >&2; exit 1; }
+          [[ -s packaging/release-notes.md ]] || { echo "packaging/release-notes.md is empty" >&2; exit 1; }
+          (cd dist && sha256sum ./*.deb ./*.tar.gz ./install.sh > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
+          ls -l dist
+          if [[ $GITHUB_REF != refs/tags/v* ]]; then
+            echo "no tag: a rehearsal, nothing is published"
+            exit 0
+          fi
+          gh release create "v$VERSION" dist/* --title "Marionnet Rust $VERSION" \
+            --notes-file packaging/release-notes.md --generate-notes

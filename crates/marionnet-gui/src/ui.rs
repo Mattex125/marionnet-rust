@@ -24,6 +24,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use marionnet_core::control::{Reply, Server};
 use marionnet_core::events::Event;
+use marionnet_core::inventory::Inventory;
 use marionnet_core::project::{Notification, State};
 use marionnet_core::recovery::Leftover;
 use serde_json::Value;
@@ -59,6 +60,11 @@ fn escape(text: &str) -> String {
 /// Something that takes its time, off the main loop.
 async fn blocking<T: Send + Default + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     gio::spawn_blocking(f).await.unwrap_or_default()
+}
+
+/// Is there a machine that can start? (An image is there also while it is being installed.)
+fn machines_are_installed() -> bool {
+    Inventory::discover().has_a_machine()
 }
 
 /// A dialog with a text to read (Pango markup): it scrolls, and can be copied.
@@ -101,6 +107,8 @@ pub struct Ui {
     /// The canvas, and the inspector beside it.
     split: adw::OverlaySplitView,
     project_label: gtk::Label,
+    /// "No guest images are installed", as long as it is so.
+    no_images: adw::Banner,
     project: RefCell<ProjectView>,
     /// The last scene read from the core.
     scene: RefCell<Scene>,
@@ -480,12 +488,7 @@ impl Ui {
             .button_label("System Check")
             .action_name("app.system-check")
             .build();
-        no_images.set_revealed(
-            marionnet_core::inventory::Inventory::discover()
-                .machine
-                .filesystems
-                .is_empty(),
-        );
+        no_images.set_revealed(!machines_are_installed());
 
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&stack));
@@ -548,6 +551,7 @@ impl Ui {
             views: stack.clone(),
             templates_box,
             project_label,
+            no_images,
             project: RefCell::default(),
             scene: RefCell::default(),
             placing: Cell::new(false),
@@ -576,6 +580,7 @@ impl Ui {
             }
         });
         ui.listen();
+        ui.wait_for_images();
         {
             let ui2 = ui.clone();
             ui.window.connect_close_request(move |_| {
@@ -589,7 +594,28 @@ impl Ui {
         ui
     }
 
+    /// While the banner says that no guest image is installed: they may be, from a terminal, and
+    /// then the banner goes, and a machine can be drawn at once.
+    fn wait_for_images(self: &Rc<Self>) {
+        let (ui, link) = (Rc::downgrade(self), self.link.clone());
+        glib::spawn_future_local(async move {
+            while ui.upgrade().is_some_and(|ui| ui.says_no_images()) {
+                glib::timeout_future_seconds(2).await;
+                if blocking(machines_are_installed).await {
+                    link.with_server(|s| s.look_again()).await;
+                    if let Some(ui) = ui.upgrade() {
+                        ui.no_images.set_revealed(false);
+                    }
+                }
+            }
+        });
+    }
+
     // ---- state, as the tests see it -----------------------------------------------------
+
+    pub fn says_no_images(&self) -> bool {
+        self.no_images.is_revealed()
+    }
 
     pub fn project(&self) -> ProjectView {
         self.project.borrow().clone()
@@ -625,13 +651,10 @@ impl Ui {
     // ---- events ---------------------------------------------------------------------------
 
     fn listen(self: &Rc<Self>) {
-        let rx = self.link.events();
         let ui = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while let Ok(e) = rx.recv().await {
-                let Some(ui) = ui.upgrade() else { break };
-                ui.apply(e);
-            }
+        self.link.listen(move |e| {
+            let ui = ui.upgrade();
+            ui.map(|ui| ui.apply(e)).is_some()
         });
     }
 
@@ -1416,7 +1439,7 @@ impl Ui {
         r.unwrap_or_else(gone)
     }
 
-    /// File → Import Kathará Lab: the lab (a folder or a .zip), the project to make of it, then
+    /// Project → Import Kathará Lab: the lab (a folder or a .zip), the project to make of it, then
     /// the import report before the project is shown.
     pub async fn import_kathara(&self) {
         let d = adw::AlertDialog::new(

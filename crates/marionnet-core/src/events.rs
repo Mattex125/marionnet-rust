@@ -65,8 +65,13 @@ impl EventBus {
     /// A new subscriber: an unbounded channel, read with `recv_blocking` or `.recv().await`.
     pub fn subscribe(&self) -> async_channel::Receiver<Event> {
         let (tx, rx) = async_channel::unbounded();
-        self.lock().push(tx);
+        self.subscribe_with(tx);
         rx
+    }
+
+    /// The same, with a channel that somebody listens to already.
+    pub fn subscribe_with(&self, tx: async_channel::Sender<Event>) {
+        self.lock().push(tx);
     }
 
     pub fn has_subscribers(&self) -> bool {

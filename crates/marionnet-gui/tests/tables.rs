@@ -136,6 +136,11 @@ async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
         })
         .await;
     ok(&ui, "save").await?;
+    until_async("the network on the canvas", || {
+        let drawn = ui.canvas.model().nodes.len();
+        async move { drawn == 3 }
+    })
+    .await?;
 
     // interfaces: a cell of m1 (table), the same on m2 (verb)
     load(&ui).await;

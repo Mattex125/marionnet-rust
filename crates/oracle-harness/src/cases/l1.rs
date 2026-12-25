@@ -1940,7 +1940,7 @@ pub static CASES: &[Case] = &[
     Case {
         id: "L1-30",
         level: Level::L1,
-        title: "started by root: it says that it should not be, and works",
+        title: "what is said at the start: to root, and of an image with another date than its own",
         needs: &[],
         timeout: Duration::from_secs(120),
         run: l1_30,
@@ -2452,19 +2452,37 @@ fn l1_28(ctx: &mut Ctx) -> R {
 
 // L1-29 — the temporary folder of the settings is not there, belongs to somebody else, is a file:
 // the project is unpacked in the next one ($TMPDIR, then /tmp), and works. The port says which
-// folder it did not use and why, once for each, however many settings name it.
+// folder it did not use and why, once for each, however many settings name it. Nor does it use one
+// where no machine could start, for the name that it has (the original does, and none starts).
 fn l1_29(ctx: &mut Ctx) -> R {
     let absent = "there is no such folder";
-    for (chosen, why, both) in [
+    let refused =
+        |c: &str| format!("there is {c} in its path, which the virtual networks do not take");
+    let names = (ctx.env.scratch).join(format!("names-{}", std::process::id()));
+    let mut chosen: Vec<(String, String, bool)> = [
         ("/nowhere/at-all", absent, false),
         ("/usr", "it is not writable", false),
         ("/etc/passwd", absent, false),
         ("/usr", "it is not writable", true),
-    ] {
+    ]
+    .map(|(folder, why, both)| (folder.into(), why.into(), both))
+    .to_vec();
+    if !matches!(ctx.backend, Backend::Oracle) {
+        for (name, what) in [
+            ("New folder", "a space"),
+            ("Universit\u{e0}", "&quot;\u{e0}&quot;"),
+        ] {
+            let folder = names.join(name);
+            std::fs::create_dir_all(&folder)?;
+            sh(&format!("chmod 1777 '{}'", folder.display()))?;
+            chosen.push((folder.display().to_string(), refused(what), false));
+        }
+    }
+    for (chosen, why, both) in chosen {
         let mut o = LaunchOpts::default();
         for var in ["MARIONNET_TMPDIR", "TMPDIR"] {
             if both || var == "MARIONNET_TMPDIR" {
-                o.extra_env.push((var.into(), chosen.into()));
+                o.extra_env.push((var.into(), chosen.clone()));
             }
         }
         let s = ctx.launch(&o)?;
@@ -2494,10 +2512,13 @@ fn l1_29(ctx: &mut Ctx) -> R {
         }
         s.ok("close")?;
     }
+    let _ = std::fs::remove_dir_all(&names);
     Ok(())
 }
 
 // L1-30 — started by root: it says that it should not be, once, and works. Nobody else is told.
+// Of an image whose file has not the date of the published one (copied without it, say), which
+// the kernels want: the command that gives it back.
 fn l1_30(ctx: &mut Ctx) -> R {
     for as_root in [true, false] {
         let s = ctx.launch(&LaunchOpts {
@@ -2531,5 +2552,44 @@ fn l1_30(ctx: &mut Ctx) -> R {
         ensure!(right, "started by root: {as_root}; it is told {all}");
         s.ok("close")?;
     }
-    Ok(())
+
+    // the images that there are, but one
+    let at = (ctx.env.scratch).join(format!("dates-{}", std::process::id()));
+    std::fs::create_dir_all(&at)?;
+    let copied = at.join("machine-debian-wheezy-08367");
+    sh(&format!(
+        "ln -s '{}/filesystems/'* '{}' && rm -f '{2}' && echo an image > '{2}' && \
+         touch -d @1500000000 '{2}' && chmod -R a+rX '{1}'",
+        ctx.env.images.display(),
+        at.display(),
+        copied.display()
+    ))?;
+    let mut o = LaunchOpts::default();
+    let folder = at.display().to_string();
+    o.extra_env
+        .push(("MARIONNET_FILESYSTEMS_PATH".into(), folder));
+    let s = ctx.launch(&o)?;
+    let all = s.ok("notifications")?.json["notifications"].clone();
+    let told: Vec<_> = (all.as_array().into_iter().flatten())
+        .map(|n| {
+            // (for whom owns the file, `sudo` is not needed)
+            let body = n["body"].as_str().unwrap_or_default();
+            let body = body.replace("sudo touch", "touch");
+            (n["kind"].clone(), n["title"].clone(), body)
+        })
+        .collect();
+    let expected = (
+        json!("warning"),
+        json!("Modification time (MTIME) inconsistency"),
+        format!(
+            "The filesystem `machine-debian-wheezy-08367' has the mtime 1500000000, but the \
+             expected value was 1404061349.\nPlease run the command:\n\n<tt><small>touch -d \
+             @1404061349 {}</small></tt>\n\nin order to fix this inconsistency. Otherwise, \
+             machines or routers with this filesystem defined in a project created elsewhere \
+             can not be restarted.",
+            copied.display()
+        ),
+    );
+    ensure!(told == [expected], "an image with another date: {all}");
+    Ok(std::fs::remove_dir_all(&at)?)
 }

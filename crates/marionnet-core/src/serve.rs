@@ -179,6 +179,32 @@ fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
+/// The notices about the images that have not the date of what was published, in the words of the
+/// original too.
+fn wrong_dates(inv: &Inventory) -> Vec<(&'static str, String)> {
+    let mut out = vec![];
+    for kind in [&inv.machine, &inv.router] {
+        for f in &kind.filesystems {
+            let Some((there, published)) = f.wrong_date() else {
+                continue;
+            };
+            let file = f.path.canonicalize().unwrap_or_else(|_| f.path.clone());
+            let command = crate::doctor::date_command(&file, published);
+            let body = format!(
+                "The filesystem `{}{}' has the mtime {there}, but the expected value was \
+                 {published}.\nPlease run the command:\n\n<tt><small>{}</small></tt>\n\nin order \
+                 to fix this inconsistency. Otherwise, machines or routers with this filesystem \
+                 defined in a project created elsewhere can not be restarted.",
+                kind.prefix,
+                f.epithet,
+                crate::host::markup_escape(&command),
+            );
+            out.push(("Modification time (MTIME) inconsistency", body));
+        }
+    }
+    out
+}
+
 /// The session of a new process: options from the command line, the installed images, the
 /// runtime threads.
 pub fn new_server(args: &[String]) -> Result<Arc<Server>, String> {
@@ -188,6 +214,9 @@ pub fn new_server(args: &[String]) -> Result<Arc<Server>, String> {
     if is_root() {
         let (title, body) = TO_ROOT;
         state.notes.push("warning", title, body, vec![]);
+    }
+    for (title, body) in wrong_dates(&state.inv) {
+        state.notes.push("warning", title, &body, vec![]);
     }
     let server =
         Server::new(state).map_err(|e| format!("cannot start the simulation threads: {e}"))?;

@@ -421,25 +421,71 @@ fn cut_short_images(inv: &Inventory) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// `sudo`, for a command that changes `file`, when it is somebody else's.
+fn sudo_for(file: &Path) -> &'static str {
+    use std::os::unix::fs::MetadataExt;
+    let mine = |m: std::fs::Metadata| m.uid() == unsafe { libc::geteuid() };
+    if file.metadata().is_ok_and(mine) {
+        ""
+    } else {
+        "sudo "
+    }
+}
+
+/// A path as it is typed in a terminal: between quotes only if it needs them.
+fn typed(file: &Path) -> String {
+    let path = file.display().to_string();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c);
+    if path.chars().all(plain) {
+        path
+    } else {
+        quote(&path)
+    }
+}
+
+/// The command that gives `file` this date.
+pub fn date_command(file: &Path, seconds: i64) -> String {
+    format!("{}touch -d @{seconds} {}", sudo_for(file), typed(file))
+}
+
+/// The images of `inv` that have not the date of what was published, and the command that gives
+/// it to them (a router's image can be a machine's: once each).
+fn check_dates(inv: &Inventory) -> Vec<Check> {
+    let mut seen = vec![];
+    let mut out = vec![];
+    for f in [&inv.machine, &inv.router]
+        .into_iter()
+        .flat_map(|i| &i.filesystems)
+    {
+        let (Some((_, published)), Ok(file)) = (f.wrong_date(), f.path.canonicalize()) else {
+            continue;
+        };
+        if !seen.contains(&file) {
+            out.push(Check::bad(
+                Level::Warn,
+                "Guest images",
+                format!(
+                    "{}: it has not the date that it was published with, so the machines of a \
+                     project made elsewhere do not start",
+                    file.display()
+                ),
+                Some(date_command(&file, published)),
+            ));
+            seen.push(file);
+        }
+    }
+    out
+}
+
 /// The kernels of `inv` that the system cannot run: copied by hand without their permissions,
 /// or to a folder where nothing runs. (The 32-bit C library has a line of its own.)
 fn check_kernels(inv: &Inventory) -> Vec<Check> {
-    use std::os::unix::fs::MetadataExt;
     let bad = |file: PathBuf| {
         let why = cannot_run(&file)?;
         let fix = match &why {
             CannotRun::Loader(_, "32-bit") => return None,
             CannotRun::Loader(..) => None,
-            CannotRun::Mode => {
-                let mine = file
-                    .metadata()
-                    .is_ok_and(|m| m.uid() == unsafe { libc::geteuid() });
-                let sudo = if mine { "" } else { "sudo " };
-                Some(format!(
-                    "{sudo}chmod a+rx {}",
-                    quote(&file.display().to_string())
-                ))
-            }
+            CannotRun::Mode => Some(format!("{}chmod a+rx {}", sudo_for(&file), typed(&file))),
             CannotRun::Noexec => {
                 let place = file.parent().and_then(Path::parent).unwrap_or(&file);
                 Some(format!(
@@ -578,6 +624,7 @@ fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
             Some(download_again(&file)),
         )
     }));
+    out.extend(check_dates(inv));
     if inv.router.filesystems.is_empty() && inv.router.without_kernel.is_empty() {
         out.push(Check::bad(
             Level::Warn,
@@ -1022,18 +1069,30 @@ fn why_not_a_file(dir: &Path) -> Option<String> {
     written.err().map(|e| e.to_string())
 }
 
+/// The terminal of the consoles, where another one than xterm was chosen.
+fn check_terminal() -> Option<Check> {
+    let title = "Terminal of the consoles";
+    let chosen = crate::config::variable("MARIONNET_TERMINAL")?;
+    if chosen.split(',').next() == Some("xterm") {
+        return None;
+    }
+    if let Some(fault) = crate::config::terminal_at_fault() {
+        return Some(Check::bad(Level::Warn, title, fault, None));
+    }
+    let [program, ..] = crate::config::marionnet_terminal()?;
+    Some(Check::ok(title, format!("{program}, installed")))
+}
+
 fn check_display() -> Check {
-    let x = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
-    let w = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-    match (x, w) {
-        (true, _) => Check::ok("Display", "X11 available (the consoles are xterms)"),
-        (false, true) => Check::bad(
+    match crate::config::x11() {
+        Some(true) => Check::ok("Display", "X11 available (the consoles need it)"),
+        Some(false) => Check::bad(
             Level::Warn,
             "Display",
-            "Wayland without X11 (XWayland): the window opens, the xterm consoles do not",
+            "Wayland without X11 (XWayland): the window opens, the consoles do not",
             Some("enable XWayland in your compositor".into()),
         ),
-        (false, false) => Check::bad(
+        None => Check::bad(
             Level::Warn,
             "Display",
             "no graphical session: only `marionnet --headless` works here",
@@ -1066,6 +1125,7 @@ pub fn run() -> Vec<Check> {
         }
     }
     out.extend(check_programs(f));
+    out.extend(check_terminal());
     out.push(check_tun(needed || containers));
     out.extend(check_gates());
     out.extend(check_shadowing());
