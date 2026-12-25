@@ -16,11 +16,11 @@ backend=${1:?usage: distribution.sh BACKEND LEVELS}
 levels=${2:?usage: distribution.sh BACKEND LEVELS}
 # what the cases themselves use, and the package only suggests
 if command -v pacman >/dev/null; then
-  "$here/ci/retry.sh" 3 pacman -S --noconfirm --needed jq dnsmasq xdotool xorg-xwininfo strace \
+  RETRY_SECONDS=600 "$here/ci/retry.sh" 3 pacman -S --noconfirm --needed jq dnsmasq xdotool xorg-xwininfo strace \
     psmisc iputils socat ttf-dejavu cantarell-fonts >/dev/null
   pacman -Q vde2 graphviz sudo dnsmasq gtk4 libadwaita
 else
-  "$here/ci/retry.sh" 3 apt-get install -y -q --no-install-recommends jq dnsmasq-base tzdata \
+  RETRY_SECONDS=600 "$here/ci/retry.sh" 3 apt-get install -y -q --no-install-recommends jq dnsmasq-base tzdata \
     xdotool x11-utils strace psmisc iputils-ping socat fonts-dejavu-core fonts-cantarell >/dev/null
   dpkg-query -W vde2 graphviz sudo dnsmasq-base libgtk-4-1 libadwaita-1-0
 fi

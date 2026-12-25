@@ -171,7 +171,7 @@ if ls /etc/sudoers.d/marionnet* >/dev/null 2>&1; then fail "the sudoers rules ou
 if [[ $(uname -m) == x86_64 ]] && command -v apt-get >/dev/null; then
   step "an upgrade from the first release: what was granted stays, and its NAT bridge is repaired"
   old=marionnet-rs_0.1.0_amd64.deb
-  curl -fsSL --retry 5 --retry-all-errors -o "/tmp/$old" \
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --speed-time 60 -o "/tmp/$old" \
     "https://github.com/Mattex125/marionnet-rust/releases/download/v0.1.0/$old" || fail "no $old"
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q "/tmp/$old" >/dev/null
   marionnet-sudoers.sh install --enable-natbridge student >/dev/null || fail "0.1.0: the grant"

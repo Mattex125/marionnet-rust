@@ -13,6 +13,7 @@ cache=${1:-${XDG_CACHE_HOME:-$HOME/.cache}/marionnet-ci}
 # shellcheck disable=SC1091
 source <(grep -E '^[A-Z_]+=' "$here/crates/oracle-harness/kathara.lock")
 mkdir -p "$cache"
+export RETRY_SECONDS=600
 venv="$cache/kathara-venv"
 if ! "$venv/bin/python" -c 'import Kathara' 2>/dev/null \
    || [[ $("$venv/bin/pip" show kathara 2>/dev/null | sed -n 's/^Version: //p') != "${KATHARA_PIP#*==}" ]]; then

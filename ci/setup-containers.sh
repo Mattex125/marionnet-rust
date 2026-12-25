@@ -60,7 +60,7 @@ marionnet-sudoers.sh install --enable-natbridge mrn
 # in a session of the user's, as a terminal would open; the runners give everybody the
 # configuration folder of the runner's own user
 as_mrn() {
-  systemd-run --quiet --pipe --wait --collect --uid=mrn -p PAMName=login \
+  systemd-run --quiet --pipe --wait --collect --uid=mrn -p PAMName=login -p RuntimeMaxSec=900 \
     -p WorkingDirectory=/home/mrn -- /usr/bin/env -u XDG_CONFIG_HOME "$@" 2>&1
 }
 fetch() {
@@ -83,7 +83,8 @@ src=/opt/oracle/src
 if [[ ! -d $src/doc-src/labs ]]; then
   commit=$(sed -n 's/^ORACLE_COMMIT=.*:-\([0-9a-f]\{40\}\)}"$/\1/p' "$here/oracle/setup-native.sh")
   git init -q "$src"
-  "$here/ci/retry.sh" 3 git -C "$src" fetch -q --depth 1 https://git.launchpad.net/marionnet "$commit"
+  RETRY_SECONDS=300 "$here/ci/retry.sh" 3 \
+    git -C "$src" fetch -q --depth 1 https://git.launchpad.net/marionnet "$commit"
   git -C "$src" checkout -q FETCH_HEAD -- doc-src/labs
 fi
 echo "network modules loaded: $(lsmod | awk 'NR > 1 {print $1}' | grep -E '^(x_tables|ip_tables|xt_|nf_|nft_|bridge|8021q|ipip|ip_gre|vxlan|sch_|tun$)' | sort | tr '\n' ' ')"
