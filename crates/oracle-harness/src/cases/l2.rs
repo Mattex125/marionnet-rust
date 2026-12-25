@@ -2588,6 +2588,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(240),
         run: l2_46,
     },
+    Case {
+        id: "L2-47",
+        level: Level::L2,
+        title: "a defect written with the sign, or with a comma, is worth what is written",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_47,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3301,6 +3309,40 @@ fn l2_46(ctx: &mut Ctx) -> R {
         off.raw,
         saved.raw,
         s.ok("notifications")?.raw
+    );
+    Ok(())
+}
+
+// L2-47 — a loss written as people write it: "5%", "0,5" where the comma is the decimal point. The
+// tables take it; the original then does not start the component, and the port read "0,5" as 0.
+fn l2_47(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let s = launch_l2(ctx)?;
+    new_project(&s, "comma.mar")?;
+    play(
+        &s,
+        "add hub h1\nadd hub h2\nconnect c1 h1:port1 h2:port1 --crossover\n\
+         defects-set h1 port1 inward loss 0,5\n\
+         defects-set h1 port1 inward maximum-delay-ms 7,5\n\
+         defects-set c1 leftward loss 2,25%\n\
+         defects-set c1 leftward duplication 3%",
+    )?;
+    let t = mark(&s);
+    start(&s, "h1")?;
+    start(&s, "h2")?;
+    settle();
+    let filters = spy::spawns_of(&since(&s, t), "wirefilter");
+    let has = |cable: bool, options: &[&str]| {
+        let given = |f: &Vec<String>| options.iter().all(|o| f.iter().any(|a| a == o));
+        let of_it = |f: &&Vec<String>| f.iter().any(|a| a == "--blink") == cable;
+        filters.iter().filter(of_it).any(given)
+    };
+    ensure!(
+        has(false, &["RL0.500000", "RL0.000000+7.500000"])
+            && has(true, &["RL2.250000", "RL3.000000"]),
+        "not what is written: {filters:?}"
     );
     Ok(())
 }

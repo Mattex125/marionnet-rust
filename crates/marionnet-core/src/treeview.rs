@@ -626,9 +626,11 @@ fn number_between(s: &str, lo: f64, hi: f64) -> bool {
     }
 }
 
-/// What a cell of the defects is worth: the number that its column has taken, "5%" included. The
-/// original takes that one too, then does not start the component that has it.
+/// What a cell of the defects is worth: the number that its column has taken, "5%" included, and
+/// "0,5", as half of the world writes it. The original takes these too, then does not start the
+/// component that has one.
 pub fn defect(s: &str) -> f64 {
+    let s = &s.replace(',', ".");
     let whole = ocaml::float_of_string_opt(s);
     whole.or_else(|| ocaml::Scan::new(s).float()).unwrap_or(0.0)
 }
@@ -709,6 +711,8 @@ mod tests {
             ("12.5", 12.5),
             ("5%", 5.0),
             ("5 % ", 5.0),
+            ("0,5", 0.5),
+            ("12,5 %", 12.5),
             ("1_0.5", 10.5),
             ("0x10", 16.0),
             (".5", 0.5),

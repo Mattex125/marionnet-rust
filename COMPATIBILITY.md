@@ -36,11 +36,11 @@ corner case of the original is reproduced. There the port may improve on the ori
   does not shut down is ended after 75 s in both; in the original a power off asked meanwhile
   waits for that end, here it acts at once, and after 20 s the port says what is happening;
 - bugs of the original, for example a cable's minimum/maximum delay applied as min ± max; a
-  component that does not start when one of its defects is written `5%`, which the table takes,
-  or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has given it
-  a network that is none, refuses every right one; a cable that loses its defects when it is
-  renamed; a machine that ends as soon as it starts where the folder of its memory (`/dev/shm`) is
-  mounted `noexec`; a project whose file could not be read, which still takes components, that
+  component that does not start when one of its defects is written `5%` or `0,5`, which the table
+  takes, or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has
+  given it a network that is none, refuses every right one; a cable that loses its defects when it
+  is renamed; a machine that ends as soon as it starts where the folder of its memory (`/dev/shm`)
+  is mounted `noexec`; a project whose file could not be read, which still takes components, that
   can then be neither started nor saved;
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
