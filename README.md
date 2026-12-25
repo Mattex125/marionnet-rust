@@ -441,11 +441,11 @@ as containers, which the original does not have. Scripts can import through the 
 
 How close it comes is measured, not promised: the CI reads every official lab with Kathará's
 own parser and ours (identical on all of them and on thousands of generated ones), then starts
-28 labs (27 official ones and one of ours) in Kathará and in Marionnet and compares every
+29 labs (28 official ones and one of ours) in Kathará and in Marionnet and compares every
 device: addresses, routes, the files that landed, the daemons running, and a ping from every
 device to every address. The few differences that remain come from the guests' routing
 daemons and kernels, and are listed in [COMPATIBILITY.md](COMPATIBILITY.md). On ARM, where each
-device runs the image it runs in Kathará, 29 labs are compared, and there is none.
+device runs the image it runs in Kathará, 30 labs are compared, and there is none.
 
 ## When something does not work
 

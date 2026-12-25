@@ -650,7 +650,7 @@ pub fn check_containers(f: Family, needed: bool) -> Vec<Check> {
             Level::Warn,
             "IPv6",
             "turned off in the kernel of this computer, which is also that of the machines that \
-             are containers: they have none",
+             are containers: they have none, and the P4 switches of Kathará do not start",
             at_boot.then(|| {
                 "take ipv6.disable=1 off the kernel's command line, in the configuration of the \
                  boot loader (GRUB: /etc/default/grub, then update-grub), and restart"

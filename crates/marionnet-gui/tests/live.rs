@@ -4,9 +4,9 @@
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! Own `main` (`harness = false`). Opt-in, as the nightly suite: `MRN_LIVE_TESTS=1`, root
-//! (taps), the guest images (i386, as L3 on hosts with AMX), a display. The test binary is
-//! its own UML console port helper, as `marionnet` is.
+//! Own `main` (`harness = false`). Opt-in: `MRN_LIVE_TESTS=1`, and then it needs root (taps),
+//! the guest images (i386, as L3 on hosts with AMX) and a display (`ci/window-live.sh`, in the
+//! complete runs). The test binary is its own UML console port helper, as `marionnet` is.
 
 use adw::prelude::*;
 use gtk::glib;
@@ -331,18 +331,20 @@ fn main() {
         eprintln!("live: skipped (MRN_LIVE_TESTS=1 runs it: real guests, root, taps)");
         return;
     }
-    if unsafe { libc::geteuid() } != 0
-        || (std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none())
-    {
-        eprintln!("live: skipped (needs root and a display)");
-        return;
+    // (who asks for it wants it played: what is missing is a failure)
+    let missing = |what: &str| {
+        eprintln!("live: FAILED: {what}");
+        std::process::exit(1)
+    };
+    let display = |v| std::env::var_os(v).is_some();
+    if unsafe { libc::geteuid() } != 0 || !(display("DISPLAY") || display("WAYLAND_DISPLAY")) {
+        missing("it needs root and a display")
     }
     let images = std::env::var("MRN_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("/opt/oracle/images/share/marionnet"));
     if !images.join("kernels").is_dir() {
-        eprintln!("live: skipped (no guest images)");
-        return;
+        missing("no guest images")
     }
     std::env::set_var("MARIONNET_KERNELS_PATH", images.join("kernels"));
     std::env::set_var("MARIONNET_FILESYSTEMS_PATH", images.join("filesystems"));

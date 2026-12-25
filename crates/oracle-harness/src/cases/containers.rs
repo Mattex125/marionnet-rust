@@ -16,7 +16,7 @@
 use super::common::*;
 use super::l3::{boot, write_work};
 use crate::ensure;
-use crate::session::{LaunchOpts, Session};
+use crate::session::{chown_tree, LaunchOpts, Session};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -1170,6 +1170,62 @@ fn c_12(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+// C-13 — the switches that only their own images have, set up as the official labs of Kathará
+// do (fixtures/labs/switches): P4 (BMv2: its control port wants a kernel with IPv6), and OpenFlow
+// (Open vSwitch, a module of the kernel) with a POX controller.
+fn c_13(ctx: &mut Ctx) -> R {
+    let installed = ctx.env.containers_dir().unwrap_or_default();
+    for image in ["bmv2", "sdn", "pox"] {
+        if !installed.join(format!("machine-kathara-{image}")).is_file() {
+            return skip(format!("kathara/{image} is not installed"));
+        }
+    }
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    let lab = s.work().join("switches");
+    let ours = crate::env::harness_dir().join("fixtures/labs/switches");
+    sh(&format!("cp -r '{}' '{}'", ours.display(), lab.display()))?;
+    chown_tree(&lab, s.env());
+    let (lab, project) = (lab.display(), s.work().join("switches.mar"));
+    s.ok(&format!("import-kathara {lab} {}", project.display()))?;
+    s.ok("start-all")?;
+    s.ok("wait-all --state=on --timeout=300")?;
+    let ping = |from: &str, to: &str| inside(&s, from, &format!("ping -c 1 -W 2 {to}"));
+    if Path::new("/proc/sys/net/ipv6").is_dir() {
+        f.holds(
+            "the P4 switch forwards, by its program and its table",
+            soon(60, || ping("h1", "10.0.0.2")),
+        );
+    } else {
+        f.left_out.push("the P4 switch (no IPv6)".into());
+    }
+    f.holds(
+        "the OpenFlow switch is set up",
+        soon(60, || {
+            inside(&s, "s2", "ovs-vsctl get-controller s2 | grep 20.0.1.4")
+        }),
+    );
+    f.holds(
+        "without its controller it forwards nothing",
+        refused(ping("h3", "10.0.1.4")),
+    );
+    let pox = "python3.9 /pox/pox.py forwarding.l2_learning openflow.of_01 -port=6653";
+    let start = format!("(setsid {pox} > /pox.log 2>&1 < /dev/null &)");
+    f.holds("the controller starts", inside(&s, "controller", &start));
+    let tries = if kernel_has("openvswitch") { 60 } else { 1 };
+    f.holds_with(
+        "openvswitch",
+        "with it, it does",
+        soon(tries, || ping("h3", "10.0.1.4")),
+    );
+    f.holds_with(
+        "openvswitch",
+        "by the rules that it receives",
+        inside(&s, "s2", "ovs-ofctl dump-flows s2 | grep actions=output"),
+    );
+    f.tell(ctx)
+}
+
 const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
 
 const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
@@ -1243,5 +1299,10 @@ pub static CASES: &[Case] = &[
         "C-12",
         "two machines whose names are longer than a computer's, and the same up to there",
         c_12,
+    ),
+    case(
+        "C-13",
+        "a P4 switch, and an OpenFlow switch with its controller, on Kathará's own images",
+        c_13,
     ),
 ];

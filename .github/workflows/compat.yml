@@ -150,6 +150,12 @@ jobs:
           mkdir bin
           cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,marionnet-container,mrn-suite,mrn-spy,mrn-fake-uml} bin/
           packaging/deb/build-deb.sh 0 bin
+      - name: The window's test with real guests, for its L3 job
+        if: matrix.artifact == 'bin'
+        run: |
+          built=$(cargo test --release -p marionnet-gui --test live --no-run --message-format=json |
+            jq -r 'select(.executable and .target.name == "live") | .executable')
+          cp "$built" bin/window-live
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
@@ -309,6 +315,11 @@ jobs:
           expected=""; [[ $LEVEL != L3 ]] || ! grep -q ' amx_tile' /proc/cpuinfo || expected="L3-18 L3-22 L3-26"
           bash ci/no-silent-skip.sh $expected || rc=1
           exit $rc
+      - name: The window with real guests
+        if: >-
+          !cancelled() && matrix.level == 'L3' && matrix.backend == 'gui' && needs.plan.outputs.drift != 'true'
+          && (inputs.levels == '' || contains(format(',{0},', inputs.levels), ',L3,'))
+        run: sudo env "PATH=$PATH" bash ci/window-live.sh
       - name: What failed, on the page of the run too
         if: failure()
         run: bash ci/say-failures.sh
@@ -462,7 +473,7 @@ jobs:
       - name: A student's computer
         run: |
           chmod +x bin/*
-          sudo ci/setup-containers.sh --without-docker bin/marionnet-rs_*.deb
+          sudo ci/setup-containers.sh --without-docker --switches bin/marionnet-rs_*.deb
       - name: L3 and C, the guests are containers
         env:
           LEVELS_INPUT: ${{ inputs.levels }}

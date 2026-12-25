@@ -1,19 +1,27 @@
 #!/bin/bash
-# ci/setup-containers.sh [--without-docker] PACKAGE.deb — a student's computer, for the suite
-# with container guests (INSTALLED=yes ci/suite.sh rust L3,C 1 -- --guests container): the
-# package installed with what it depends on, the run user `mrn` with no privilege but the NAT
-# bridge's gate, and Kathará's images, downloaded by that user as anybody would.
+# ci/setup-containers.sh [--without-docker] [--switches] PACKAGE.deb — a student's computer, for
+# the suite with container guests (INSTALLED=yes ci/suite.sh rust L3,C 1 -- --guests container):
+# the package installed with what it depends on, the run user `mrn` with no privilege but the
+# NAT bridge's gate, and Kathará's images, downloaded by that user as anybody would.
 # As root, on a throw-away Ubuntu or Debian (a CI runner): it changes the whole system.
 #   --without-docker   stop Docker, and take out of the kernel the modules it had loaded: what
 #                      a machine needs must then be loaded on demand, as on a computer that has
 #                      just been switched on
+#   --switches         the images of the P4 and SDN labs too (1 GB to download), for C-13
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-without_docker=no
-[[ ${1:-} != --without-docker ]] || { without_docker=yes; shift; }
-package=$(realpath "${1:?usage: setup-containers.sh [--without-docker] PACKAGE.deb}")
+without_docker=no switches=no
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --without-docker) without_docker=yes ;;
+    --switches) switches=yes ;;
+    *) echo "setup-containers.sh: unknown option $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+package=$(realpath "${1:?usage: setup-containers.sh [--without-docker] [--switches] PACKAGE.deb}")
 export DEBIAN_FRONTEND=noninteractive
 
 # as on a real computer (GitHub's runners allow user namespaces to everybody)
@@ -31,7 +39,7 @@ if [[ $without_docker == yes ]]; then
   done
   # in several rounds: they hold one another
   for _ in 1 2 3 4 5 6; do
-    for m in $(lsmod | awk '$3 == 0 {print $1}' | grep -E '^(x_tables|xt_|ipt|ip6t|ip_tables|ip6_tables|arp|eb|nf_|nft_|nfnetlink|bridge|br_netfilter|stp|llc|veth|vxlan|8021q|garp|mrp|ipip|ip_gre|gre|sit|tunnel4|ip_tunnel|sch_|overlay|tun$)'); do
+    for m in $(lsmod | awk '$3 == 0 {print $1}' | grep -E '^(x_tables|xt_|ipt|ip6t|ip_tables|ip6_tables|arp|eb|nf_|nft_|nfnetlink|bridge|br_netfilter|stp|llc|veth|vxlan|8021q|garp|mrp|ipip|ip_gre|gre|sit|tunnel4|ip_tunnel|sch_|openvswitch|nsh|overlay|tun$)'); do
       modprobe -r "$m" 2>/dev/null || true
     done
   done
@@ -65,6 +73,7 @@ fetch() {
   return 1
 }
 fetch --containers
+[[ $switches == no ]] || fetch kathara/bmv2 kathara/sdn kathara/pox
 # on a PC the original's small guests beside them (14 MB), for the case with both (C-08)
 [[ $(uname -m) != x86_64 ]] || fetch --only guignol --only i386
 as_mrn marionnet doctor
