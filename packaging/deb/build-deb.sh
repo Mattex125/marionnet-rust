@@ -66,8 +66,9 @@ libs=$(cd "$stage/shlibs" && dpkg-shlibdeps -O \
   | sed -n 's/^shlibs:Depends=//p')
 [[ -n $libs ]] || { echo "build-deb.sh: dpkg-shlibdeps found no library" >&2; exit 1; }
 
-# what Marionnet runs, by package (marionnet doctor checks the same list)
-runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, bash, curl, ca-certificates, xz-utils, tar, gzip, unzip"
+# what Marionnet runs, by package (marionnet doctor checks the same list; bash, tar and gzip are
+# in every Debian, whose policy wants them left unsaid)
+runs="vde2, xterm, graphviz, telnet | inetutils-telnet, iproute2, sudo, curl, ca-certificates, xz-utils, unzip"
 # the NAT bridge's
 recommends="dnsmasq-base, iptables, jq"
 # the machines that are containers: Podman, and what it only recommends itself but an ordinary
