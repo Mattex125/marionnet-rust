@@ -378,8 +378,7 @@ impl Canvas {
     /// The cable at a world point: the one whose label is read there, else the nearest line.
     fn cable_at(&self, w: (f64, f64)) -> Option<String> {
         let m = self.model.borrow();
-        let labels = draw::measuring().map(|cr| draw::cable_labels(&cr, &m, &self.palette()));
-        let labels = labels.unwrap_or_default();
+        let labels = draw::cable_labels(&m, &self.palette());
         let read = |t: &&draw::Tag| t.says != Says::Addresses && t.has(w);
         match labels.iter().rev().find(read) {
             Some(t) => Some(t.cable.clone()),

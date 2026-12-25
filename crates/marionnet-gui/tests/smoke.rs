@@ -397,10 +397,15 @@ async fn recovery_of_dead_sessions(ui: &Rc<Ui>, dir: &Path) -> Result<(), String
     ui.set_answer(Some("recover"));
     ui.offer_recovery(left_in(dir), true).await;
     ui.set_answer(None);
-    let file = ui.project().file.unwrap_or_default();
-    let its_name = file.file_name().unwrap_or_default().to_string_lossy();
-    if !its_name.starts_with("recovered-lost lab.") || folders[0].exists() {
-        return Err(format!("recovered: {its_name}, {:?}", ui.toasts_shown()));
+    // (the window hears of what the core opened a moment after its answer)
+    let recovered = || {
+        let file = ui.project().file.unwrap_or_default();
+        let its_name = file.file_name().unwrap_or_default().to_string_lossy();
+        its_name.starts_with("recovered-lost lab.")
+    };
+    until("the project of the dead session", recovered).await?;
+    if folders[0].exists() {
+        return Err("what was recovered is still to be recovered".into());
     }
     until("the network of the dead session", || names(ui) == ["found"]).await?;
     shot("recovered").await;

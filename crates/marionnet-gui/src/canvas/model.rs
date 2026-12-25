@@ -139,42 +139,26 @@ pub fn shared_area(a: Rect, b: Rect) -> f64 {
     w.max(0.0) * h.max(0.0)
 }
 
-/// Where a label of size `(w, h)` goes, near the label of its port: touching it, in the nearest
-/// place where it covers nothing of what is `taken`; else a little farther, or where it covers
-/// least.
-pub fn place_near(port: Rect, (w, h): (f64, f64), taken: &[Rect]) -> Rect {
+/// The places for the addresses of a port, `w` × `h`, near its label (or the point where the
+/// label would be), each with what it costs: the nearest first, better if it touches the label.
+/// The order counts where two are worth the same: under the port, then over it.
+pub fn places_near(port: Rect, (w, h): (f64, f64)) -> Vec<((f64, f64), f64)> {
     let c = ((port.0 + port.2) / 2.0, (port.1 + port.3) / 2.0);
     // at this distance the two labels touch: one beside the other, or one under the other
     let (dx, dy) = ((port.2 - port.0 + w) / 2.0, (port.3 - port.1 + h) / 2.0);
-    let at = |x: f64, y: f64| {
-        let (x, y) = (c.0 + x, c.1 + y);
-        (x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0)
-    };
-    let reach = {
-        let (a, b) = (at(-2.0 * dx, -3.0 * dy), at(2.0 * dx, 3.0 * dy));
-        (a.0, a.1, b.2, b.3)
-    };
-    let near: Vec<Rect> = taken
-        .iter()
-        .copied()
-        .filter(|t| shared_area(*t, reach) > 0.0)
-        .collect();
-    let mut best = (f64::INFINITY, port);
-    // the order counts where two places are worth the same: under the port, then over it
-    for y in [1.0, -1.0, 0.0, 0.5, -0.5, 1.5, -1.5, 2.0, -2.0, 3.0, -3.0] {
-        for x in [
-            0.0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0,
-        ] {
-            let (x, y): (f64, f64) = (x * dx, y * dy);
-            let covered: f64 = near.iter().map(|n| shared_area(at(x, y), *n)).sum();
-            let gap = (x.abs() - dx).max(0.0).hypot((y.abs() - dy).max(0.0));
-            let cost = 10.0 * covered + 3.0 * gap + x.hypot(y);
-            if cost < best.0 {
-                best = (cost, at(x, y));
-            }
-        }
-    }
-    best.1
+    let ys = [
+        1.0, -1.0, 0.0, 0.5, -0.5, 1.5, -1.5, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0,
+    ];
+    let xs = [
+        0.0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0,
+    ];
+    let each = ys.iter().flat_map(|y| xs.iter().map(move |x| (x, y)));
+    each.map(|(x, y)| {
+        let (x, y): (f64, f64) = (x * dx, y * dy);
+        let gap = (x.abs() - dx).max(0.0).hypot((y.abs() - dy).max(0.0));
+        ((c.0 + x, c.1 + y), 3.0 * gap + x.hypot(y))
+    })
+    .collect()
 }
 
 fn dist2(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -289,9 +273,10 @@ impl Path {
         self.length() / 2.0 - self.covered(left)
     }
 
-    /// The direction in which the line leaves the component at one end, of length 1.
-    pub fn direction(&self, left: bool) -> (f64, f64) {
-        let (a, b) = (self.near(left, 0.0), self.near(left, 1.0));
+    /// The direction of the line at a distance from the border of the component at one end, going
+    /// away from it, of length 1.
+    pub fn direction(&self, left: bool, far: f64) -> (f64, f64) {
+        let (a, b) = (self.near(left, far), self.near(left, far + 1.0));
         let far = dist2(a, b).sqrt().max(1e-9);
         ((b.0 - a.0) / far, (b.1 - a.1) / far)
     }
@@ -1030,25 +1015,22 @@ mod tests {
     }
 
     #[test]
-    fn a_label_goes_where_it_covers_nothing() {
-        let port = (90.0, 95.0, 110.0, 105.0);
-        let size = (60.0, 20.0);
-        // nothing else: under the port, centred
-        assert_eq!(place_near(port, size, &[port]), (70.0, 105.0, 130.0, 125.0));
-        // something under it, then over it, then on a side: always free of all
-        let mut taken = vec![port];
-        for _ in 0..4 {
-            let r = place_near(port, size, &taken);
-            let covered: f64 = taken.iter().map(|t| shared_area(r, *t)).sum();
-            assert_eq!(covered, 0.0, "{r:?} covers something of {taken:?}");
-            taken.push(r);
+    fn the_nearest_places_for_the_addresses_touch_the_name_of_the_port() {
+        let port = (85.0, 90.0, 115.0, 100.0);
+        let places = places_near(port, (60.0, 20.0));
+        let touches = |(x, y): (f64, f64)| {
+            let r = (x - 31.0, y - 11.0, x + 31.0, y + 11.0);
+            shared_area(r, port) > 0.0
+        };
+        // under it, then over it
+        let cost = |at: (f64, f64)| places.iter().find(|p| p.0 == at).unwrap().1;
+        assert_eq!(cost((100.0, 110.0)), 15.0);
+        assert_eq!(cost((100.0, 80.0)), 15.0);
+        // the ones that touch it cost less than the ones as far that do not
+        for ((x, y), cost) in &places {
+            let far = (x - 100.0).hypot(y - 95.0);
+            assert_eq!(*cost == far, touches((*x, *y)), "{x}, {y}: {cost}");
         }
-        // no room at all: somewhere near, all the same
-        let r = place_near(port, size, &[(-1e4, -1e4, 1e4, 1e4)]);
-        assert!(
-            (r.0 - 70.0).abs() < 200.0 && (r.1 - 95.0).abs() < 100.0,
-            "{r:?}"
-        );
     }
 
     #[test]

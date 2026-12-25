@@ -320,9 +320,6 @@ fn addresses_can_be_read() -> R {
         correct: true,
         label: String::new(),
     };
-    let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 10, 10)
-        .map_err(|e| e.to_string())?;
-    let cr = gtk::cairo::Context::new(&surface).map_err(|e| e.to_string())?;
     let p = Palette::light();
     for turn in 0..16 {
         let (sin, cos) = (f64::from(turn) * std::f64::consts::PI / 8.0).sin_cos();
@@ -355,22 +352,18 @@ fn addresses_can_be_read() -> R {
                 vec!["192.168.100.254/24".into(), "2001:db8:100::254/64".into()],
             );
         }
-        let labels = cable_labels(&cr, &m, &p);
-        let addresses: Vec<_> = labels
-            .iter()
-            .filter(|t| t.says == Says::Addresses)
-            .collect();
-        if addresses.len() != 4 || addresses.iter().any(|t| !t.text.contains("::254/64")) {
-            return Err(format!(
-                "turn {turn}: {} labels of addresses",
-                addresses.len()
-            ));
+        let labels = cable_labels(&m, &p);
+        let addresses = labels.iter().filter(|t| t.says == Says::Addresses);
+        let written = addresses.filter(|t| t.text.contains("::254/64")).count();
+        if written != 4 {
+            return Err(format!("turn {turn}: {written} labels of addresses"));
         }
-        let (e, w, h) = export_frame(&m, &p, 1.0).map_err(|e| e.to_string())?;
-        for a in addresses {
-            for t in labels.iter().filter(|t| t.rect != a.rect) {
-                if shared_area(a.rect, t.letters()) + shared_area(a.letters(), t.rect) > 0.0 {
-                    return Err(format!("turn {turn}: {:?} is over {:?}", a.text, t.text));
+        let (e, w, h) = export_frame(&m, &p, 1.0);
+        for (i, a) in labels.iter().enumerate() {
+            // (one that is drawn after it, with its background)
+            for t in &labels[i + 1..] {
+                if shared_area(a.letters(), t.rect()) > 1.0 {
+                    return Err(format!("turn {turn}: {:?} is over {:?}", t.text, a.text));
                 }
             }
             for n in &m.nodes {
@@ -379,13 +372,13 @@ fn addresses_can_be_read() -> R {
                     (x - HALF, y - HALF, x + HALF, below),
                     (x - 8.0, below + 4.0, x + 8.0, below + 15.0),
                 );
-                if shared_area(a.rect, icon) + shared_area(a.rect, name) > 1.0 {
+                if shared_area(a.letters(), icon) + shared_area(a.letters(), name) > 1.0 {
                     return Err(format!("turn {turn}: {:?} meets {}", a.text, n.name));
                 }
             }
             let (tl, br) = (
-                e.to_screen((a.rect.0, a.rect.1)),
-                e.to_screen((a.rect.2, a.rect.3)),
+                e.to_screen((a.rect().0, a.rect().1)),
+                e.to_screen((a.rect().2, a.rect().3)),
             );
             if tl.0 < 0.0 || tl.1 < 0.0 || br.0 > w || br.1 > h {
                 return Err(format!("turn {turn}: the picture cuts {:?}", a.text));
