@@ -4,32 +4,12 @@ on:
     branches: [claude/arm64-spike]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: trial-${{ github.sha }}
   cancel-in-progress: false
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.100.1"
-      - uses: Swatinem/rust-cache@v2
-      - run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev >/dev/null
-      - run: ci/window-tests.sh pack window-tests
-      - uses: actions/upload-artifact@v7
-        with:
-          name: window-tests
-          path: window-tests/
-          retention-days: 3
-  window:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ["debian:13", "ubuntu:26.04", "archlinux:latest"]
-    name: window (${{ matrix.image }})
+  arch:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -37,12 +17,7 @@ jobs:
         with:
           name: window-tests
           path: window-tests/
+          run-id: "51769662416"
+          github-token: ${{ github.token }}
       - run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
-      - name: Three times
-        run: |
-          for i in 1 2 3; do
-            ci/window-tests.sh play "${{ matrix.image }}" window-tests "$RUNNER_TEMP/images/share/marionnet" > out 2>&1 && r=ok || r=FAILED
-            cat out
-            grep "^::error" out | sed "s/^::error/::warning/" || true
-            echo "::notice title=${{ matrix.image }} $i $r::$(grep -v '^::' out | tail -n 12 | tr '\t\n' '  ' | cut -c1-900)"
-          done
+      - run: docker run --rm -v "$PWD:$PWD:ro" -v "$PWD/window-tests:/tests:ro" -v "$RUNNER_TEMP/images/share/marionnet:/share:ro" -w "$PWD" archlinux:latest bash ci/guarda.sh
