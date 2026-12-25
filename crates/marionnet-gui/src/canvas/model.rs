@@ -370,6 +370,12 @@ impl Model {
         self.nodes.iter().find(|n| n.name == name)
     }
 
+    /// Is this component drawn, perhaps still with the name it is losing?
+    pub fn shows(&self, name: &str) -> bool {
+        let old = self.renamed.get(name).map_or(name, String::as_str);
+        self.node(name).or_else(|| self.node(old)).is_some()
+    }
+
     /// The ports of a component that no cable uses (`wiring::free_ports`).
     pub fn free_ports(&self, name: &str) -> Vec<String> {
         let Some(n) = self.node(name) else {
@@ -531,6 +537,26 @@ impl Model {
         Some(points.fold(nodes, |b, p| {
             (b.0.min(p.0), b.1.min(p.1), b.2.max(p.0), b.3.max(p.1))
         }))
+    }
+
+    /// The box of what is selected: components, or the middle of a cable.
+    pub fn selected_box(&self) -> Option<(f64, f64, f64, f64)> {
+        let selected = self.selected_cable.as_ref();
+        let cable = self.cables.iter().find(|c| Some(&c.name) == selected);
+        let middle = cable
+            .and_then(|c| self.cable_path(c))
+            .map(|p| p.middle(0.0));
+        let around = |(x, y): (f64, f64)| (x - GRID, y - GRID, x + GRID, y + GRID);
+        let nodes = self.nodes.iter().filter(|n| n.placed);
+        let nodes = nodes.filter(|n| self.selection.contains(&n.name));
+        middle.map(around).or_else(|| Model::bounds_of(nodes))
+    }
+
+    /// Is all of this component in an area of this size?
+    pub fn in_sight(&self, n: &VNode, (width, height): (f64, f64)) -> bool {
+        let b = Model::node_box(n);
+        let ((l, t), (r, b)) = (self.to_screen((b.0, b.1)), self.to_screen((b.2, b.3)));
+        l >= 0.0 && t >= 0.0 && r <= width && b <= height
     }
 
     /// The topmost component under a world point.

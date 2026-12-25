@@ -28,7 +28,7 @@ use model::Model;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type Positions = Vec<(String, f64, f64)>;
 type Point = (f64, f64);
@@ -40,7 +40,9 @@ type ActivateFn = Box<dyn Fn(String)>;
 enum Drag {
     None,
     Move {
+        /// Where the component under the pointer was, and the world point it was taken by.
         anchor_start: (f64, f64),
+        taken: (f64, f64),
         starts: BTreeMap<String, (f64, f64)>,
         moved: bool,
         /// The offset so far (a refresh during the drag puts it back).
@@ -94,6 +96,14 @@ pub struct Canvas {
     pending_view: RefCell<Option<Option<View>>>,
     /// The view is one that the user chose (or that the project has), not everything in sight.
     own_view: Cell<bool>,
+    /// The width of the area for which the selection is in sight, and how much the view has
+    /// gone to the left for that.
+    width: Cell<f64>,
+    aside: Cell<f64>,
+    /// Where on the screen, and when, the primary button was pressed; how far the pointer has
+    /// gone since, if it has moved, and whether what it drags is aligned.
+    pressed: Cell<((f64, f64), Option<Instant>)>,
+    dragged: Cell<Option<(f64, f64, bool)>>,
     /// Bumped at each view change: only the last one is reported, once the gesture settles.
     view_generation: Rc<Cell<u64>>,
     pointer: Cell<(f64, f64)>,
@@ -122,6 +132,10 @@ impl Canvas {
             callbacks: Rc::default(),
             pending_view: RefCell::default(),
             own_view: Cell::new(false),
+            width: Cell::new(0.0),
+            aside: Cell::new(0.0),
+            pressed: Cell::new(((0.0, 0.0), None)),
+            dragged: Cell::new(None),
             view_generation: Rc::default(),
             pointer: Cell::new((0.0, 0.0)),
             pinch_start: Cell::new(1.0),
@@ -230,7 +244,13 @@ impl Canvas {
     /// Returns whether there is something for Graphviz to place.
     pub fn set_scene(&self, scene: &Scene, fresh: bool) -> bool {
         let before = self.model.borrow().selection.clone();
-        self.model.borrow_mut().apply(scene, fresh);
+        let added = {
+            let mut m = self.model.borrow_mut();
+            let chosen = m.selection.iter();
+            let new: Vec<String> = chosen.filter(|n| !m.shows(n)).cloned().collect();
+            m.apply(scene, fresh);
+            new.iter().any(|n| m.node(n).is_some())
+        };
         // a drag under way: what is being moved stays where the pointer has it
         if let Drag::Move { starts, delta, .. } = &*self.drag.borrow() {
             if !fresh {
@@ -242,6 +262,9 @@ impl Canvas {
             *self.pending_view.borrow_mut() = Some(view);
             self.apply_pending_view();
         }
+        if added {
+            self.show_selection();
+        }
         if self.model.borrow().selection != before {
             self.selection_changed();
         }
@@ -251,11 +274,16 @@ impl Canvas {
 
     /// Positions from Graphviz (see [`Model::place`]); `all` for auto-arrange, which is a
     /// move like any other (reported). A drawing which is all Graphviz's stays in sight as it
-    /// grows, unless the user is looking elsewhere.
+    /// grows, and what it puts beside the components that have their place is in sight too,
+    /// unless the user is looking elsewhere.
     pub fn place(&self, dot: &std::collections::HashMap<String, (f64, f64)>, all: bool) {
         let had_any = self.model.borrow().placed_bounds().is_some();
-        let its_own = !self.model.borrow().nodes.iter().any(|n| n.chosen) && !self.own_view.get();
         self.model.borrow_mut().place(dot, all);
+        let (chosen, hidden) = {
+            let m = self.model.borrow();
+            let hidden = |n: &model::VNode| !n.chosen && !m.in_sight(n, self.size());
+            (m.nodes.iter().any(|n| n.chosen), m.nodes.iter().any(hidden))
+        };
         // (as in `set_scene`)
         if let Drag::Move { starts, delta, .. } = &*self.drag.borrow() {
             self.model.borrow_mut().move_from(starts, *delta);
@@ -263,7 +291,7 @@ impl Canvas {
         if all {
             self.report_positions();
         }
-        if all || !had_any || its_own {
+        if all || !had_any || (!self.own_view.get() && (!chosen || hidden)) {
             *self.pending_view.borrow_mut() = Some(None);
             self.apply_pending_view();
         }
@@ -355,10 +383,12 @@ impl Canvas {
         };
         let (w, h) = self.size();
         self.own_view.set(v.is_some());
+        self.aside.set(0.0);
         match v {
             Some(v) => self.model.borrow_mut().set_view(v, w, h),
             None => self.model.borrow_mut().fit(w, h),
         }
+        self.drag_again();
         self.area.queue_draw();
     }
 
@@ -386,10 +416,85 @@ impl Canvas {
         }
     }
 
+    /// The area has another width: the properties open beside it, or close. What is selected
+    /// stays in sight: the view goes aside as much as it takes, and comes back with the room.
+    fn resized(&self) {
+        if !matches!(*self.drag.borrow(), Drag::None) {
+            return; // once it is let go: what is dragged stays under the pointer
+        }
+        let (width, _) = self.size();
+        let room = width - self.width.replace(width);
+        let aside = self.aside.get();
+        let by = if room < 0.0 {
+            self.out_of_sight().0.min(0.0)
+        } else {
+            room.min(aside)
+        };
+        self.model.borrow_mut().pan.0 += by;
+        self.aside.set(aside - by);
+        self.area.queue_draw();
+    }
+
+    /// What is selected was moved, or just added: the view goes where it is seen, by the least.
+    fn show_selection(&self) {
+        let (dx, dy) = self.out_of_sight();
+        let mut m = self.model.borrow_mut();
+        m.pan = (m.pan.0 + dx, m.pan.1 + dy);
+        drop(m);
+        self.area.queue_draw();
+    }
+
+    /// How much the view has to move for what is selected to be all in sight.
+    fn out_of_sight(&self) -> (f64, f64) {
+        let m = self.model.borrow();
+        let Some((l, t, r, b)) = m.selected_box() else {
+            return (0.0, 0.0);
+        };
+        let ((l, t), (r, b), (w, h)) = (m.to_screen((l, t)), m.to_screen((r, b)), self.size());
+        // (where there is no room for all, its beginning)
+        let by = |from: f64, to: f64, size: f64| {
+            (size - model::GRID - to).min(0.0).max(model::GRID - from)
+        };
+        (by(l, r, w), by(t, b, h))
+    }
+
+    /// Is what is selected, or a part of it, in the last `width` points of the drawing?
+    pub fn selected_within(&self, width: f64) -> bool {
+        let m = self.model.borrow();
+        let right = m.selected_box().map(|b| m.to_screen((b.2, 0.0)).0);
+        right.is_some_and(|x| x > self.size().0 - width)
+    }
+
+    /// Until the primary button is let go, and too late for a click to be the second of two.
+    pub async fn let_go(&self) {
+        let twice = self.area.settings().gtk_double_click_time().max(0);
+        let twice = Duration::from_millis(twice.unsigned_abs().into());
+        loop {
+            let held = !matches!(*self.drag.borrow(), Drag::None);
+            let since = self.pressed.get().1.map(|t| t.elapsed());
+            let wait = match since.and_then(|t| twice.checked_sub(t)) {
+                Some(rest) => rest,
+                None if held => Duration::from_millis(50),
+                None => return,
+            };
+            glib::timeout_future(wait.max(Duration::from_millis(1))).await;
+        }
+    }
+
+    /// The view has moved: what is dragged stays under the pointer.
+    fn drag_again(&self) {
+        let still = matches!(*self.drag.borrow(), Drag::None | Drag::Pan { .. });
+        if let Some((dx, dy, aligned)) = self.dragged.get().filter(|_| !still) {
+            self.drag_to(dx, dy, aligned);
+        }
+    }
+
     /// Redraw, and report the view once it has not changed for a moment.
     fn view_changed(self: &Canvas) {
         self.area.queue_draw();
         self.own_view.set(true);
+        self.aside.set(0.0);
+        self.drag_again();
         let g = self.view_generation.get() + 1;
         self.view_generation.set(g);
         let (w, h) = self.size();
@@ -423,6 +528,7 @@ impl Canvas {
         self.area.connect_resize(move |_, _, _| {
             if let Some(c) = weak.upgrade() {
                 c.apply_pending_view();
+                c.resized();
             }
         });
         let weak = Rc::downgrade(self);
@@ -620,7 +726,10 @@ impl Canvas {
         self.area.add_controller(keys);
     }
 
-    fn press(&self, at: (f64, f64), state: gdk::ModifierType) {
+    /// The primary button is pressed here (and the tests').
+    pub fn press(&self, at: (f64, f64), state: gdk::ModifierType) {
+        self.pressed.set((at, Some(Instant::now())));
+        self.dragged.set(None);
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
         let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         let w = self.model.borrow().to_world(at);
@@ -658,6 +767,7 @@ impl Canvas {
                     let anchor_start = m.node(&name).map(|n| n.pos).unwrap_or(w);
                     Drag::Move {
                         anchor_start,
+                        taken: w,
                         starts: m.starts(&m.selection),
                         moved: false,
                         delta: (0.0, 0.0),
@@ -683,18 +793,26 @@ impl Canvas {
         self.area.queue_draw();
     }
 
-    fn drag_to(&self, dx: f64, dy: f64, snap: bool) {
-        let zoom = self.model.borrow().zoom;
+    /// The pointer is now this far from where the button was pressed (and the tests').
+    pub fn drag_to(&self, dx: f64, dy: f64, snap: bool) {
+        self.dragged.set(Some((dx, dy, snap)));
+        // (in the world, for the view may move meanwhile: the wheel)
+        let from = self.pressed.get().0;
+        let here = self.model.borrow().to_world((from.0 + dx, from.1 + dy));
         let mut d = self.drag.borrow_mut();
         match &mut *d {
             Drag::None => {}
             Drag::Move {
                 anchor_start,
+                taken,
                 starts,
                 moved,
                 delta: current,
             } => {
-                let wanted = (anchor_start.0 + dx / zoom, anchor_start.1 + dy / zoom);
+                let wanted = (
+                    anchor_start.0 + here.0 - taken.0,
+                    anchor_start.1 + here.1 - taken.1,
+                );
                 let keys: BTreeSet<String> = starts.keys().cloned().collect();
                 let (p, guides) = self.model.borrow().snap(&keys, wanted, snap);
                 let delta = (p.0 - anchor_start.0, p.1 - anchor_start.1);
@@ -704,13 +822,12 @@ impl Canvas {
                 self.overlay.borrow_mut().guides = guides;
             }
             Drag::Rubber { start, base } => {
-                let end = (start.0 + dx / zoom, start.1 + dy / zoom);
-                let inside = self.model.borrow().in_rect(*start, end);
+                let inside = self.model.borrow().in_rect(*start, here);
                 self.model.borrow_mut().selection = base.union(&inside).cloned().collect();
-                self.overlay.borrow_mut().rubber = Some((*start, end));
+                self.overlay.borrow_mut().rubber = Some((*start, here));
             }
             Drag::Wire { from, start, to } => {
-                *to = (start.0 + dx / zoom, start.1 + dy / zoom);
+                *to = here;
                 let centre = self.model.borrow().node(from).map(|n| n.pos);
                 self.overlay.borrow_mut().wire = Some((centre.unwrap_or(*start), *to));
             }
@@ -724,7 +841,8 @@ impl Canvas {
         self.area.queue_draw();
     }
 
-    fn release(&self) {
+    /// The button is let go (and the tests').
+    pub fn release(&self) {
         let d = std::mem::replace(&mut *self.drag.borrow_mut(), Drag::None);
         {
             let mut o = self.overlay.borrow_mut();
@@ -742,10 +860,14 @@ impl Canvas {
                     }
                 }
             }
-            Drag::Move { moved: true, .. } => self.report_positions(),
+            Drag::Move { moved: true, .. } => {
+                self.report_positions();
+                self.show_selection();
+            }
             Drag::Rubber { .. } => self.selection_changed(),
             _ => {}
         }
+        self.resized();
         self.area.queue_draw();
     }
 
@@ -779,7 +901,8 @@ impl Canvas {
         };
     }
 
-    fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> bool {
+    /// A key is pressed (and the tests').
+    pub fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> bool {
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
         let step = if state.contains(gdk::ModifierType::SHIFT_MASK) {
             10.0 * model::GRID
@@ -793,6 +916,7 @@ impl Canvas {
             }
             let names: Vec<&str> = sel.iter().map(String::as_str).collect();
             self.move_nodes(&names, dx, dy);
+            self.show_selection();
         };
         match key {
             gdk::Key::a | gdk::Key::A if ctrl => {

@@ -715,7 +715,7 @@ impl Ui {
             i.shown.set(i.asked.get());
         }
         let hide = target.is_none();
-        *i.target.borrow_mut() = target;
+        *i.target.borrow_mut() = target.clone();
         if hide {
             *i.loaded.borrow_mut() = None;
             self.split.set_show_sidebar(false);
@@ -723,7 +723,15 @@ impl Ui {
         }
         let ui = self.clone();
         glib::spawn_future_local(async move {
-            if ui.read_inspected().await {
+            if !ui.read_inspected().await {
+                return;
+            }
+            // Where it opens a second click may be coming, or a component be on its way.
+            let width = ui.split.max_sidebar_width();
+            if !ui.split.shows_sidebar() && ui.canvas.selected_within(width) {
+                ui.canvas.let_go().await;
+            }
+            if ui.inspector.target() == target {
                 ui.split.set_show_sidebar(true);
             }
         });
