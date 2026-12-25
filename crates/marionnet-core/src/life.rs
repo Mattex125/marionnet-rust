@@ -21,7 +21,7 @@ use crate::project::State;
 use crate::sim::{self, Defects, Process, Spawner};
 use crate::treeview::{defect, Row, Treeview};
 use crate::uml::NotStarted;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -138,6 +138,9 @@ fn start_once(sh: &Shared, id: u64) -> bool {
             startup_node(&mut st, &name);
             return false;
         }
+        if let Some(s) = st.sim.as_mut() {
+            s.ended.remove(&id);
+        }
         if st.net.nodes[i].state == DevState::NoDevice {
             create_node(&mut st, &name);
         }
@@ -153,7 +156,10 @@ fn start_once(sh: &Shared, id: u64) -> bool {
     // (no name: it was deleted meanwhile)
     let name = st.net.name_of(id).unwrap_or_default();
     let is_it = |n: &crate::model::Node| n.id == id && n.state == DevState::NoDevice;
-    let changed = st.net.nodes.iter().any(is_it);
+    // (a change takes the device away, and so does the end of what its network cards are: that
+    // was said, and would happen again)
+    let ended = st.sim.as_ref().is_some_and(|s| s.ended.contains(&id));
+    let changed = !ended && st.net.nodes.iter().any(is_it);
     if let Err(NotStarted::Disk(state, why)) = &spawned {
         uml.terminate();
         without_its_disk(&mut st, &name, state, why);
@@ -269,6 +275,9 @@ pub struct SimState {
     pub blinker: sim::Blinker,
     pub nodes: HashMap<String, NodeDevice>,
     pub cables: HashMap<String, Process>,
+    /// The components (their ids) stopped since their last start because a process of theirs
+    /// ended.
+    pub ended: HashSet<u64>,
     pub runner: Runner,
 }
 
@@ -1001,11 +1010,11 @@ fn why_a_kernel_ends(st: &State, name: &str, kernel: &Path) -> Option<String> {
 
 /// A process that `name` needs is not there any more: stop the component, and say it.
 fn unexpected_end(st: &mut State, name: &str, process: &str, what: &str) {
-    let kind = st
-        .net
-        .node_index(name)
-        .map(|i| st.net.nodes[i].kind)
-        .unwrap_or(Kind::Switch);
+    let node = st.net.node_index(name).map(|i| &st.net.nodes[i]);
+    let (kind, id) = node.map_or((Kind::Switch, None), |n| (n.kind, Some(n.id)));
+    if let Some(s) = st.sim.as_mut() {
+        s.ended.extend(id);
+    }
     // a container machine says why; a UML kernel does not, and this computer may be the reason
     let reason = crate::container::error_of(&st.net.working_dir, name)
         .or_else(|| {

@@ -19,6 +19,7 @@ use crate::persist::xforest::Tree;
 use crate::treeview::{Item, Treeview, TvKind, NAME, TYPE, UNEDITABLE};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2055,7 +2056,25 @@ pub fn why_not_temporary(dir: &Path) -> Option<String> {
             bytes.len()
         ))
     } else {
-        None
+        let refused = holds_a_socket(dir).err()?;
+        Some(format!(
+            "the sockets of the virtual networks cannot be made there ({refused})"
+        ))
+    }
+}
+
+/// A USB stick (FAT, exFAT) holds none, nor do some folders shared with another computer.
+fn holds_a_socket(dir: &Path) -> std::io::Result<()> {
+    static TRIED: AtomicU64 = AtomicU64::new(0);
+    let n = TRIED.fetch_add(1, Ordering::Relaxed);
+    let socket = dir.join(format!(".marionnet-{}-{n}", std::process::id()));
+    match std::os::unix::net::UnixDatagram::bind(&socket) {
+        // (that of another Marionnet, in a container with the same folder)
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Ok(()),
+        made => {
+            let _ = std::fs::remove_file(&socket);
+            made.map(drop)
+        }
     }
 }
 
@@ -2089,6 +2108,25 @@ pub fn plain_file_name(name: &str) -> bool {
         && name != ".."
         && !name.contains('/')
         && !name.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod temporary_folders {
+    use super::why_not_temporary;
+    use std::path::Path;
+
+    #[test]
+    fn a_project_is_unpacked_where_there_can_be_sockets() {
+        let d = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        assert_eq!(why_not_temporary(d.path()), None);
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+        // everybody can write in this one, which most computers have, but queues of messages only
+        let queues = Path::new("/dev/mqueue");
+        if queues.is_dir() {
+            let why = why_not_temporary(queues).unwrap_or_default();
+            assert!(why.contains("sockets"), "{why}");
+        }
+    }
 }
 
 #[cfg(test)]

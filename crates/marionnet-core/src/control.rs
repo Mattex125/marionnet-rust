@@ -425,6 +425,7 @@ impl Server {
             blinker: crate::sim::Blinker::start(&mut state.net.rng, state.events.clone()),
             nodes: Default::default(),
             cables: Default::default(),
+            ended: Default::default(),
             runner: runner.clone(),
         });
         let state = Arc::new(crate::events::Session::new(state));

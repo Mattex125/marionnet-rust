@@ -77,6 +77,10 @@ stays, with this line in the file `~/.marionnet/marionnet.conf` (make it, if it 
 MARIONNET_TMPDIR=/var/tmp
 ```
 
+It must be a folder on a disk of this computer, not on a USB stick: the networks need files there
+that the format of the sticks does not have. Marionnet says so, and uses another. A project
+itself can be on a stick: opened, saved, started from there.
+
 ## Drawing the network
 
 - **Add** a component from the dock on the left: click (it appears in view) or drag it onto the
@@ -200,8 +204,9 @@ from a script. What is different:
 
 - **One kernel for all of them**, your computer's. What needs a module of the kernel works when
   your computer has it, and nearly all do: IPv6, VLANs, tunnels, netfilter, traffic control,
-  multipath routes, `ip rule`, VXLAN. `iptables-legacy` gives its rules to the newer nftables
-  where the kernel no longer has the old tables.
+  multipath routes, `ip rule`, VXLAN, Open vSwitch. `iptables-legacy` gives its rules to the newer
+  nftables where the kernel no longer has the old tables. Where IPv6 is turned off in the kernel,
+  Kathará's P4 switch (`kathara/bmv2`) does not start, in Kathará either.
 - **Memory** is not a limit: a machine takes what it needs, about 10 MB when it does nothing.
 - **No graphical programs** in the machines, and no `eth42`, the original's hidden card that
   gives your computer access to a guest: to reach one from outside, use a *NAT bridge*.

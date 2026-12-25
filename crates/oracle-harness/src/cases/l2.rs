@@ -2579,6 +2579,15 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(240),
         run: l2_45,
     },
+    Case {
+        id: "L2-46",
+        level: Level::L2,
+        title:
+            "a machine whose network cards end at once: stopped, said once, nothing waits for it",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_46,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3256,5 +3265,42 @@ fn l2_45(ctx: &mut Ctx) -> R {
     s.ok("save")?;
     let saved = read_mar(&lab)?.text("netmodel/network.json");
     ensure!(saved.is_some_and(|t| !t.contains("\"m1\"")), "not saved");
+    Ok(())
+}
+
+// L2-46 — what the network cards of a machine are (a vde_switch each) ends as soon as it starts: a
+// broken installation, a folder without room. The machine is stopped and that is said, once; it
+// was started again for ever, with a save that waited for the end of that.
+fn l2_46(ctx: &mut Ctx) -> R {
+    let programs = (ctx.env.scratch).join(format!("no-cards-{}", std::process::id()));
+    std::fs::create_dir_all(&programs)?;
+    std::fs::write(programs.join("vde_switch"), "#!/bin/sh\nexit 1\n")?;
+    sh(&format!("chmod -R a+rx '{}'", programs.display()))?;
+    let mut o = l2_opts();
+    let prefix = format!("{}/", programs.display());
+    o.extra_env.push(("MARIONNET_VDE_PREFIX".into(), prefix));
+    let s = ctx.launch(&o)?;
+    new_project(&s, "lab.mar")?;
+    play(&s, "add machine m1\nsave")?;
+    s.ok("start m1")?;
+    let told = || -> Result<usize, Fault> {
+        let notes = s.ok("notifications")?.json["notifications"].clone();
+        let notes = notes.as_array().into_iter().flatten();
+        let of_it = |n: &&Value| n["body"].as_str().is_some_and(|b| b.contains("m1"));
+        Ok(notes.filter(of_it).count())
+    };
+    let any = wait_until(Duration::from_secs(20), || told().is_ok_and(|n| n > 0));
+    ensure!(any, "nothing was said");
+    // (when it would start again)
+    std::thread::sleep(Duration::from_secs(5));
+    let off = s.ctl("wait m1 --state=off --timeout=5")?;
+    let saved = s.ctl("save")?;
+    ensure!(
+        told()? == 1 && off.ok() && saved.ok(),
+        "{} / {} / {}",
+        off.raw,
+        saved.raw,
+        s.ok("notifications")?.raw
+    );
     Ok(())
 }

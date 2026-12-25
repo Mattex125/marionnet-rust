@@ -69,7 +69,8 @@ newest kernel it can run on, no longer an old one that does not boot; and the ke
 and variants you keep in `~/.marionnet` are seen. A loss written `5%`, with the sign, is a
 loss: it counted for nothing. A machine that does not want to shut down kept you waiting for more
 than a minute, in silence, also when you closed the project: now you are told, and *Power Off*
-ends it at once. `marionnet images` waited for ever for a site that does not answer: now it gives
+ends it at once. With the temporary folder on a USB stick no machine started: another is used, and
+the notice says why. `marionnet images` waited for ever for a site that does not answer: now it gives
 up, and says so.
 
 **An independent test** went through the whole program before this release. What it found, some
