@@ -168,13 +168,29 @@ pub fn startup_probes() {
     }
 }
 
+/// What root is told, in the words of the original, which goes on too.
+const TO_ROOT: (&str, &str) = (
+    "You should not be root!",
+    "Marionnet is running with UID 0; this is bad from a security point of view... Continuing \
+     anyway.",
+);
+
+fn is_root() -> bool {
+    unsafe { libc::geteuid() == 0 }
+}
+
 /// The session of a new process: options from the command line, the installed images, the
 /// runtime threads.
 pub fn new_server(args: &[String]) -> Result<Arc<Server>, String> {
     crate::config::set_options(crate::config::Options::from_args(args));
     let inv = Arc::new(Inventory::discover());
-    let server = Server::new(State::new(inv))
-        .map_err(|e| format!("cannot start the simulation threads: {e}"))?;
+    let mut state = State::new(inv);
+    if is_root() {
+        let (title, body) = TO_ROOT;
+        state.notes.push("warning", title, body, vec![]);
+    }
+    let server =
+        Server::new(state).map_err(|e| format!("cannot start the simulation threads: {e}"))?;
     crate::recovery::watch(&server);
     Ok(Arc::new(server))
 }
@@ -351,6 +367,9 @@ pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
     crate::config::set_options(crate::config::Options::from_args(args));
     startup_probes();
     let listener = bind(path).unwrap_or_else(|d| refuse(d));
+    if is_root() {
+        eprintln!("{prog}: {} {}", TO_ROOT.0, TO_ROOT.1);
+    }
     let server = match new_server(args) {
         Ok(s) => s,
         Err(e) => {

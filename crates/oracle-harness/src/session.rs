@@ -92,6 +92,8 @@ pub struct LaunchOpts {
     /// Run the program in this network namespace (`ip netns add`): what it does to the network
     /// of its computer stays in there.
     pub netns: Option<String>,
+    /// Started by root, not by the run user: for what the program says to root.
+    pub as_root: bool,
     pub ready_timeout: Duration,
 }
 
@@ -106,6 +108,7 @@ impl Default for LaunchOpts {
             extra_env: vec![],
             user_conf: None,
             netns: None,
+            as_root: false,
             ready_timeout: Duration::from_secs(90),
         }
     }
@@ -370,9 +373,10 @@ impl Session {
             .current_dir(dir.join("work"))
             .stdin(Stdio::null())
             .stdout(out)
-            .stderr(err)
-            .uid(env.run_uid)
-            .gid(env.run_gid);
+            .stderr(err);
+        if !opts.as_root {
+            cmd.uid(env.run_uid).gid(env.run_gid);
+        }
         if let Backend::Gui(_) = backend {
             // the session's Xvfb has no GL and no accessibility bus
             cmd.env("GDK_BACKEND", "x11")

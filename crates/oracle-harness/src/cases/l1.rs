@@ -1938,6 +1938,14 @@ pub static CASES: &[Case] = &[
         run: l1_29,
     },
     Case {
+        id: "L1-30",
+        level: Level::L1,
+        title: "started by root: it says that it should not be, and works",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l1_30,
+    },
+    Case {
         id: "L1-18",
         level: Level::L1,
         title: "control-channel contract without processes (~130 requests)",
@@ -2484,6 +2492,43 @@ fn l1_29(ctx: &mut Ctx) -> R {
             );
             ensure!(bodies == [expected.as_str()], "{chosen}: {told}");
         }
+        s.ok("close")?;
+    }
+    Ok(())
+}
+
+// L1-30 — started by root: it says that it should not be, once, and works. Nobody else is told.
+fn l1_30(ctx: &mut Ctx) -> R {
+    for as_root in [true, false] {
+        let s = ctx.launch(&LaunchOpts {
+            as_root,
+            ..Default::default()
+        })?;
+        let lab = new_project(&s, "lab.mar")?;
+        play(&s, "add hub h1\nsave")?;
+        let saved = read_mar(&lab)?.text("netmodel/network.json");
+        ensure!(
+            saved.is_some_and(|t| t.contains("\"h1\"")),
+            "the project was not saved"
+        );
+        let all = s.ok("notifications")?.json["notifications"].clone();
+        let told: Vec<_> = (all.as_array().into_iter().flatten())
+            .map(|n| (&n["kind"], &n["title"], &n["body"]))
+            .collect();
+        let expected = (
+            &json!("warning"),
+            &json!("You should not be root!"),
+            &json!(
+                "Marionnet is running with UID 0; this is bad from a security point of view... \
+                 Continuing anyway."
+            ),
+        );
+        let right = if as_root {
+            told == [expected]
+        } else {
+            told.is_empty()
+        };
+        ensure!(right, "started by root: {as_root}; it is told {all}");
         s.ok("close")?;
     }
     Ok(())
