@@ -494,6 +494,24 @@ async fn the_chosen_is_in_sight(ui: &Ui, dir: &Path) -> R {
         seen(&format!("moved by {key:?}"), "S1")?;
     }
 
+    // more is chosen than there is room for: the view does not go after it
+    for _ in 0..15 {
+        canvas.key(gdk::Key::Left, gdk::ModifierType::SHIFT_MASK);
+    }
+    canvas.key(gdk::Key::a, gdk::ModifierType::CONTROL_MASK);
+    settled(false, wide).await?;
+    put((wide / 2.0, high / 2.0));
+    canvas.press(at("S1"), none);
+    canvas.drag_to(40.0, 0.0, false);
+    canvas.release();
+    let to = (wide / 2.0 + 40.0, high / 2.0);
+    if !near(at("S1"), to) {
+        return Err(format!(
+            "all dragged: S1 is at {:?}, not at {to:?}",
+            at("S1")
+        ));
+    }
+
     // no room for others
     canvas.zoom_by(4.0);
     for _ in 0..6 {

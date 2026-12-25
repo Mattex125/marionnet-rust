@@ -444,16 +444,22 @@ impl Canvas {
         self.area.queue_draw();
     }
 
-    /// How much the view has to move for what is selected to be all in sight.
+    /// How much the view has to move for what is selected to be in sight.
     fn out_of_sight(&self) -> (f64, f64) {
         let m = self.model.borrow();
         let Some((l, t, r, b)) = m.selected_box() else {
             return (0.0, 0.0);
         };
         let ((l, t), (r, b), (w, h)) = (m.to_screen((l, t)), m.to_screen((r, b)), self.size());
-        // (where there is no room for all, its beginning)
         let by = |from: f64, to: f64, size: f64| {
-            (size - model::GRID - to).min(0.0).max(model::GRID - from)
+            let (first, last) = (model::GRID - from, size - model::GRID - to);
+            if first <= last {
+                0f64.clamp(first, last)
+            } else if from < size && to > 0.0 {
+                0.0 // there is no room for all, and a part is seen
+            } else {
+                first
+            }
         };
         (by(l, r, w), by(t, b, h))
     }
