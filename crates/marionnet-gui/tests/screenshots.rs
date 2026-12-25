@@ -4,8 +4,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Own `main` (`harness = false`). Opt-in: `MRN_SCREENSHOTS=<directory>` (the PNGs land
-//! there), root (taps), the guest images, an X display (`xvfb-run -s "-screen 0 1920x1080x24"`)
-//! and ImageMagick's `import`. The guests' xterm consoles are placed to the right of the
+//! there), root (taps), the guest images, an X display (`xvfb-run -s "-screen 0 1920x1080x24"`),
+//! ImageMagick's `import` and `xdotool`. The guests' xterm consoles are placed to the right of the
 //! window (`MARIONNET_TERMINAL`, a wrapper giving each a geometry), so that they never cover
 //! it; `console.png` is the first of them. Without the variable it is skipped, so
 //! `cargo test` never runs it.
@@ -95,6 +95,14 @@ async fn scenario(ui: Rc<Ui>, work: PathBuf, dir: PathBuf) -> R {
         WidgetExt::activate_action(&ui.window, a, v.as_ref())
             .unwrap_or_else(|e| panic!("{a}: {e}"));
     };
+    // the pointer out of the window, where it would have a tooltip shown
+    let away = std::process::Command::new("xdotool")
+        .args(["mousemove", "1900", "1060"])
+        .status()
+        .map_err(|e| format!("xdotool: {e}"))?;
+    if !away.success() {
+        return Err("xdotool could not move the pointer".into());
+    }
     // a path as a student would have it, in the status bar
     let course = work.join("networks");
     std::fs::create_dir_all(&course).map_err(|e| e.to_string())?;
@@ -137,8 +145,10 @@ async fn scenario(ui: Rc<Ui>, work: PathBuf, dir: PathBuf) -> R {
     until("on the canvas", 10, || ui.canvas.model().nodes.len() == 7).await?;
     ui.arrange("LR".into(), 0.9, false).await;
     act("win.show-addresses", None);
+    // (its request goes out at the main loop's next turn, and is a change to save too)
+    settle(200).await;
     ok(&ui, "save").await?;
-    settle(500).await;
+    until("saved", 10, || ui.project().saved).await?;
     shot(&ui, &dir, "1-design").await?;
 
     // run it

@@ -15,7 +15,7 @@
 use super::Ui;
 use crate::table::{Row, Table};
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::{gio, glib};
 use marionnet_core::control::Server;
 use marionnet_core::treeview::Row as TvRow;
 use serde_json::{json, Value};
@@ -377,6 +377,10 @@ fn flatten(
                 .enumerate()
                 .map(|(i, _)| i > 0 && editable)
                 .collect(),
+            id: match f["File name"].as_str() {
+                Some(cow) => cow.to_string(),
+                None => k.join(" "),
+            },
             key: k.clone(),
         });
         flatten(&r["children"], cols, depth + 1, &k, editable_at, out);
@@ -448,17 +452,35 @@ impl Ui {
             });
         });
         let ui = Rc::downgrade(self);
-        t.history.on_menu(move |_, x, y| {
-            let Some(ui) = ui.upgrade() else { return };
-            let pop = gtk::PopoverMenu::from_model(Some(&history_menu()));
-            pop.set_parent(&ui.tables.history.view);
-            pop.set_has_arrow(false);
-            pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-            pop.connect_closed(|p| {
-                let p = p.clone();
-                glib::idle_add_local_once(move || p.unparent());
+        t.documents.on_edit(move |row, col, text| {
+            let (Some(ui), Some(column)) = (ui.upgrade(), DOCUMENTS.get(col)) else {
+                return;
+            };
+            let id = row.id.clone();
+            glib::spawn_future_local(async move {
+                let job = move |st: &mut marionnet_core::project::State| {
+                    marionnet_core::api::edit_document(st, &id, column, &text)
+                };
+                if ui.link.with_state(job).await != Some(true) {
+                    ui.toast("The document could not be changed");
+                }
+                ui.refresh_tables();
             });
-            pop.popup();
+        });
+        for table in [&t.interfaces, &t.defects, &t.history, &t.documents] {
+            let ui = Rc::downgrade(self);
+            table.on_missed(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.refresh_tables();
+                }
+            });
+        }
+        let ui = Rc::downgrade(self);
+        t.history.on_menu(move |_, x, y| {
+            if let Some(ui) = ui.upgrade() {
+                let view = ui.tables.history.view.upcast_ref();
+                super::sim::popup_menu(view, &history_menu(), (x, y));
+            }
         });
         for f in &t.filters {
             let ui = Rc::downgrade(self);
@@ -621,6 +643,7 @@ impl Ui {
         d.add_responses(&[("cancel", "Cancel"), ("export", "Export")]);
         d.set_default_response(Some("export"));
         d.set_close_response("cancel");
+        d.set_focus(Some(&entry));
         let preset = self.answer.borrow().clone();
         let answer = match preset {
             Some(a) => a,
@@ -635,11 +658,11 @@ impl Ui {
         let r = self
             .link
             .with_state(move |st| marionnet_core::api::import_document(st, &p))
-            .await
-            .flatten();
+            .await;
         match r {
-            Some(_) => self.toast(&format!("{} imported", path.display())),
-            None => self.toast("This kind of document cannot be imported (PDF, PostScript, DVI, HTML, text, Markdown)"),
+            Some(Ok(_)) => self.toast(&format!("{} imported", path.display())),
+            Some(Err(why)) => self.toast(&why),
+            None => {}
         }
         self.refresh_tables();
     }
@@ -744,36 +767,23 @@ impl Ui {
             return false;
         }
         t.history.set_rows(keep(rows));
-        let docs = self
-            .link
-            .read_state(|st| {
-                st.net
-                    .documents
-                    .rows
-                    .iter()
-                    .map(|r| {
-                        (
-                            r.id.clone(),
-                            DOCUMENTS.iter().map(|c| r.str(c)).collect::<Vec<_>>(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .await
-            .unwrap_or_default();
+        let read = |st: &marionnet_core::project::State| {
+            let theirs = st.net.documents.editable_headers();
+            let editable: Vec<bool> = DOCUMENTS.iter().map(|c| theirs.contains(c)).collect();
+            let row = |r: &TvRow| Row {
+                depth: 0,
+                cells: DOCUMENTS.iter().map(|c| r.str(c)).collect(),
+                editable: editable.clone(),
+                key: vec![r.id.clone()],
+                id: r.id.clone(),
+            };
+            st.net.documents.rows.iter().map(row).collect::<Vec<Row>>()
+        };
+        let documents = self.link.read_state(read).await.unwrap_or_default();
         if !current() {
             return false;
         }
-        t.documents.set_rows(
-            docs.into_iter()
-                .map(|(id, cells)| Row {
-                    depth: 0,
-                    editable: vec![false; cells.len()],
-                    cells,
-                    key: vec![id],
-                })
-                .collect(),
-        );
+        t.documents.set_rows(documents);
         true
     }
 }

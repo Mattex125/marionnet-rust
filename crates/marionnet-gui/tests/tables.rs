@@ -326,6 +326,128 @@ async fn cells_and_menus(ui: Rc<Ui>, dir: PathBuf) -> R {
     Ok(())
 }
 
+/// The cell of a table that shows `text`.
+fn cell(table: &gtk::ColumnView, text: &str) -> Result<gtk::EditableLabel, String> {
+    fn find(w: &gtk::Widget, text: &str) -> Option<gtk::EditableLabel> {
+        if let Some(l) = w.downcast_ref::<gtk::EditableLabel>() {
+            return (l.text() == text && l.is_mapped()).then(|| l.clone());
+        }
+        let mut child = w.first_child();
+        while let Some(c) = child {
+            if let Some(l) = find(&c, text) {
+                return Some(l);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+    find(table.upcast_ref(), text).ok_or_else(|| format!("no cell shows {text:?}"))
+}
+
+/// What a script changes arrives in a table without moving the person who is at it: the row
+/// chosen stays the chosen one, a cell being written is left alone (the change arrives when it
+/// is left), and the keyboard never stays on a row that is gone.
+async fn a_person_at_a_table(ui: Rc<Ui>, dir: PathBuf) -> R {
+    ok(&ui, &format!("new {}", dir.join("person.mar").display())).await?;
+    for l in ["add machine m1", "add machine m2"] {
+        ok(&ui, l).await?;
+    }
+    let cows = ui
+        .link
+        .with_state(|st| {
+            let mut v = vec![];
+            for n in ["m1", "m2"] {
+                v.extend((0..3).filter_map(|_| st.net.history_add_state(n)));
+            }
+            st.changed();
+            v
+        })
+        .await
+        .ok_or("no core")?;
+    let [a1, a2, _, b1, b2, b3] = cows.as_slice() else {
+        return Err(format!("the states: {cows:?}"));
+    };
+    let table = ui.tables.history.clone();
+    let states = || -> Vec<String> {
+        let rows = table.rows();
+        rows.iter().map(|r| r.cells[4].clone()).collect()
+    };
+    let chosen = || table.selected().map(|r| r.cells[4].clone());
+    ui.show_view("snapshots");
+    load(&ui).await;
+    let model = table.view.model().and_downcast::<gtk::SingleSelection>();
+    let at = states()
+        .iter()
+        .position(|c| c == b2)
+        .ok_or("b2 not shown")?;
+    model.ok_or("no selection")?.set_selected(at as u32);
+
+    // a state above the chosen one goes, and one below it
+    for cow in [a1, b1] {
+        ok(&ui, &format!("history-del {cow}")).await?;
+        until_async("a state gone from the table", || {
+            let gone = !states().contains(cow);
+            async move { gone }
+        })
+        .await?;
+        if chosen().as_ref() != Some(b2) {
+            return Err(format!("{cow} went, and {:?} is chosen", chosen()));
+        }
+    }
+
+    // a comment is being written while a script writes another one
+    let comment = |cow: &str| {
+        let rows = table.rows();
+        let of = rows.iter().find(|r| r.cells[4] == cow);
+        of.map(|r| r.cells[3].clone()).unwrap_or_default()
+    };
+    for (cow, text) in [(a2, "first"), (b2, "second")] {
+        ok(&ui, &format!("history-set {cow} comment {text}")).await?;
+    }
+    until_async("the comments", || {
+        let there = comment(a2) == "first" && comment(b2) == "second";
+        async move { there }
+    })
+    .await?;
+    let shown = cell(&table.view, "second")?;
+    shown.start_editing();
+    shown.set_text("half a sent");
+    ok(&ui, &format!("history-set {a2} comment changed")).await?;
+    load(&ui).await;
+    if !shown.is_editing() || shown.text() != "half a sent" {
+        return Err(format!("the comment being written: {:?}", shown.text()));
+    }
+    if comment(a2) != "first" {
+        return Err("the table changed under a cell being written".into());
+    }
+    shown.stop_editing(false);
+    until_async("the change made meanwhile", || {
+        let there = comment(a2) == "changed" && comment(b2) == "second";
+        async move { there }
+    })
+    .await?;
+
+    // the keyboard is on a row that goes
+    let shown = cell(&table.view, "second")?;
+    shown.grab_focus();
+    let focus = || gtk::prelude::GtkWindowExt::focus(&ui.window);
+    if !focus().is_some_and(|f| f.is_ancestor(&table.view)) {
+        return Err(format!("the keyboard is not on the table: {:?}", focus()));
+    }
+    let left = table.rows().into_iter().filter(|r| r.cells[4] != *b2);
+    table.set_rows(left.collect());
+    if let Some(f) = focus().filter(|f| !f.is_ancestor(&ui.window)) {
+        return Err(format!("the keyboard is on what is gone: {f:?}"));
+    }
+    if !states().contains(b3) || states().contains(b2) {
+        return Err(format!("the states shown: {:?}", states()));
+    }
+    ui.show_view("topology");
+    ok(&ui, "close --no-save").await?;
+    eprintln!("tables: a person at a table is left where they are");
+    Ok(())
+}
+
 async fn documents(ui: Rc<Ui>, dir: PathBuf) -> R {
     let p = dir.join("docs.mar");
     ok(&ui, &format!("new {}", p.display())).await?;
@@ -372,6 +494,26 @@ async fn documents(ui: Rc<Ui>, dir: PathBuf) -> R {
         }
     })
     .await?;
+    // what the oracle lets one write of it
+    let written = [
+        (0, "The lab's notes"),
+        (3, "Read them  before -- not after"),
+    ];
+    for (col, text) in written {
+        let r = ui.tables.documents.rows()[0].clone();
+        if !r.editable[col] {
+            return Err(format!("the document's column {col} cannot be edited"));
+        }
+        ui.tables.documents.edit(&r, col, text);
+        until_async(text, || {
+            let ui = ui.clone();
+            async move {
+                load(&ui).await;
+                ui.tables.documents.rows()[0].cells[col] == text
+            }
+        })
+        .await?;
+    }
     ok(&ui, "save").await?;
     let mine = ok(&ui, "documents").await?;
     ok(&ui, "close --no-save").await?;
@@ -430,6 +572,9 @@ fn main() {
         let (out, d) = (out.clone(), d.clone());
         glib::spawn_future_local(async move {
             let mut r = cells_and_menus(ui.clone(), d.clone()).await;
+            if r.is_ok() {
+                r = a_person_at_a_table(ui.clone(), d.clone()).await;
+            }
             if r.is_ok() {
                 r = documents(ui.clone(), d).await;
             }

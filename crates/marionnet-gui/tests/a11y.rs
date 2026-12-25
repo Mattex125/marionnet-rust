@@ -1,6 +1,7 @@
 // Accessibility smoke test: every action of the window can be reached from the keyboard
-// (an accelerator, a menu, a focusable button, or the context menu the Menu key opens), and
-// no button that shows only an icon is left without a name.
+// (an accelerator, a menu, a focusable button, or the context menu the Menu key opens), no
+// button that shows only an icon is left without a name, the menus show all their entries, and
+// the keyboard is where one writes when a dialog opens, never in the panel that is hidden.
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -93,6 +94,103 @@ fn tree_actions(root: &gtk::Widget, out: &mut BTreeSet<String>) {
     }
 }
 
+/// The first widget under `w` (itself included) that `is` says.
+fn find(w: &gtk::Widget, is: &dyn Fn(&gtk::Widget) -> bool) -> Option<gtk::Widget> {
+    if is(w) {
+        return Some(w.clone());
+    }
+    let children = std::iter::successors(w.first_child(), |c| c.next_sibling());
+    children.into_iter().find_map(|c| find(&c, is))
+}
+
+/// A menu that opened shorter than its entries scrolls: its last one is out of sight.
+fn whole(menu: &gtk::Popover) -> R {
+    let scrolls = |w: &gtk::Widget| {
+        let s = w.downcast_ref::<gtk::ScrolledWindow>();
+        s.is_some_and(|s| {
+            let a = s.vadjustment();
+            w.is_mapped() && a.upper() > a.page_size() + 0.5
+        })
+    };
+    match find(menu.upcast_ref(), &scrolls) {
+        Some(_) => Err("a menu opened too short for its entries".into()),
+        None => Ok(()),
+    }
+}
+
+/// Where the keyboard is: never in the panel that is hidden, and on the name where a dialog
+/// asks for one; and what the question says before something is deleted.
+async fn the_keyboard_and_the_dialogs(ui: &Rc<Ui>) -> R {
+    let window: &gtk::Widget = ui.window.upcast_ref();
+    let focus = || gtk::prelude::GtkWindowExt::focus(&ui.window);
+    ui.canvas.select(&[]);
+    until("no inspector", || !ui.inspector_ready("m1")).await?;
+    glib::timeout_future(Duration::from_millis(500)).await;
+    let split = find(window, &|w| w.is::<adw::OverlaySplitView>());
+    let split = split.and_downcast::<adw::OverlaySplitView>();
+    let panel = split.and_then(|s| s.sidebar()).ok_or("no panel")?;
+    let mut stops = BTreeSet::new();
+    for _ in 0..100 {
+        ui.window.child_focus(gtk::DirectionType::TabForward);
+        let Some(f) = focus() else { continue };
+        if f == panel || f.is_ancestor(&panel) {
+            return Err(format!("Tab went to {f:?}, in the panel that is hidden"));
+        }
+        stops.insert(f.as_ptr() as usize);
+    }
+    if stops.len() < 10 {
+        return Err(format!("Tab stops at {} places only", stops.len()));
+    }
+
+    let act =
+        |a: &str| WidgetExt::activate_action(&ui.window, a, None).map_err(|e| format!("{a}: {e}"));
+    let closed = || match ui.window.visible_dialog() {
+        // (libadwaita 1.5 ignores a close while the dialog is still appearing)
+        Some(d) => {
+            d.close();
+            false
+        }
+        None => true,
+    };
+    for action in ["win.rename", "win.template-save"] {
+        ui.canvas.select(&["m1"]);
+        act(action)?;
+        until("the dialog", || ui.window.visible_dialog().is_some()).await?;
+        until("the keyboard on the name", || {
+            focus().is_some_and(|f| f.ancestor(gtk::Entry::static_type()).is_some())
+        })
+        .await
+        .map_err(|e| format!("{action}: {e}: {:?}", focus()))?;
+        until("the dialog closed", closed).await?;
+    }
+    for (cable, says) in [
+        (None, "Its cables are deleted too. This cannot be undone."),
+        (Some("c1"), "This cannot be undone."),
+    ] {
+        match cable {
+            Some(c) => ui.canvas.select_cable(Some(c)),
+            None => ui.canvas.select(&["m1"]),
+        }
+        act("win.delete")?;
+        until("the question", || ui.window.visible_dialog().is_some()).await?;
+        let dialog = ui.window.visible_dialog();
+        let dialog = dialog
+            .and_downcast::<adw::AlertDialog>()
+            .ok_or("no question")?;
+        let title = format!("Delete {}?", cable.unwrap_or("m1"));
+        if dialog.heading().as_deref() != Some(&title) || dialog.body() != says {
+            let (h, b) = (dialog.heading(), dialog.body());
+            return Err(format!("before {title} the question is {h:?}, {b:?}"));
+        }
+        until("the question closed", closed).await?;
+    }
+    let model = ui.canvas.model();
+    if model.nodes.len() != 2 || model.cables.len() != 1 {
+        return Err("something was deleted, or added, without an answer".into());
+    }
+    Ok(())
+}
+
 async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
     let app = ui.window.application().ok_or("no application")?;
     WidgetExt::activate_action(
@@ -130,6 +228,7 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
         while let Some(x) = c {
             c = x.next_sibling();
             if let Some(p) = x.downcast_ref::<gtk::Popover>() {
+                whole(p)?;
                 p.popdown();
             }
         }
@@ -168,6 +267,8 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
         "a11y: {} actions, each reachable from the keyboard; every icon-only button named",
         ui.window.list_actions().len() + app.list_actions().len()
     );
+    the_keyboard_and_the_dialogs(&ui).await?;
+    eprintln!("a11y: Tab stays out of the hidden panel, a dialog opens on what one writes");
     ui.link.request("close --no-save").await;
     Ok(())
 }

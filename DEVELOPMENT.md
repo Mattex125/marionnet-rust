@@ -151,7 +151,8 @@ Continuous integration (`.github/workflows/`):
 - `ci.yml`, every push to `main` and every pull request (by hand on any other branch, Actions →
   ci → Run workflow): formatting, clippy, unit and property tests, L1 on the Rust backend against
   the goldens (with an image skeleton instead of the images), on x86-64 and on ARM, and the GUI
-  (its tests and L1 on the `gui` backend, under Xvfb);
+  (its tests and L1 on the `gui` backend, under Xvfb; its tests once more in Debian 13, Ubuntu
+  26.04 and Arch, each with the GTK it has: `ci/window-tests.sh`);
 - `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
   own runners:
   - K1 and K2 on every push and pull request (Kathará's lab reader and the import, against
@@ -186,7 +187,8 @@ It needs Linux x86_64, sudo, `/dev/net/tun`, about 15 GB free, Python 3.12+ for 
 Docker daemon for K3 and K4 (Kathará goes into a venv under `~/.cache/marionnet-ci`), and a CPU
 without AMX for L3-18, L3-22 and K4. With containers for guests, on ARM too, it is two commands,
 on a computer that can be thrown away (a virtual machine: the first changes its system, installs
-the package, and creates the user `mrn` with its images):
+the package, and creates the user `mrn` with its images; with `--switches` also those of the P4
+and SDN labs, 1 GB more, or C-13 is skipped):
 
 ```bash
 sudo ci/setup-containers.sh dist/marionnet-rs_*.deb

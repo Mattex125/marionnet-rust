@@ -2,9 +2,10 @@
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+use crate::ensure;
 use crate::mar::Mar;
 use crate::norm::Normalizer;
-use crate::session::{chown_tree, Session};
+use crate::session::{chown_tree, LaunchOpts, Session};
 use crate::suite::{fail, Ctx, Fault};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -311,6 +312,75 @@ pub fn open_fresh(ctx: &Ctx, path: &Path) -> Result<(Session, crate::ctl::Reply)
     let s = ctx.launch_default()?;
     let r = s.ctl(&format!("open {} --timeout=60", path.display()))?;
     Ok((s, r))
+}
+
+/// The session after `dead`: it finds what that one left in its temporary folder.
+pub fn next_session(ctx: &Ctx, dead: &Session, mut o: LaunchOpts) -> Result<Session, Fault> {
+    let tmp = dead.dir.join("tmp").display().to_string();
+    for var in ["MARIONNET_TMPDIR", "TMPDIR"] {
+        o.extra_env.push((var.into(), tmp.clone()));
+    }
+    ctx.launch(&o)
+}
+
+/// Wait until a session says that there is work of a dead one, as `name`.
+pub fn told_of_work(s: &Session, name: &str) -> Result<(), Fault> {
+    let said = || std::fs::read_to_string(s.dir.join("session.stderr")).unwrap_or_default();
+    let this = |l: &str| l.contains("ended abruptly: ") && l.contains(&format!(" {name} ("));
+    let it_is = || said().lines().any(this);
+    ensure!(
+        wait_until(Duration::from_secs(120), it_is),
+        "the next session does not tell of {name}: {:?}",
+        said()
+    );
+    Ok(())
+}
+
+/// `marionnet recover ARGS`, in the environment of `s`: what it says.
+fn recover_command(s: &Session, args: &[&str]) -> Result<String, Fault> {
+    let out = s.once_more(&[&["recover"], args].concat())?;
+    let said = [out.stdout, out.stderr].concat();
+    let said = String::from_utf8_lossy(&said).trim().to_string();
+    ensure!(out.status.success(), "recover {args:?}: {said}");
+    Ok(said)
+}
+
+/// The unsaved work that `dead` left, as `recover --list` tells it: names and folders. What else
+/// it tells of is of the user of this computer. No case may touch that, so none gives the
+/// command without a folder: it would take all there is.
+fn work_of(s: &Session, dead: &Session) -> Result<Vec<(String, String)>, Fault> {
+    let tmp = std::fs::canonicalize(dead.dir.join("tmp"))?;
+    let listed = recover_command(s, &["--list"])?;
+    let one = |l: &str| {
+        let (of, dir) = l.split_once("): ")?;
+        let name = of.split(" (").next()?;
+        Path::new(dir)
+            .starts_with(&tmp)
+            .then(|| (name.to_string(), dir.to_string()))
+    };
+    Ok(listed.lines().filter_map(one).collect())
+}
+
+/// There is nothing to recover of `dead`.
+pub fn nothing_to_recover(s: &Session, dead: &Session) -> Result<(), Fault> {
+    let work = work_of(s, dead)?;
+    ensure!(work.is_empty(), "to be recovered: {work:?}");
+    Ok(())
+}
+
+/// `marionnet recover`: the project that it makes of the work of `dead`, called `name`.
+pub fn recover(s: &Session, dead: &Session, name: &str) -> Result<PathBuf, Fault> {
+    let work = work_of(s, dead)?;
+    let [(it, dir)] = work.as_slice() else {
+        return fail(format!("to be recovered: {work:?}"));
+    };
+    let said = recover_command(s, &[dir])?;
+    let file = said.strip_prefix(&format!("{it} ("));
+    let file = file.and_then(|s| s.split_once("): ")).map(|(_, f)| f);
+    match file.filter(|f| it == name && Path::new(f).is_file()) {
+        Some(file) => Ok(file.into()),
+        None => fail(format!("{name} was not recovered: {said}")),
+    }
 }
 
 /// Copy a file into another session's work dir (owned by the run user).

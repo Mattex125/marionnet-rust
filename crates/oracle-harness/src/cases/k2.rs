@@ -19,7 +19,8 @@
 // K2-01: the hand-made labs of kathara/edge_cases.py (most of them refused by Kathará), and the
 //        labs written here, one per rule of the translation;
 // K2-02: every lab of Kathara-Labs at its pinned commit (MRN_KATHARA_LABS);
-// K2-03: the projects of K2-02, opened by the original (needs it installed).
+// K2-03: the projects of K2-02, opened by the original (needs it installed);
+// K2-04: the lab in a .zip.
 
 use super::common::{norm_snapshot, sh};
 use super::k1;
@@ -27,6 +28,7 @@ use crate::session::{chown_tree, Backend, Session};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -148,54 +150,93 @@ impl Uf {
     }
 }
 
-/// The base64 payload of a startup script, decoded and listed (files and links only).
-fn payload_files(rc: &str, scratch: &Path) -> Result<BTreeSet<String>, String> {
+/// Files by their paths: `MODE CONTENT IN BASE64`, or `-> TARGET` for a link.
+type Files = BTreeMap<String, String>;
+
+fn file_shown(mode: u32, content: &[u8]) -> String {
+    use base64::Engine;
+    let content = base64::engine::general_purpose::STANDARD.encode(content);
+    format!("{:o} {content}", mode & 0o7777)
+}
+
+/// The files that a startup script carries.
+fn payload_files(rc: &str) -> Result<Files, String> {
     let Some(at) = rc.find("<<'MRN_KATHARA_PAYLOAD'\n") else {
-        return Ok(BTreeSet::new());
+        return Ok(Files::new());
     };
     let body = &rc[at + "<<'MRN_KATHARA_PAYLOAD'\n".len()..];
     let end = body
         .find("\nMRN_KATHARA_PAYLOAD\n")
         .ok_or("the payload has no end marker")?;
-    let b64: String = body[..end].lines().collect();
     if body[..end].lines().any(|l| l.len() > 76) {
         return Err("a payload line is longer than 76 characters".into());
     }
-    let f = scratch.join("payload.b64");
-    std::fs::write(&f, b64).map_err(|e| e.to_string())?;
-    let out = sh(&format!(
-        "base64 -d '{}' | tar tzvf - | grep -v '^d' | sed -E 's/^([^ ]+ +){{5}}//; s/ -> .*$//'",
-        f.display()
-    ))
-    .map_err(fault_text)?;
-    Ok(out.lines().map(String::from).collect())
+    use base64::Engine;
+    let tar_gz = base64::engine::general_purpose::STANDARD
+        .decode(body[..end].lines().collect::<String>())
+        .map_err(|e| e.to_string())?;
+    let read = || -> std::io::Result<Files> {
+        let mut out = Files::new();
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(&tar_gz[..]));
+        for e in tar.entries()? {
+            let mut e = e?;
+            let name = e.path()?.to_string_lossy().to_string();
+            let mode = e.header().mode()?;
+            if let Some(target) = e.link_name()? {
+                out.insert(name, format!("-> {}", target.display()));
+            } else if e.header().entry_type().is_file() {
+                let mut content = vec![];
+                std::io::Read::read_to_end(&mut e, &mut content)?;
+                out.insert(name, file_shown(mode, &content));
+            } else if mode != 0o755 && !name.starts_with("shared") {
+                out.insert(name, format!("a folder with the mode {mode:o}"));
+            }
+        }
+        Ok(out)
+    };
+    read().map_err(|e| e.to_string())
 }
 
-/// What the payload of device `name` must carry: its folder, its scripts, shared's (captures
-/// excluded).
-fn expected_files(lab: &Path, name: &str) -> Result<BTreeSet<String>, String> {
-    let members: Vec<String> = [
-        name.to_string(),
-        format!("{name}.startup"),
-        format!("{name}.shutdown"),
-        "shared.startup".into(),
-        "shared.shutdown".into(),
-        "shared".into(),
-    ]
-    .into_iter()
-    .filter(|m| lab.join(m).symlink_metadata().is_ok())
-    .collect();
-    if members.is_empty() {
-        return Ok(BTreeSet::new());
+/// `shared/` of a lab, which Kathará mounts as it is.
+fn shared_files(lab: &Path) -> std::io::Result<Files> {
+    use std::os::unix::fs::MetadataExt;
+    let mut out = Files::new();
+    let mut folders = vec![lab.join("shared")];
+    while let Some(d) = folders.pop().filter(|d| d.is_dir()) {
+        for e in std::fs::read_dir(d)? {
+            let p = e?.path();
+            let name = p.strip_prefix(lab).unwrap().to_string_lossy().to_string();
+            let m = p.symlink_metadata()?;
+            if m.is_symlink() {
+                out.insert(name, format!("-> {}", p.read_link()?.display()));
+            } else if m.is_dir() {
+                folders.push(p);
+            } else {
+                out.insert(name, file_shown(m.mode(), &std::fs::read(&p)?));
+            }
+        }
     }
-    let quoted: Vec<String> = members.iter().map(|m| format!("'{m}'")).collect();
-    let out = sh(&format!(
-        "cd '{}' && find {} ! -type d ! -name '*.pcap' ! -name '*.pcapng'",
-        lab.display(),
-        quoted.join(" ")
-    ))
-    .map_err(fault_text)?;
-    Ok(out.lines().map(String::from).collect())
+    Ok(out)
+}
+
+/// What is not the same in the two, shortly.
+fn files_differ(got: &Files, want: &Files) -> Option<String> {
+    let names: BTreeSet<&String> = got.keys().chain(want.keys()).collect();
+    let shown = |f: Option<&String>| -> String {
+        f.map_or("absent".into(), |t| t.chars().take(60).collect())
+    };
+    let differ: Vec<String> = names
+        .into_iter()
+        .filter(|n| got.get(*n) != want.get(*n))
+        .map(|n| {
+            format!(
+                "{n}: {}, in Kathará {}",
+                shown(got.get(n)),
+                shown(want.get(n))
+            )
+        })
+        .collect();
+    (!differ.is_empty()).then(|| differ.into_iter().take(3).collect::<Vec<_>>().join("; "))
 }
 
 /// The project open in `s`, imported from `lab` (Kathará's `model`, the import's `report`),
@@ -461,14 +502,32 @@ fn invariants(
                 bad.push(format!("{m}: the exec command {c} is not in the script"));
             }
         }
-        match (payload_files(text, scratch), expected_files(lab, name)) {
-            (Ok(got), Ok(want)) if got != want => bad.push(format!(
-                "{m}: the payload carries {:?}, the lab has {:?}",
-                got.difference(&want).take(3).collect::<Vec<_>>(),
-                want.difference(&got).take(3).collect::<Vec<_>>()
-            )),
-            (Err(e), _) | (_, Err(e)) => bad.push(format!("{m}: payload: {e}")),
-            _ => {}
+        // its files: those of its container in Kathará, and the shared ones
+        let got = match payload_files(text) {
+            Ok(f) => f,
+            Err(e) => {
+                bad.push(format!("{m}: the files: {e}"));
+                continue;
+            }
+        };
+        if d["files"].get("error").is_some() {
+            // Kathará does not start the lab: whatever is done of it, the report tells
+            if !items
+                .iter()
+                .any(|i| i["device"] == d["name"] && i["what"].as_str().unwrap_or("").contains('/'))
+            {
+                bad.push(format!(
+                    "{m}: files Kathará refuses are missing from the report"
+                ));
+            }
+            continue;
+        }
+        let mut want = shared_files(lab)?;
+        for (n, f) in d["files"].as_object().into_iter().flatten() {
+            want.insert(n.clone(), f.as_str().unwrap_or("").into());
+        }
+        if let Some(why) = files_differ(&got, &want) {
+            bad.push(format!("{m}: the files differ: {why}"));
         }
     }
     // the collision domains
@@ -534,7 +593,7 @@ fn import_all(
     roundtrip: bool,
 ) -> Result<Vec<PathBuf>, Fault> {
     let list: Vec<String> = labs.iter().map(list_line).collect();
-    let models = k1::kathara_dump(&list)?;
+    let models = k1::kathara_dump(&list, true)?;
     let root = s.work().join("k2");
     std::fs::create_dir_all(&root)?;
     let scratch = k1::scratch(ctx, "check")?;
@@ -707,11 +766,12 @@ fn own_labs(dir: &Path) -> Result<Vec<Lab>, Fault> {
     w("ext", "lab.ext", "A eth0.10\n")?;
     conf("dep", "a[0]=A\nb[0]=A\nc[0]=A\n".into())?;
     w("dep", "lab.dep", "c: a b\nb: a\n")?;
-    conf("files", "r1[0]=A\nr2[0]=A\nr3[0]=A\n".into())?;
+    conf("files", "r1[0]=A\nr2[0]=A\nr3[0]=A\nr4[0]=A\n".into())?;
     w("files", "r1/etc/frr/frr.conf", "router ospf\n")?;
     w("files", "r1/etc/hosts", "127.0.0.1 localhost r1\n")?;
-    w("files", "r1/root/capture.pcap", "not carried")?;
+    w("files", "r1/root/capture.pcap", "carried")?;
     w("files", "r1/root/notes with spaces.txt", "kept\n")?;
+    w("files", "r1/root/.DS_Store", "left behind")?;
     w(
         "files",
         "r1.startup",
@@ -721,7 +781,28 @@ fn own_labs(dir: &Path) -> Result<Vec<Lab>, Fault> {
     w("files", "r2.startup", "exit 3\n")?;
     w("files", "shared.startup", "echo shared\n")?;
     w("files", "shared/tool.sh", "echo tool\n")?;
-    std::os::unix::fs::symlink("frr.conf", dir.join("files/r1/etc/frr/link.conf"))?;
+    symlink("frr.conf", dir.join("files/r1/etc/frr/link.conf"))?;
+    // written on Windows: every text of a device, and nothing else
+    w("files", "r3.startup", "\u{feff}ip link set eth0 up\r\n")?;
+    w("files", "r3/etc/a.conf", "one\r\ntwo\rthree\n")?;
+    w("files", "r3/etc/a.pdf", "%PDF-1.4\r\n")?;
+    w("files", "shared/windows.txt", "as it is\r\n")?;
+    std::fs::write(dir.join("files/r3/etc/latin1.conf"), b"perch\xe9\r\n")?;
+    std::fs::write(dir.join("files/r3/etc/data"), b"\0\x01\x02\xff\r\n")?;
+    w("files", "r3/root/run.sh", "#!/bin/sh\n")?;
+    std::fs::set_permissions(
+        dir.join("files/r3/root/run.sh"),
+        std::fs::Permissions::from_mode(0o700),
+    )?;
+    // links: to a file of another device, to a folder of the lab, to the folder of a device
+    w("files", "common/deep/f.txt", "in common\n")?;
+    symlink("../../r1/etc/hosts", dir.join("files/r3/etc/hosts"))?;
+    symlink("../../common", dir.join("files/r3/root/common"))?;
+    symlink("r1", dir.join("files/r4"))?;
+    symlink("../common/deep/f.txt", dir.join("files/shared/link.txt"))?;
+    conf("link_to_nowhere", "pc[0]=A\n".into())?;
+    std::fs::create_dir_all(dir.join("link_to_nowhere/pc/etc"))?;
+    symlink("/no/where", dir.join("link_to_nowhere/pc/etc/link"))?;
     conf(
         "meta",
         "LAB_DESCRIPTION=\"A lab, with: punctuation\"\nLAB_VERSION=1.0\nLAB_AUTHOR=\"Ann O'Nymous\"\n\
@@ -763,6 +844,126 @@ fn k2_01(ctx: &mut Ctx) -> R {
     let r = session(ctx).and_then(|s| import_all(ctx, &s, &labs, true).map(|_| ()));
     let _ = std::fs::remove_dir_all(&dir);
     r
+}
+
+/// make_zips.py LAB OUT: the archives of one lab as the programs that make them do: with its
+/// folder, without it, by .NET (`\` between folders), on a Mac, with a few bytes before;
+/// without its lab.conf; with two labs; with a link to a file of the computer.
+const MAKE_ZIPS: &str = r##"
+import sys, zipfile
+from pathlib import Path
+lab, out = Path(sys.argv[1]), Path(sys.argv[2])
+files = {p.relative_to(lab).as_posix(): p.read_bytes() for p in lab.rglob("*") if p.is_file()}
+def make(name, content, system=3, modes={}):
+    with zipfile.ZipFile(out / name, "w") as z:
+        for n, data in content:
+            i = zipfile.ZipInfo("x")
+            i.filename, i.create_system = n, system
+            i.external_attr = modes.get(n, 0o100644) << 16 if system == 3 else 0
+            z.writestr(i, data)
+def under(folder, content=files):
+    return [(folder + n, d) for n, d in content.items()]
+make("folder.zip", under("campus/"))
+make("campus.zip", under(""))
+make("windows.zip", [(n.replace("/", "\\"), d) for n, d in under("campus/")], system=0)
+make("mac.zip", under("campus/") + under("__MACOSX/campus/._"))
+(out / "prefix.zip").write_bytes(b"#!/bin/sh\n" + (out / "folder.zip").read_bytes())
+bare = {n: d for n, d in files.items() if n != "lab.conf"}
+make("no_conf.zip", under("campus/", bare))
+make("two.zip", under("a/") + under("b/"))
+make("link.zip", under("campus/") + [("campus/pc1/etc/link", b"/etc/passwd")],
+     modes={"campus/pc1/etc/link": 0o120777})
+"##;
+
+/// A lab that comes in a .zip is the lab of its folder.
+fn k2_04(ctx: &mut Ctx) -> R {
+    let s = session(ctx)?;
+    let dir = s.work().join("k2-zip");
+    let lab = dir.join("campus");
+    let w = |file: &str, text: &str| -> std::io::Result<()> {
+        let p = lab.join(file);
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        std::fs::write(p, text)
+    };
+    w("lab.conf", "pc1[0]=A\npc2[0]=A\n")?;
+    w("pc1.startup", "ip link set eth0 up\r\n")?;
+    w("pc1/etc/a.conf", "a\n")?;
+    w("pc2/etc/a.conf", "b\n")?;
+    let text = |p: &Path| p.display().to_string();
+    k1::script(&["-c", MAKE_ZIPS, &text(&lab), &text(&dir)])?;
+    chown_tree(&dir, s.env());
+    let import = |src: &str, flags: &str| -> Result<_, Fault> {
+        let r = s.ctl(&format!(
+            "import-kathara {} {} --force --no-save{flags}",
+            dir.join(src).display(),
+            dir.join("out.mar").display(),
+        ))?;
+        Ok(r)
+    };
+    let good = |src: &str, flags: &str| -> Result<(Value, Value), Fault> {
+        let r = import(src, flags)?;
+        if !r.ok() {
+            return fail(format!("{src}{flags}: {}", r.raw));
+        }
+        let report = r.json["report"].clone();
+        if report["lab"] != "campus" {
+            return fail(format!("{src}{flags}: the lab is called {}", report["lab"]));
+        }
+        Ok((snapshot(&s)?, report))
+    };
+    // times are not the same in the archives, so the payloads are compared by what they hold
+    let files = |project: &Value, machine: &str| -> Result<Files, Fault> {
+        payload_files(project["rc"][machine].as_str().unwrap_or("")).map_err(Fault::Fail)
+    };
+    // the project, but for the name of the imported report's file, which is new every time
+    let document = regex::Regex::new(r"document-\d+").unwrap();
+    let model = |project: &Value| -> String {
+        let text = serde_json::to_string_pretty(&project["model"]).unwrap();
+        document.replace_all(&text, "document").into_owned()
+    };
+    let (want, _) = good("campus", "")?;
+    for (src, flags) in [
+        ("folder.zip", ""),
+        ("campus.zip", ""),
+        ("windows.zip", ""),
+        ("mac.zip", ""),
+        ("prefix.zip", ""),
+        ("no_conf.zip", " --force-lab"),
+    ] {
+        let (got, _) = good(src, flags)?;
+        // without a lab.conf Kathará makes devices without interfaces
+        if flags.is_empty() && model(&got) != model(&want) {
+            return fail(format!(
+                "{src}: another project:\n{}",
+                crate::suite::first_diff(&model(&want), &model(&got))
+            ));
+        }
+        for pc in ["pc1", "pc2"] {
+            if let Some(why) = files_differ(&files(&got, pc)?, &files(&want, pc)?) {
+                return fail(format!("{src}: the files differ from the folder's: {why}"));
+            }
+        }
+    }
+    // a link out of the archive does not take the files of who imports it
+    let (got, report) = good("link.zip", "")?;
+    let link = files(&got, "pc1")?.get("pc1/etc/link").cloned();
+    let told = report["items"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|i| i["what"] == "pc1/etc/link"));
+    if link.as_deref() != Some("-> /etc/passwd") || !told {
+        return fail(format!("link.zip: {link:?}, in the report: {told}"));
+    }
+    for (src, why) in [
+        ("no_conf.zip", "holds no lab.conf"),
+        ("two.zip", "holds 2 labs"),
+    ] {
+        let r = import(src, "")?;
+        if r.ok() || !r.json["detail"].as_str().unwrap_or("").contains(why) {
+            return fail(format!("{src}: not refused for {why:?}: {}", r.raw));
+        }
+    }
+    let _ = s.ctl("close --no-save");
+    Ok(())
 }
 
 /// The project `p` as the original sees it, opened in its session `o` (as `name`).
@@ -914,5 +1115,13 @@ pub static CASES: &[Case] = &[
         needs: &[Need::KatharaPy, Need::Oracle],
         timeout: Duration::from_secs(1800),
         run: k2_03,
+    },
+    Case {
+        id: "K2-04",
+        level: Level::K2,
+        title: "Kathará import: a lab in a .zip, however it was made, is the lab of its folder",
+        needs: &[Need::KatharaPy],
+        timeout: Duration::from_secs(120),
+        run: k2_04,
     },
 ];

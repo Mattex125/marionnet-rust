@@ -145,12 +145,13 @@ pub fn by_id(id: &str) -> Option<Snippet> {
 
 /// The text after inserting a snippet at the end (on a line of its own).
 pub fn insert(content: &str, s: &Snippet) -> String {
-    let mut out = content.to_string();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str(&s.text);
-    out
+    format!("{content}{}", addition(content, s))
+}
+
+/// What is added at the end of a script to insert a snippet.
+pub fn addition(content: &str, s: &Snippet) -> String {
+    let on_its_line = content.is_empty() || content.ends_with('\n');
+    format!("{}{}", if on_its_line { "" } else { "\n" }, s.text)
 }
 
 #[cfg(test)]

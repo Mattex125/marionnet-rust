@@ -13,6 +13,8 @@
 use super::marshal;
 use super::{counters, fail, treeview, xforest, Error, Result};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -326,10 +328,12 @@ impl Documents {
     }
 }
 
-/// `tar`, and what it complains of when it fails.
+/// `tar`, and what it complains of when it fails. A Ctrl+C in the terminal is for Marionnet, which
+/// ends when the project is written, and not for `tar`: the file would be left half done.
 fn tar(args: &[String]) -> std::result::Result<(), String> {
     let st = Command::new("tar")
         .args(args)
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -425,7 +429,7 @@ pub fn create(
     }
     args.push(root.to_string());
     let write = || match tar(&args) {
-        Ok(()) => Ok(None),
+        Ok(()) => keep(archive).map(|()| None),
         // (a truncated archive cannot be listed to its end)
         Err(e) if tar(&["-tzf".into(), archive.display().to_string()]).is_ok() => Ok(Some(e)),
         // the first line is the cause, the others its consequences (and the archive is known)
@@ -441,9 +445,11 @@ pub fn create(
     let written = if file.is_file() {
         write_beside(&file, write).or_else(|e| write_over(&file, working_dir, write, e))
     } else if file.exists() {
-        write()
+        // (a pipe would be written when somebody reads it, a device would keep nothing)
+        Err("it is not a file".into())
     } else {
-        write().inspect_err(|_| drop(fs::remove_file(&file)))
+        // (what the name leads to, where it is a link to a file that was not there)
+        write().inspect_err(|_| drop(fs::canonicalize(&file).and_then(fs::remove_file)))
     };
     written.map_err(|e| Error(format!("{} cannot be written ({e})", archive.display())))
 }
@@ -451,10 +457,43 @@ pub fn create(
 /// An archive written: `tar`'s words on what it left out, or why it is not there.
 type Written = std::result::Result<Option<String>, String>;
 
+/// Have a file that was just written on the disk. Otherwise a computer that goes off in the next
+/// half a minute leaves an empty one, and what the project was before is deleted right after.
+fn keep(file: &Path) -> std::result::Result<(), String> {
+    // (a file system that cannot do it says so with other errors)
+    let lost = [libc::EIO, libc::ENOSPC, libc::EDQUOT];
+    let file = fs::OpenOptions::new().write(true).open(file);
+    match file.and_then(|f| f.sync_all()) {
+        Err(e) if e.raw_os_error().is_some_and(|n| lost.contains(&n)) => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// What a file was while it is written anew: its name, this, and the number of the process.
+const BEFORE: &str = ".before-";
+
+/// What `file` was before a save that did not end (Marionnet was killed, the computer went off),
+/// if it is still beside it.
+pub fn before_its_last_save(file: &Path) -> Option<PathBuf> {
+    let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let mut start = file.file_name()?.to_os_string();
+    start.push(BEFORE);
+    let of_a_process = |e: &fs::DirEntry| {
+        let name = e.file_name();
+        let number = name.as_bytes().strip_prefix(start.as_bytes());
+        number.is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit))
+    };
+    let all = fs::read_dir(file.parent()?).ok()?.flatten();
+    let last = all
+        .filter(of_a_process)
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+    last.map(|e| e.path())
+}
+
 /// Write `file` anew; what it was waits beside it, and comes back if that fails.
 fn write_beside(file: &Path, write: impl Fn() -> Written) -> Written {
     let mut aside = file.to_path_buf().into_os_string();
-    aside.push(format!(".before-{}", std::process::id()));
+    aside.push(format!("{BEFORE}{}", std::process::id()));
     let mode = fs::metadata(file).map(|m| m.permissions());
     fs::rename(file, &aside).map_err(|e| e.to_string())?;
     let written = write();
@@ -470,6 +509,9 @@ fn write_beside(file: &Path, write: impl Fn() -> Written) -> Written {
 /// The same without room for the two of them there (`why`: a full disk, a quota): what the
 /// file was waits in the project's temporary folder.
 fn write_over(file: &Path, dir: &Path, write: impl Fn() -> Written, why: String) -> Written {
+    // (`tar` would leave it as it is, and it would pass for the new one)
+    let writable = fs::OpenOptions::new().write(true).open(file);
+    writable.map_err(|e| e.to_string())?;
     let copy = dir.join("previous.mar");
     let written = match fs::copy(file, &copy) {
         Ok(_) => write().inspect_err(|_| drop(fs::copy(&copy, file))),

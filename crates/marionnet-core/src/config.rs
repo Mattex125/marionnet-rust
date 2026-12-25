@@ -47,8 +47,8 @@ impl Options {
     }
 }
 
-/// The options of the session: set from the command line at start-up, some of them
-/// changeable afterwards (the oracle's Options menu, see [`crate::api`]).
+/// The options of the session: set from the command line at start-up. Only the debug mode can
+/// be changed afterwards (see [`crate::api`]): the locks of an exam are not the student's.
 static OPTIONS: RwLock<Option<Options>> = RwLock::new(None);
 
 /// Set at startup.
@@ -64,7 +64,7 @@ pub fn options() -> Options {
         .unwrap_or_default()
 }
 
-/// Change the options in place (debug mode, deletion in exam mode).
+/// Change the options in place (debug mode).
 pub fn update_options(f: impl FnOnce(&mut Options)) {
     let mut g = OPTIONS.write().unwrap_or_else(|p| p.into_inner());
     let mut o = g.clone().unwrap_or_default();

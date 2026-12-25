@@ -15,10 +15,11 @@
 //!   directory): unpacked before the start, packed again once the machine has ended, whoever
 //!   ended it.
 //! - **Death.** This program is killed with Marionnet (parent-death signal). A guardian, a
-//!   small process of its own, holds the other end of a pipe: when this program is gone, by
-//!   its own will or not, it removes the container.
-//! - **Failure.** What went wrong is said in a file ([`super::error_of`]), which Marionnet
-//!   adds to its own message.
+//!   small process of its own, holds the other end of a pipe: when this program is gone it
+//!   removes the container, whose disk it saves first if this program could not. Marionnet's
+//!   working folder is locked as long as one of the two lives ([`crate::recovery`]).
+//! - **Failure.** Why it does not run, or what it lost, is said in a file
+//!   ([`super::error_of`], [`super::lost_of`]), which Marionnet adds to its own message.
 
 use super::net;
 use crate::uml::{guest_file, new_guest_file, reopen};
@@ -33,6 +34,7 @@ use std::os::unix::net::{SocketAddr, UnixDatagram};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,6 +48,10 @@ const CAPABILITIES: &str =
 
 /// The label by which the containers of a dead `marionnet-container` are recognized.
 const OWNER_LABEL: &str = "org.marionnet.owner";
+/// Those that say where what is on their disk goes ([`Rest`]).
+const COW_LABEL: &str = "org.marionnet.disk";
+const HOSTFS_LABEL: &str = "org.marionnet.hostfs";
+const CONTROL_LABEL: &str = "org.marionnet.control";
 
 /// How long a machine may take to shut down before it is killed (Marionnet's own limit, for
 /// any machine, is `uml::UML_HIERARCHY_KILL_DEADLINE`).
@@ -54,6 +60,22 @@ const STOP_DEADLINE: Duration = Duration::from_secs(65);
 /// a computer that is slow, or busy with many machines that start together. A plug that cannot
 /// work ends by itself, at once.
 const PLUG_DEADLINE: Duration = Duration::from_secs(60);
+/// How long Podman may take for one thing: it does those of all the machines in turn.
+const PODMAN_DEADLINE: Duration = Duration::from_secs(120);
+/// How long to answer a question, when somebody waits for it.
+const QUESTION_DEADLINE: Duration = Duration::from_secs(20);
+/// How long once the machine that needs it has been told to end.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// The machine has been told to end.
+static TOLD: AtomicBool = AtomicBool::new(false);
+/// It has started, or it cannot: from now on what it is told is listened to at once.
+static BOOTED: AtomicBool = AtomicBool::new(false);
+
+/// Was this machine told to end before it was up? Nothing that it still waits for is of use.
+fn told_to_end() -> bool {
+    TOLD.load(Ordering::Relaxed) && !BOOTED.load(Ordering::Relaxed)
+}
 
 // ---- the command line ----------------------------------------------------------------------
 
@@ -100,6 +122,12 @@ fn cards(line: &CommandLine) -> Vec<Card> {
         .collect()
 }
 
+/// The name of a machine as that of a computer, which has a limit of its own (64 bytes for the
+/// kernel, 63 in a network).
+fn host_name(name: &str) -> &str {
+    name.get(..63).unwrap_or(name)
+}
+
 /// The words of the command line that the guest's scripts can read, as they do in a UML guest
 /// (which exports its whole /proc/cmdline).
 fn guest_parameters(line: &CommandLine, image: &str) -> String {
@@ -115,10 +143,12 @@ fn guest_parameters(line: &CommandLine, image: &str) -> String {
         "timezone",
         "umid",
     ] {
-        out.push_str(&format!(
-            "export {key}={}\n",
-            crate::uml::quote(line.get(key).unwrap_or(""))
-        ));
+        let value = line.get(key).unwrap_or("");
+        let value = match key {
+            "hostname" => host_name(value),
+            _ => value,
+        };
+        out.push_str(&format!("export {key}={}\n", crate::uml::quote(value)));
     }
     out.push_str(&format!(
         "export virtual_disk={}\n",
@@ -217,7 +247,15 @@ const NO_PODMAN: &str = "podman is not installed: it is what runs the machines o
 
 /// `podman ARGS`: its output, or the reason it gives.
 pub(crate) fn podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, String> {
-    let out = run_podman(args)?;
+    outcome(run_podman(args, PODMAN_DEADLINE)?)
+}
+
+/// The same, for a question that somebody waits the answer of.
+pub(crate) fn ask_podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, String> {
+    outcome(run_podman(args, QUESTION_DEADLINE)?)
+}
+
+fn outcome(out: Output) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
@@ -225,17 +263,42 @@ pub(crate) fn podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<String, St
     }
 }
 
-/// `podman ARGS`, however it ends.
-fn run_podman<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Result<Output, String> {
-    Command::new("podman")
+/// `podman ARGS`, however it ends: but it does end, by `limit`.
+fn run_podman<S: AsRef<std::ffi::OsStr>>(args: &[S], limit: Duration) -> Result<Output, String> {
+    let podman = Command::new("podman")
         .args(args)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => NO_PODMAN.to_string(),
             _ => format!("podman: {e}"),
-        })
+        })?;
+    let (pid, t0) = (podman.id(), Instant::now());
+    let (tx, rx) = channel();
+    std::thread::spawn(move || tx.send(podman.wait_with_output()));
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(out) => return out.map_err(|e| format!("podman: {e}")),
+            Err(_) if t0.elapsed() > if told_to_end() { GRACE } else { limit } => break,
+            Err(_) => {}
+        }
+    }
+    let waited = t0.elapsed().as_secs();
+    // in order, if it can
+    kill(pid as i32, libc::SIGTERM);
+    if rx.recv_timeout(Duration::from_secs(2)).is_err() {
+        crate::uml::kill_descendants_then(pid);
+    }
+    let verb = args.first().map(|a| a.as_ref().to_string_lossy());
+    let verb = verb.unwrap_or_default();
+    Err(format!(
+        "{NO_ANSWER}: `podman {verb}` was given {waited} seconds"
+    ))
 }
+
+pub(crate) const NO_ANSWER: &str = "Podman does not answer";
 
 /// What Podman complains of, in its own words: `Error: …`, or an error in the lines of its log
 /// (`time="…" level=error msg="…"`), whose warnings say nothing of the outcome.
@@ -265,7 +328,7 @@ fn reason(out: &Output) -> String {
 /// Is the image on this computer? Podman's own troubles are not a no, even if it ends in the
 /// same way when it has some.
 pub(crate) fn has_image(reference: &str) -> Result<bool, String> {
-    let out = run_podman(&["image", "exists", reference])?;
+    let out = run_podman(&["image", "exists", reference], QUESTION_DEADLINE)?;
     let trouble = complaint(&String::from_utf8_lossy(&out.stderr));
     match (out.status.code(), trouble) {
         (Some(0), _) => Ok(true),
@@ -317,10 +380,72 @@ fn tar(args: &[&std::ffi::OsStr]) -> Result<(), String> {
 
 // ---- the guardian --------------------------------------------------------------------------
 
-/// Start the process that removes `container` when this one is gone: not a child of ours (it
+/// What a container leaves, whose program is gone.
+struct Rest {
+    container: String,
+    cow: Option<PathBuf>,
+    hostfs: PathBuf,
+    control: PathBuf,
+}
+
+impl Rest {
+    /// As the labels of the container say.
+    fn of(container: &str) -> Option<Rest> {
+        let labels = podman(&[
+            "container",
+            "inspect",
+            "-f",
+            "{{json .Config.Labels}}",
+            container,
+        ])
+        .ok()?;
+        let labels: serde_json::Value = serde_json::from_str(&labels).ok()?;
+        let path = |l: &str| labels[l].as_str().map(PathBuf::from);
+        Some(Rest {
+            container: container.to_string(),
+            cow: path(COW_LABEL).filter(|p| !p.as_os_str().is_empty()),
+            hostfs: path(HOSTFS_LABEL)?,
+            control: path(CONTROL_LABEL)?,
+        })
+    }
+
+    fn labels(&self) -> [(&str, String); 3] {
+        let cow = self.cow.clone().unwrap_or_default();
+        [
+            (COW_LABEL, cow.display().to_string()),
+            (HOSTFS_LABEL, self.hostfs.display().to_string()),
+            (CONTROL_LABEL, self.control.display().to_string()),
+        ]
+    }
+
+    /// Save the disk of the machine. If it was not up yet there is nothing new on it, and
+    /// perhaps not all that there was.
+    fn save(&self) {
+        let (Some(cow), true) = (&self.cow, pid_of(&self.control).is_some()) else {
+            return;
+        };
+        // nothing moves any more (one that is suspended cannot be stopped as it is)
+        let _ = podman(&["unpause", &self.container]);
+        let _ = podman(&["stop", "-t", "0", &self.container]);
+        let saved = upper_of(&self.container).and_then(|upper| pack(&upper, cow));
+        if let Err(e) = saved {
+            let name = self.control.file_stem().unwrap_or_default();
+            let why = format!("the disk of {} was not saved: {e}\n", name.display());
+            let _ = std::fs::write(self.control.join(super::LOST_FILE), why);
+        }
+        let _ = own(&self.hostfs);
+    }
+
+    fn remove(&self) {
+        let _ = podman(&["rm", "-f", "-t", "0", "--ignore", &self.container]);
+    }
+}
+
+/// Start the process that removes the container when this one is gone: not a child of ours (it
 /// must outlive a `kill` of our descendants), waiting on a pipe whose other end closes with us.
-/// To be called before any thread starts.
-fn start_guardian(container: &str) -> Result<OwnedFd, String> {
+/// A word on that pipe says that the disk is saved, or that there is nothing to save. To be
+/// called before any thread starts.
+fn start_guardian(rest: Rest) -> Result<File, String> {
     let mut fds = [0i32; 2];
     if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
         return Err(io_error("pipe"));
@@ -343,50 +468,28 @@ fn start_guardian(container: &str) -> Result<OwnedFd, String> {
             }
             libc::prctl(libc::PR_SET_NAME, c"marionnet-guard".as_ptr());
             let mut pipe = File::from_raw_fd(fds[0]);
-            let _ = pipe.read(&mut [0u8]);
+            let in_order = pipe.read_exact(&mut [0u8]).is_ok();
             // the signals back to what podman expects
             for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
                 libc::signal(s, libc::SIG_DFL);
             }
-            let _ = podman(&["rm", "-f", "-t", "0", "--ignore", container]);
+            if !in_order {
+                rest.save();
+            }
+            rest.remove();
             libc::_exit(0)
         },
         child => unsafe {
             libc::waitpid(child, std::ptr::null_mut(), 0);
             libc::close(fds[0]);
-            Ok(OwnedFd::from_raw_fd(fds[1]))
+            Ok(File::from_raw_fd(fds[1]))
         },
     }
 }
 
-fn boot_id() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
-}
-
-/// What an [`OWNER_LABEL`] holds: this process, told from any other with the same number.
-fn owner_label() -> String {
-    let pid = std::process::id();
-    let start = crate::uml::starttime(pid).unwrap_or(0);
-    format!("{pid} {start} {}", boot_id())
-}
-
-/// Does the process an [`OWNER_LABEL`] names still run?
-fn owner_is_alive(label: &str) -> bool {
-    let mut w = label.split_whitespace();
-    let (pid, start, boot) = (w.next(), w.next(), w.next());
-    boot == Some(boot_id().as_str())
-        && pid
-            .and_then(|p| p.parse().ok())
-            .and_then(crate::uml::starttime)
-            .is_some_and(|t| start.and_then(|s| s.parse().ok()) == Some(t))
-}
-
-/// Remove the containers whose `marionnet-container` died together with its guardian (the
-/// computer went down, say). Looked for once in a while, not at every start, where the user
-/// has a private place to remember it.
-fn remove_orphans() {
+/// [`end_orphans`], once in a while, not at every start, where the user has a private place to
+/// remember it.
+fn look_for_orphans() {
     if let Some(run) = std::env::var_os("XDG_RUNTIME_DIR") {
         let mark = Path::new(&run).join("marionnet-container");
         let age = std::fs::metadata(&mark)
@@ -397,18 +500,88 @@ fn remove_orphans() {
         }
         let _ = std::fs::write(&mark, b"");
     }
+    end_orphans();
+}
+
+/// Remove the containers whose `marionnet-container` died together with its guardian (the
+/// computer went down, say); the disk of one whose working folder is still there is saved in it.
+pub fn end_orphans() {
     let format = format!("{{{{.Names}}}}\t{{{{index .Labels \"{OWNER_LABEL}\"}}}}");
     let filter = format!("label={OWNER_LABEL}");
     let Ok(list) = podman(&["ps", "-a", "--filter", &filter, "--format", &format]) else {
         return;
     };
     for line in list.lines() {
-        if let Some((name, owner)) = line.split_once('\t') {
-            if !owner_is_alive(owner) {
-                let _ = podman(&["rm", "-f", "-t", "0", "--ignore", name]);
-            }
+        let Some((name, owner)) = line.split_once('\t') else {
+            continue;
+        };
+        if crate::remains::is_running(owner) {
+            continue;
         }
+        let Some(rest) = Rest::of(name) else {
+            let _ = podman(&["rm", "-f", "-t", "0", "--ignore", name]);
+            continue;
+        };
+        let folder = rest.control.parent().filter(|d| d.is_dir());
+        // somebody has that folder: its guardian, which is at work
+        let hold = folder.map(crate::recovery::Hold::exclusive);
+        if matches!(hold, Some(None)) {
+            continue;
+        }
+        // (which has just finished, perhaps: the container is gone then, its disk is saved)
+        if hold.is_some() && Rest::of(name).is_some() {
+            rest.save();
+        }
+        rest.remove();
     }
+}
+
+/// Where the changes of the disk of a container are.
+fn upper_of(container: &str) -> Result<PathBuf, String> {
+    let field = "{{.GraphDriver.Data.UpperDir}}";
+    let upper = podman(&["container", "inspect", "-f", field, container])?;
+    if upper.starts_with('/') {
+        Ok(PathBuf::from(upper))
+    } else {
+        Err(
+            "Podman's storage on this computer is not an overlay, which the disks of the \
+             machines need (`marionnet doctor` says more)"
+                .into(),
+        )
+    }
+}
+
+/// Pack the changes of a disk into the COW file. The machine has ended: nothing moves.
+fn pack(upper: &Path, cow: &Path) -> Result<(), String> {
+    let mut part = cow.as_os_str().to_owned();
+    part.push(".part");
+    let done = tar(&[
+        "--exclude=./run/*".as_ref(),
+        "--exclude=./tmp/*".as_ref(),
+        "-C".as_ref(),
+        upper.as_os_str(),
+        "-cf".as_ref(),
+        &part,
+        ".".as_ref(),
+    ])
+    .and_then(|_| std::fs::rename(&part, cow).map_err(|e| e.to_string()));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+/// What the machine's other users own in its shared folder is not, on this side, this user's:
+/// it could be neither archived with the project nor removed. A User-Mode Linux guest has no
+/// such files (its `chown` is refused).
+fn own(hostfs: &Path) -> Result<(), String> {
+    if reopen(hostfs) || unsafe { libc::geteuid() } == 0 {
+        return Ok(());
+    }
+    let folder = hostfs.display().to_string();
+    podman(&["unshare", "chown", "-R", "-h", "0:0", &folder])?;
+    reopen(hostfs);
+    Ok(())
 }
 
 // ---- the control socket --------------------------------------------------------------------
@@ -491,11 +664,11 @@ impl Machine {
         }
     }
 
-    /// Say why the machine does not run, or what it lost.
-    fn complain(&mut self, why: &str) {
+    /// Say (in `file`) why the machine does not run, or what it lost.
+    fn complain(&mut self, file: &str, why: &str) {
         self.log(why);
         eprintln!("marionnet-container: {}: {why}", self.umid);
-        let _ = std::fs::write(self.control.join(super::ERROR_FILE), format!("{why}\n"));
+        let _ = std::fs::write(self.control.join(file), format!("{why}\n"));
     }
 
     fn new(line: CommandLine) -> Result<Machine, String> {
@@ -509,7 +682,7 @@ impl Machine {
         let image = super::image_of_file(Path::new(image_file))
             .ok_or_else(|| format!("{image_file} names no container image"))?;
         std::fs::create_dir_all(&control).map_err(|e| format!("{}: {e}", control.display()))?;
-        for stale in [super::ERROR_FILE, "mconsole", "pid"] {
+        for stale in [super::ERROR_FILE, super::LOST_FILE, "mconsole", "pid"] {
             let _ = std::fs::remove_file(control.join(stale));
         }
         Ok(Machine {
@@ -554,7 +727,7 @@ impl Machine {
             Some("router") => 1,
             _ => 0,
         };
-        let owner = format!("{OWNER_LABEL}={}", owner_label());
+        let owner = format!("{OWNER_LABEL}={}", crate::remains::myself());
         let pidfile = self.control.join("pid").display().to_string();
         let mut args: Vec<String> = [
             "create",
@@ -565,7 +738,7 @@ impl Machine {
             "--label",
             &owner,
             "--hostname",
-            &self.umid,
+            host_name(&self.umid),
             // the image is downloaded beforehand, never by a start
             "--pull=never",
             "--network=none",
@@ -596,6 +769,9 @@ impl Machine {
         ]
         .map(String::from)
         .to_vec();
+        for (label, value) in self.rest().labels() {
+            args.extend(["--label".into(), format!("{label}={value}")]);
+        }
         if let Some(zone) = time_zone(self.line.get("timezone"), Path::new("/")) {
             args.extend(["--tz".into(), zone.into()]);
         }
@@ -627,7 +803,7 @@ impl Machine {
             .map(String::from),
         );
         podman(&args).map_err(|e| {
-            if e == NO_PODMAN {
+            if e == NO_PODMAN || e.starts_with(NO_ANSWER) {
                 e
             } else if has_image(&self.image) == Ok(false) {
                 format!(
@@ -639,17 +815,7 @@ impl Machine {
                 format!("Podman cannot create the machine: {e}")
             }
         })?;
-        let field = "{{.GraphDriver.Data.UpperDir}}";
-        let upper = podman(&["container", "inspect", "-f", field, &self.container])?;
-        if upper.starts_with('/') {
-            Ok(PathBuf::from(upper))
-        } else {
-            Err(
-                "Podman's storage on this computer is not an overlay, which the disks of the \
-                 machines need (`marionnet doctor` says more)"
-                    .into(),
-            )
-        }
+        upper_of(&self.container)
     }
 
     /// Unpack the disk's state, if there is one, into the container just created.
@@ -683,43 +849,23 @@ impl Machine {
         Ok(())
     }
 
-    /// Pack the disk's changes into the COW file. The machine has ended: nothing moves.
     fn save(&mut self) -> Result<(), String> {
         let (Some(cow), Some(upper)) = (self.cow.clone(), self.upper.clone()) else {
             return Ok(());
         };
-        let mut part = cow.clone().into_os_string();
-        part.push(".part");
-        let done = tar(&[
-            "--exclude=./run/*".as_ref(),
-            "--exclude=./tmp/*".as_ref(),
-            "-C".as_ref(),
-            upper.as_os_str(),
-            "-cf".as_ref(),
-            &part,
-            ".".as_ref(),
-        ])
-        .and_then(|_| std::fs::rename(&part, &cow).map_err(|e| e.to_string()));
-        if let Err(e) = done {
-            let _ = std::fs::remove_file(&part);
-            return Err(e);
-        }
+        pack(&upper, &cow)?;
         let size = std::fs::metadata(&cow).map(|m| m.len()).unwrap_or(0);
         self.log(&format!("disk state saved: {size} bytes"));
         Ok(())
     }
 
-    /// What the machine's other users own in its shared folder is not, on this side, this
-    /// user's: it could be neither archived with the project nor removed. A User-Mode Linux
-    /// guest has no such files (its `chown` is refused).
-    fn take_back(&mut self) {
-        if reopen(&self.hostfs) || unsafe { libc::geteuid() } == 0 {
-            return;
-        }
-        let folder = self.hostfs.display().to_string();
-        match podman(&["unshare", "chown", "-R", "-h", "0:0", &folder]) {
-            Ok(_) => drop(reopen(&self.hostfs)),
-            Err(e) => self.log(&format!("the shared folder: {e}")),
+    /// What it leaves when this program is gone.
+    fn rest(&self) -> Rest {
+        Rest {
+            container: self.container.clone(),
+            cow: self.cow.clone(),
+            hostfs: self.hostfs.clone(),
+            control: self.control.clone(),
         }
     }
 
@@ -973,11 +1119,14 @@ impl Machine {
     }
 
     fn run(&mut self) -> i32 {
+        // of this program, and of its guardian after it
+        let folder = self.control.parent();
+        let _hold = folder.and_then(crate::recovery::Hold::shared);
         // before any thread: a guardian that keeps no lock of one
-        let guardian = match start_guardian(&self.container) {
+        let mut guardian = match start_guardian(self.rest()) {
             Ok(g) => g,
             Err(e) => {
-                self.complain(&e);
+                self.complain(super::ERROR_FILE, &e);
                 return 1;
             }
         };
@@ -986,7 +1135,8 @@ impl Machine {
         let socket = match UnixDatagram::bind(self.control.join("mconsole")) {
             Ok(s) => Arc::new(s),
             Err(e) => {
-                self.complain(&format!("{}: {e}", self.control.display()));
+                let why = format!("{}: {e}", self.control.display());
+                self.complain(super::ERROR_FILE, &why);
                 return 1;
             }
         };
@@ -995,6 +1145,9 @@ impl Machine {
             let mut b = [0u8; HEADER + MAX_DATA];
             while let Ok((n, from)) = reader.recv_from(&mut b) {
                 if let Some(r) = request(&b[..n]) {
+                    if ["cad", "halt", "reboot"].iter().any(|v| r.starts_with(v)) {
+                        TOLD.store(true, Ordering::Relaxed);
+                    }
                     if requests.send(Event::Request(r, from)).is_err() {
                         return;
                     }
@@ -1002,6 +1155,7 @@ impl Machine {
             }
         });
         let booted = self.boot(&tx);
+        BOOTED.store(true, Ordering::Relaxed);
         let status = match booted {
             Ok(()) => {
                 for i in 0.. {
@@ -1015,18 +1169,21 @@ impl Machine {
                         None => break,
                     }
                 }
-                std::thread::spawn(remove_orphans);
+                std::thread::spawn(look_for_orphans);
                 self.live(&socket, &rx);
                 self.log("ended");
                 self.journal();
                 if let Err(e) = self.save() {
-                    self.complain(&format!("the disk of {} was not saved: {e}", self.umid));
+                    let why = format!("the disk of {} was not saved: {e}", self.umid);
+                    self.complain(super::LOST_FILE, &why);
                 }
-                self.take_back();
+                if let Err(e) = own(&self.hostfs) {
+                    self.log(&format!("the shared folder: {e}"));
+                }
                 0
             }
             Err(e) => {
-                self.complain(&e);
+                self.complain(super::ERROR_FILE, &e);
                 1
             }
         };
@@ -1038,7 +1195,7 @@ impl Machine {
             let _ = std::fs::remove_file(self.control.join(f));
         }
         self.log("done");
-        drop(guardian);
+        let _ = guardian.write_all(b".");
         status
     }
 }
@@ -1099,6 +1256,7 @@ fn forward_signals(events: Sender<Event>) {
     let signals = Signals::block(&[libc::SIGINT, libc::SIGTERM]);
     std::thread::spawn(move || loop {
         signals.wait();
+        TOLD.store(true, Ordering::Relaxed);
         if events.send(Event::PowerOff).is_err() {
             return;
         }
@@ -1317,18 +1475,6 @@ mod tests {
         assert_eq!(&r[HEADER..HEADER + 7], b"Unknown");
         assert_eq!(reply(Ok(""))[0..12], [0u8; 12]);
         assert_eq!(reply(Ok(&"x".repeat(900))).len(), HEADER + MAX_DATA);
-    }
-
-    #[test]
-    fn only_a_living_owner_keeps_its_container() {
-        assert!(owner_is_alive(&owner_label()));
-        let me = owner_label();
-        let (pid, rest) = me.split_once(' ').unwrap();
-        let (start, boot) = rest.split_once(' ').unwrap();
-        assert!(!owner_is_alive(&format!("{pid} {start} another-boot")));
-        assert!(!owner_is_alive(&format!("{pid} 1 {boot}")));
-        assert!(!owner_is_alive(&format!("999999999 {start} {boot}")));
-        assert!(!owner_is_alive(""));
     }
 
     #[test]

@@ -238,78 +238,50 @@ pub fn capture(s: &Server, node: &str, name: &str) -> Result<Template, String> {
 
 /// Make `node` (a new component of the template's kind) what the template says: the
 /// fields in the registry's order (the number of ports and the distribution before what
-/// depends on them), the scripts, the interfaces. The first refusal stops it.
-pub fn apply(s: &Server, t: &Template, node: &str) -> Value {
-    let Some(d) = registry::by_key(&t.kind) else {
-        return json!({"ok": false, "detail": format!("no kind {}", t.kind)});
+/// depends on them), the scripts, the interfaces. What is refused (a distribution that is not
+/// installed on this computer) does not stop the rest: returns why, for each.
+pub fn apply(s: &Server, t: &Template, node: &str) -> Vec<String> {
+    let mut refused = vec![];
+    let mut note = |r: Value| {
+        let ok = r["ok"] == true;
+        if !ok {
+            refused.push(r["detail"].as_str().unwrap_or("refused").to_string());
+        }
+        ok
     };
+    let Some(d) = registry::by_key(&t.kind) else {
+        return vec![format!("no kind {}", t.kind)];
+    };
+    let mut distribution = true;
     // field by field, in the registry's order, each against what the component has then
     // (a distribution changes its kernel and variant): only what differs is set
     for f in &d.fields {
         let Some(v) = t.fields.get(&f.key) else {
             continue;
         };
+        if !distribution && matches!(f.key.as_str(), "kernel" | "variant") {
+            continue; // those of the distribution that is not here
+        }
         let now = s.dispatch(&format!("get {node} {}", f.key)).0.to_value();
         if now["fields"][&f.key].as_str() == Some(v.as_str()) {
             continue;
         }
-        let r = s.set_field(node, &f.key, v).to_value();
-        if r["ok"] != true {
-            return r;
-        }
+        let done = note(s.set_field(node, &f.key, v).to_value());
+        distribution &= done || f.key != "distrib";
     }
     for (port, m) in &t.interfaces {
         for (slug, v) in m {
-            let r = s
-                .dispatch(&format!("ifconfig-set {node} {port} {slug} {v}"))
-                .0
-                .to_value();
-            if r["ok"] != true {
-                return r;
-            }
+            let line = format!("ifconfig-set {node} {port} {slug} {v}");
+            note(s.dispatch(&line).0.to_value());
         }
     }
     for (key, (on, content)) in &t.scripts {
-        let r = rc_set_job(s, node, key, content, *on);
-        if r["ok"] != true {
-            return r;
-        }
+        note(
+            s.write_script(node, Some(key), content.clone(), *on)
+                .to_value(),
+        );
     }
-    json!({"ok": true})
-}
-
-/// `rc-set <node> --field=<key> --from=<file>`: the content goes through a file of its own
-/// (created exclusively, mode 0600, removed when done), in a directory without spaces (the
-/// request line splits on them).
-pub fn rc_set_job(s: &Server, node: &str, key: &str, content: &str, enabled: bool) -> Value {
-    use std::io::Write;
-    let dir = marionnet_core::model::temporary_directory();
-    let dir = if dir.to_string_lossy().contains(char::is_whitespace) {
-        std::env::temp_dir()
-    } else {
-        dir
-    };
-    let mut file = match tempfile::Builder::new()
-        .prefix(".marionnet-script-")
-        .tempfile_in(&dir)
-    {
-        Ok(f) => f,
-        Err(e) => {
-            return json!({"ok": false, "detail": format!("cannot write a temporary file in {}: {e}", dir.display())})
-        }
-    };
-    if let Err(e) = file
-        .write_all(content.as_bytes())
-        .and_then(|_| file.flush())
-    {
-        return json!({"ok": false, "detail": format!("cannot write a temporary file: {e}")});
-    }
-    let line = format!(
-        "rc-set {node} --field={key} --from={} {}",
-        file.path().display(),
-        if enabled { "--enable" } else { "--disable" }
-    );
-    s.dispatch(&line).0.to_value()
+    refused
 }
 
 #[cfg(test)]

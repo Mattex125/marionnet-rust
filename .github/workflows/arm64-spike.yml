@@ -8,30 +8,41 @@ concurrency:
   group: trial-${{ github.sha }}
   cancel-in-progress: false
 jobs:
-  vm:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: "Ubuntu 26.04 x86-64", runner: ubuntu-24.04, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img", cases: "all" }
-          - { name: "Debian 13 x86-64", runner: ubuntu-24.04, image: "https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2", cases: "all" }
-          - { name: "Ubuntu 26.04 ARM, emulated", runner: ubuntu-24.04-arm, image: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img", cases: "C-02 C-03 C-10 C-11 L3-01 L3-12 L3-23" }
-    name: vm (${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+  build:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
-      - run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev dpkg-dev >/dev/null
-      - run: cargo build --release
-      - name: The package
+      - run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev >/dev/null
+      - run: ci/window-tests.sh pack window-tests
+      - uses: actions/upload-artifact@v7
+        with:
+          name: window-tests
+          path: window-tests/
+          retention-days: 3
+  window:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:26.04", "archlinux:latest"]
+    name: window (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: window-tests
+          path: window-tests/
+      - run: crates/oracle-harness/fixtures/images-skeleton/make-skeleton.sh "$RUNNER_TEMP/images"
+      - name: Three times
         run: |
-          mkdir bin
-          cp target/release/{marionnet,marionnet-rs,marionnet_uml_port_helper,marionnet-container,mrn-suite,mrn-spy,mrn-fake-uml} bin/
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          packaging/deb/build-deb.sh "$version" bin
-      - name: A whole computer
-        run: PAGES="${{ matrix.pages }}" bash ci/vm.sh "${{ matrix.image }}" ${{ matrix.cases }}
+          for i in 1 2 3; do
+            ci/window-tests.sh play "${{ matrix.image }}" window-tests "$RUNNER_TEMP/images/share/marionnet" > out 2>&1 && r=ok || r=FAILED
+            cat out
+            grep "^::error" out | sed "s/^::error/::warning/" || true
+            echo "::notice title=${{ matrix.image }} $i $r::$(grep -v '^::' out | tail -n 12 | tr '\t\n' '  ' | cut -c1-900)"
+          done

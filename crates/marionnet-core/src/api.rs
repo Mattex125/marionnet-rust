@@ -92,16 +92,25 @@ pub fn set_dot_options(st: &mut State, rankdir: &str, nodesep: f64, curved: bool
 
 // ---- documents ------------------------------------------------------------------------------
 
-/// "Import a document": the id of the new row, `None` for a format the documents do not know.
-pub fn import_document(st: &mut State, path: &Path) -> Option<String> {
+/// "Import a document": the id of the new row, or why there is none.
+pub fn import_document(st: &mut State, path: &Path) -> Result<String, String> {
     let id = crate::documents::import_user_document(st, path)?;
     st.changed();
-    Some(id)
+    Ok(id)
 }
 
 /// "Remove this document": its file and its row.
 pub fn remove_document(st: &mut State, id: &str) -> bool {
     let done = crate::documents::remove_document(st, id);
+    if done {
+        st.changed();
+    }
+    done
+}
+
+/// Change what is said of a document (its title, its author, its type, its comment).
+pub fn edit_document(st: &mut State, id: &str, column: &str, text: &str) -> bool {
+    let done = crate::documents::edit_document(st, id, column, text);
     if done {
         st.changed();
     }
@@ -123,7 +132,7 @@ pub fn document_path(st: &State, id: &str) -> Option<PathBuf> {
 pub fn open_console(server: &crate::control::Server, name: &str) -> Result<String, String> {
     use crate::model::{DevState, Kind};
     enum Plan {
-        Mconsole(String),
+        Mconsole(crate::uml::Console),
         Spawn(std::sync::Arc<crate::sim::Spawner>, Vec<String>),
     }
     let plan = {
@@ -145,7 +154,7 @@ pub fn open_console(server: &crate::control::Server, name: &str) -> Result<Strin
             Kind::Machine => Plan::Mconsole(
                 dev.uml
                     .as_ref()
-                    .map(|u| u.address.clone())
+                    .and_then(|u| u.console())
                     .ok_or_else(|| format!("{name} has no guest"))?,
             ),
             Kind::Router => {
@@ -180,10 +189,16 @@ pub fn open_console(server: &crate::control::Server, name: &str) -> Result<Strin
         }
     };
     match plan {
-        Plan::Mconsole(guest) => crate::uml::mconsole(&guest, "config con0=xterm", 5.0)
+        Plan::Mconsole(guest) => guest
+            .ask("config con0=xterm", 5.0)
             .map(|_| format!("the console of {name} is open"))
             .map_err(|e| {
-                format!("the console of {name} could not be opened ({e}): is it still open?")
+                // (a User-Mode Linux kernel does not notice that its terminal was closed by
+                // force, and never opens another one, in the original too)
+                if e.to_string().contains("already open") {
+                    return format!("the console of {name} is open already");
+                }
+                format!("the console of {name} could not be opened: {e}")
             }),
         Plan::Spawn(sp, args) => {
             let p = sp
@@ -204,11 +219,6 @@ pub fn open_console(server: &crate::control::Server, name: &str) -> Result<Strin
 
 pub fn set_debug(on: bool) {
     crate::config::update_options(|o| o.debug = on);
-}
-
-/// "Exam mode: forbid removing components which have run" (checked = forbidden).
-pub fn set_exam_forbids_deletion(forbid: bool) {
-    crate::config::update_options(|o| o.exam_allow_delete = !forbid);
 }
 
 pub fn set_keep_all_snapshots_when_saving(keep: bool) {

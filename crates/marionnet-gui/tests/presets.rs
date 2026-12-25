@@ -86,6 +86,58 @@ async fn settings(ui: &Ui, node: &str) -> Result<Value, String> {
     Ok(json!({"fields": f, "scripts": scripts(ui, node, &["rc_config"]).await?, "ports": ports}))
 }
 
+/// The first `T` under `w` (itself included) that `is` says.
+fn find<T: IsA<gtk::Widget>>(w: &gtk::Widget, is: &dyn Fn(&T) -> bool) -> Option<T> {
+    if let Some(it) = w.downcast_ref::<T>().filter(|t| is(t)) {
+        return Some(it.clone());
+    }
+    let children = std::iter::successors(w.first_child(), |c| c.next_sibling());
+    children.into_iter().find_map(|c| find(&c, is))
+}
+
+/// In the editor of a script Ctrl+Z takes back what the menu of the snippets has added, and then
+/// what was written before.
+async fn a_snippet_is_taken_back(ui: &Rc<Ui>) -> R {
+    inspect(ui, "m1").await?;
+    let script = |r: &adw::ActionRow| r.title() == "Startup configuration";
+    let row = find(ui.window.upcast_ref(), &script).ok_or("no row of the startup script")?;
+    ActionRowExt::activate(&row);
+    until("the editor", || ui.window.visible_dialog().is_some()).await?;
+    let editor = ui.window.visible_dialog().ok_or("no editor")?;
+    let view = find(editor.upcast_ref(), &|_: &gtk::TextView| true).ok_or("nowhere to write")?;
+    let buffer = view.buffer();
+    let now = || {
+        let all = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+        all.to_string()
+    };
+    let before = now();
+    buffer.begin_user_action();
+    buffer.insert(&mut buffer.end_iter(), "echo mine\n");
+    buffer.end_user_action();
+    let mine = now();
+    let snippet = marionnet_gui::snippets::by_id("start-apache").ok_or("no snippet")?;
+    let entry = |b: &gtk::Button| b.label().is_some_and(|l| l == snippet.title);
+    let entry = find(editor.upcast_ref(), &entry).ok_or("not in the menu")?;
+    entry.emit_clicked();
+    if !now().starts_with(&mine) || !now().contains(snippet.text.trim()) {
+        return Err(format!("after the snippet: {}", now()));
+    }
+    for expected in [mine, before] {
+        buffer.undo();
+        if now() != expected {
+            return Err(format!("taken back to {:?}, not {expected:?}", now()));
+        }
+    }
+    until("the editor closed", || match ui.window.visible_dialog() {
+        Some(d) => {
+            d.close();
+            false
+        }
+        None => true,
+    })
+    .await
+}
+
 async fn snippets_reach_the_project(ui: Rc<Ui>, dir: PathBuf) -> Result<(PathBuf, Value), String> {
     let p = dir.join("scripts.mar");
     ok(&ui, &format!("new {}", p.display())).await?;
@@ -136,6 +188,7 @@ async fn snippets_reach_the_project(ui: Rc<Ui>, dir: PathBuf) -> Result<(PathBuf
         "r1": scripts(&ui, "r1", &["rc_config_unix", "quagga_rip", "quagga_zebra"]).await?,
         "s1": scripts(&ui, "s1", &["rc_config"]).await?,
     });
+    a_snippet_is_taken_back(&ui).await?;
     ok(&ui, "close --no-save").await?;
     eprintln!("presets: snippets inserted in the editors reach the scripts");
     Ok((p, mine))
@@ -232,6 +285,74 @@ async fn template_round_trip(ui: Rc<Ui>, dir: PathBuf) -> R {
     Ok(())
 }
 
+/// A template says more than this computer can give: the component is made all the same, with
+/// the rest, and what is missing is told. And however long its name is, the dock stays as wide.
+async fn a_template_of_elsewhere(ui: Rc<Ui>, dir: PathBuf) -> R {
+    ok(&ui, &format!("new {}", dir.join("c.mar").display())).await?;
+    for l in ["add machine m1", "set m1 memory 96", "set m1 label web"] {
+        ok(&ui, l).await?;
+    }
+    until("m1 on the canvas", || {
+        ui.canvas.model().node("m1").is_some()
+    })
+    .await?;
+    // the side panel slides in and out
+    let settled = || async {
+        let (mut width, mut since) = (0, Instant::now());
+        while since.elapsed() < Duration::from_millis(500) {
+            glib::timeout_future(Duration::from_millis(20)).await;
+            let now = ui.canvas.area.width();
+            if now != width || !ui.canvas.model().selection.is_empty() {
+                (width, since) = (now, Instant::now());
+                ui.canvas.select(&[]);
+            }
+        }
+        width
+    };
+    let width = settled().await;
+    let long = "a web server with a very long name, for the third exercise of the exam";
+    ui.save_template("m1", long).await;
+    let now = settled().await;
+    if now != width {
+        return Err(format!("the canvas was {width} wide, and is {now}"));
+    }
+    // the same, from a computer with another filesystem
+    let mut templates = std::fs::read_dir(dir.join("templates")).map_err(|e| e.to_string())?;
+    let file = templates.next().ok_or("no template")?;
+    let file = file.map_err(|e| e.to_string())?.path();
+    let said = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+    let field = ok(&ui, "get m1 distrib").await?["fields"]["distrib"].clone();
+    let field = field.as_str().unwrap_or_default().to_string();
+    let other = said.replace(&format!("{field:?}"), "\"of-elsewhere\"");
+    if other == said {
+        return Err(format!("the template does not say {field:?}: {said}"));
+    }
+    std::fs::write(&file, other).map_err(|e| e.to_string())?;
+    act(&ui, "win.template-add-at", &format!("{long} 200 120"));
+    until("a component from the template", || {
+        ui.canvas.model().nodes.len() == 2
+    })
+    .await?;
+    let nodes = ui.canvas.model().nodes.clone();
+    let made = nodes
+        .iter()
+        .find(|n| n.name != "m1")
+        .ok_or("no component")?;
+    let fields = ok(&ui, &format!("get {}", made.name)).await?["fields"].clone();
+    if fields["memory"] != "96" || fields["label"] != "web" || fields["distrib"] != field.as_str() {
+        return Err(format!("made from the template: {fields}"));
+    }
+    let told = |t: &String| t.contains("not all that the template says") && t.contains("elsewhere");
+    until("what could not be given", || {
+        ui.toasts_shown().iter().any(told)
+    })
+    .await
+    .map_err(|e| format!("{e}: {:?}", ui.toasts_shown()))?;
+    ok(&ui, "close --no-save").await?;
+    eprintln!("presets: a template that asks for what is not here gives the rest, and says it");
+    Ok(())
+}
+
 fn main() {
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         eprintln!("presets: skipped (no display; run under xvfb-run)");
@@ -263,7 +384,8 @@ fn main() {
             let r = async {
                 let (p, mine) = snippets_reach_the_project(ui.clone(), d.clone()).await?;
                 the_oracle_reads_them(p, mine).await?;
-                template_round_trip(ui.clone(), d).await
+                template_round_trip(ui.clone(), d.clone()).await?;
+                a_template_of_elsewhere(ui.clone(), d).await
             }
             .await;
             *out.borrow_mut() = Some(r);

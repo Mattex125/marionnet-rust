@@ -23,8 +23,9 @@ pub mod images;
 mod machine;
 mod net;
 
-pub(crate) use machine::{has_image, podman};
+pub(crate) use machine::{ask_podman, has_image, podman, NO_ANSWER};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 /// Can this processor run the guests of the original Marionnet?
 pub const UML_RUNS_HERE: bool = cfg!(any(target_arch = "x86_64", target_arch = "x86"));
@@ -33,8 +34,10 @@ pub const UML_RUNS_HERE: bool = cfg!(any(target_arch = "x86_64", target_arch = "
 pub const KERNEL: &str = "container";
 /// The program that runs one machine: installed in `<prefix>/lib/marionnet-rs`.
 pub const PROGRAM: &str = "marionnet-container";
-/// Where, in the folder of a machine, the reason of a failure is.
+/// Where, in the folder of a machine, the reason why it does not run is.
 const ERROR_FILE: &str = "error";
+/// The same for what was lost when it ended.
+const LOST_FILE: &str = "lost";
 
 /// Has this computer's kernel IPv6? The machines that are containers have no other kernel.
 pub fn has_ipv6() -> bool {
@@ -42,16 +45,58 @@ pub fn has_ipv6() -> bool {
 }
 
 /// The folder where the program of the machine `umid` keeps its control socket and its log,
-/// in the working directory of a session.
+/// in the working directory of a session. The address of a socket has 107 bytes: a long name is
+/// cut when there is no room for it, and the rest of it is told by a number.
 pub fn control_dir(working_dir: &Path, umid: &str) -> PathBuf {
-    working_dir.join(format!("{umid}.container"))
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let others = working_dir.as_os_str().len() + "/.container/mconsole".len();
+    let room = 107usize.saturating_sub(others);
+    if umid.len() <= room {
+        return working_dir.join(format!("{umid}.container"));
+    }
+    let mut h = DefaultHasher::new();
+    umid.hash(&mut h);
+    let start = umid.get(..room.saturating_sub(9)).unwrap_or("");
+    working_dir.join(format!("{start}-{:08x}.container", h.finish() as u32))
 }
 
-/// Why the machine `umid` did not start, or what went wrong with it.
+/// Why the machine `umid` did not start, or ended by itself.
 pub fn error_of(working_dir: &Path, umid: &str) -> Option<String> {
-    let file = control_dir(working_dir, umid).join(ERROR_FILE);
-    let text = std::fs::read_to_string(file).ok()?;
-    Some(text.trim().trim_end_matches('.').to_string()).filter(|t| !t.is_empty())
+    said_in(working_dir, umid, ERROR_FILE)
+}
+
+/// What of the machine `umid` was lost when it ended.
+pub fn lost_of(working_dir: &Path, umid: &str) -> Option<String> {
+    said_in(working_dir, umid, LOST_FILE)
+}
+
+/// The same, of the machine whose folder this is.
+pub(crate) fn lost_in(control_dir: &Path) -> Option<String> {
+    said(control_dir, LOST_FILE)
+}
+
+fn said_in(working_dir: &Path, umid: &str, file: &str) -> Option<String> {
+    said(&control_dir(working_dir, umid), file)
+}
+
+fn said(control_dir: &Path, file: &str) -> Option<String> {
+    let text = std::fs::read_to_string(control_dir.join(file)).ok()?;
+    let text = text.trim().trim_end_matches('.');
+    if text.is_empty() {
+        // the file is there, its words are not: the reason of the one is that of the other
+        let folder = control_dir.parent().unwrap_or(control_dir);
+        return Some(format!("there is no room left in {}", folder.display()));
+    }
+    Some(text.to_string())
+}
+
+/// Save the disks of the machines whose session died together with their guardians, and remove
+/// their containers.
+pub(crate) fn end_orphans() {
+    if let Some(program) = program() {
+        let mut orphans = std::process::Command::new(program);
+        let _ = orphans.arg("orphans").stdin(Stdio::null()).status();
+    }
 }
 
 /// The program, when it is installed.
@@ -109,6 +154,10 @@ pub fn main(args: &[String]) -> i32 {
             println!("{}", label.trim_end_matches(['\n', '\0']));
             0
         }
+        ["orphans"] => {
+            machine::end_orphans();
+            0
+        }
         ["terminal", container] => machine::terminal(container),
         ["telnet", control, port, timeout] => match (port.parse(), timeout.parse()) {
             (Ok(p), Ok(t)) => machine::telnet(Path::new(control), p, t),
@@ -127,7 +176,7 @@ fn usage() -> i32 {
          [ethN=daemon,MAC,unix,SOCKET]...\n\
          \x20      {PROGRAM} terminal CONTAINER\n\
          \x20      {PROGRAM} telnet CONTROL_DIR PORT SECONDS\n\
-         \x20      {PROGRAM} confinement | --version"
+         \x20      {PROGRAM} orphans | confinement | --version"
     );
     2
 }

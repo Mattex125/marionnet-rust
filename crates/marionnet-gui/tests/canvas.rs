@@ -9,14 +9,14 @@
 //! project made by the oracle.
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gdk, glib};
 use marionnet_core::control::Server;
 use marionnet_core::inventory::Inventory;
 use marionnet_core::layout::Layout;
 use marionnet_core::model::{DevState, Kind};
 use marionnet_core::project::State;
 use marionnet_gui::canvas::draw::{cable_labels, export_frame, Palette, Says};
-use marionnet_gui::canvas::model::{shared_area, Model, VNode, HALF};
+use marionnet_gui::canvas::model::{shared_area, Model, VNode, GRID, HALF};
 use marionnet_gui::link::CoreLink;
 use marionnet_gui::scene::SceneCable;
 use marionnet_gui::ui::Ui;
@@ -221,6 +221,310 @@ async fn oracle_project(ui: Rc<Ui>, dir: PathBuf) -> R {
     until("closed", 10, || !ui.project().active).await
 }
 
+/// A network that a script builds while the window is open, one command at a time: its drawing
+/// is the one of the whole network, and in sight. Then the user changes something by hand, and
+/// nothing else moves.
+async fn built_by_a_script(ui: Rc<Ui>, dir: PathBuf) -> R {
+    for (k, (action, what)) in [
+        ("win.add-node-at", "hub 500 500"),
+        ("win.connect-at", "h1 h2"),
+        ("win.rename-at", "h3 other"),
+        ("win.delete-at", "h3"),
+        ("win.delete-at", "c3"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mar = dir.join(format!("script{k}.mar"));
+        let mut lines = vec![format!("new {}", mar.display()), "add switch s1".into()];
+        lines.extend((1..=3).map(|i| format!("add hub h{i}")));
+        lines.extend((1..=3).map(|i| format!("connect c{i} h{i}:port1 s1:port{i} --crossover")));
+        for (done, line) in lines.iter().enumerate() {
+            let r = ui.link.request(line.clone()).await;
+            if r["ok"] != true {
+                return Err(format!("{line}: {r}"));
+            }
+            until(&format!("`{line}` on the canvas"), 10, || {
+                let m = ui.canvas.model();
+                m.nodes.len() + m.cables.len() == done && ui.all_placed()
+            })
+            .await?;
+        }
+        let places = ui.canvas.places();
+        let y = |n: &str| places.iter().find(|p| p.0 == n).map(|p| p.2);
+        if y("h1") != y("h2") || y("h2") != y("h3") || y("h3") == y("s1") {
+            return Err(format!("not the drawing of a star: {places:?}"));
+        }
+        let m = ui.canvas.model();
+        let b = m.placed_bounds().ok_or("nothing is placed")?;
+        let (a, b) = (m.to_screen((b.0, b.1)), m.to_screen((b.2, b.3)));
+        let (w, h) = (ui.canvas.area.width(), ui.canvas.area.height());
+        if a.0 < 0.0 || a.1 < 0.0 || b.0 > f64::from(w) || b.1 > f64::from(h) {
+            return Err(format!("out of sight: {a:?} {b:?} in {w}x{h}"));
+        }
+        until_core(&ui, "no layout for a drawing of Graphviz's", |st| {
+            st.net.layout.is_none()
+        })
+        .await?;
+
+        act(&ui, action, Some(what));
+        until(&format!("{action} {what}, on the canvas"), 10, || {
+            let now = ui.canvas.model();
+            let names = |m: &marionnet_gui::canvas::model::Model| {
+                let nodes = m.nodes.iter().map(|n| n.name.clone());
+                nodes.collect::<Vec<_>>()
+            };
+            (names(&now), now.cables.len()) != (names(&m), m.cables.len()) && ui.all_placed()
+        })
+        .await?;
+        for (name, x, y) in &places {
+            let now = ui.canvas.model().node(name).map(|n| n.pos);
+            if now.is_some_and(|p| p != (*x, *y)) {
+                return Err(format!("{action} {what} moved {name}: {now:?}"));
+            }
+        }
+        let now = ui.canvas.places();
+        until_core(&ui, "every place in the layout", move |st| {
+            let saved = st.net.layout.as_ref().map(|l| &l.nodes);
+            saved.is_some_and(|l| now.iter().all(|p| l.get(&p.0) == Some(&(p.1, p.2))))
+        })
+        .await?;
+        ui.link.request("close --no-save").await;
+        until("closed", 10, || !ui.project().active).await?;
+    }
+    Ok(())
+}
+
+/// What is chosen is in sight: beside the border where the properties open, let go under the
+/// palette or beyond a border, moved by the keys, just added to a drawing without room. So is
+/// what a script adds, unless the user looks elsewhere. What is dragged is under the pointer.
+async fn the_chosen_is_in_sight(ui: &Ui, dir: &Path) -> R {
+    let canvas = &ui.canvas;
+    let none = gdk::ModifierType::empty();
+    let size = || {
+        let area = &canvas.area;
+        (f64::from(area.width()), f64::from(area.height()))
+    };
+    // (on the screen)
+    let at = |name: &str| {
+        let m = canvas.model();
+        m.node(name).map(|n| m.to_screen(n.pos)).unwrap_or_default()
+    };
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1.0 && (a.1 - b.1).abs() < 1.0;
+    let in_sight = |name: &str| {
+        let ((x, y), (w, h), half) = (at(name), size(), HALF * canvas.model().zoom);
+        x >= half && y >= half && x <= w - half && y <= h - half
+    };
+    let seen = |what: &str, name: &str| match in_sight(name) {
+        true => Ok(()),
+        false => Err(format!(
+            "{what}, {name} is out of sight: {:?} in {:?}",
+            at(name),
+            size()
+        )),
+    };
+    // the properties are open, or closed, and have ended to move
+    let settled = |open: bool, wide: f64| async move {
+        let mut last = (0.0, Instant::now());
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(10) {
+            let now = f64::from(ui.canvas.area.width());
+            if now != last.0 {
+                last = (now, Instant::now());
+            } else if (now < wide) == open && last.1.elapsed() > Duration::from_millis(250) {
+                return Ok(());
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        Err(format!("properties open: {open}? the drawing is {last:?}"))
+    };
+    let settled = &settled;
+    let script = |line: &str| {
+        let line = line.to_string();
+        async move {
+            let nodes = canvas.model().nodes.len();
+            let r = ui.link.request(line.clone()).await;
+            if r["ok"] != true {
+                return Err(format!("{line}: {r}"));
+            }
+            until(&format!("`{line}` on the canvas"), 10, || {
+                canvas.model().nodes.len() == nodes + 1 && ui.all_placed()
+            })
+            .await
+        }
+    };
+    ui.link
+        .request(format!("new {}", dir.join("sight.mar").display()))
+        .await;
+    until("an empty drawing", 10, || {
+        ui.project().active && canvas.model().nodes.is_empty()
+    })
+    .await?;
+    settled(false, 0.0).await?;
+    let (wide, high) = size();
+
+    // beside the border: the properties of what is dropped there would cover it
+    let (x, y) = canvas.model().to_world((wide - 60.0, high / 2.0));
+    let (x, y) = ((x / GRID).round() * GRID, (y / GRID).round() * GRID);
+    let beside = canvas.model().to_screen((x, y));
+    act(ui, "win.add-node-at", Some(&format!("switch {x} {y}")));
+    until("the switch", 10, || canvas.model().node("S1").is_some()).await?;
+    settled(true, wide).await?;
+    seen("with its properties open", "S1")?;
+    canvas.select(&[]);
+    settled(false, wide).await?;
+    if !near(at("S1"), beside) {
+        return Err(format!("the view has not come back: {:?}", at("S1")));
+    }
+
+    // a script
+    script("add hub H1").await?;
+    seen("added by a script", "H1")?;
+    seen("after a script", "S1")?;
+    let r = ui.link.request("connect d1 S1:port1 H1:port1 --crossover");
+    r.await;
+    until("the cable", 10, || !canvas.model().cables.is_empty()).await?;
+    canvas.select_cable(Some("d1"));
+    let middle = || {
+        let m = canvas.model();
+        let path = m.cables.first().and_then(|c| m.cable_path(c));
+        path.map(|p| m.to_screen(p.middle(0.0)).0)
+    };
+    canvas.pan_by(wide - 20.0 - middle().unwrap_or_default(), 0.0);
+    settled(true, wide).await?;
+    if middle().is_none_or(|x| x > size().0) {
+        return Err(format!("a cable is out of sight: {:?}", middle()));
+    }
+    canvas.select(&[]);
+    settled(false, wide).await?;
+    canvas.pan_by(-3000.0, 0.0);
+    let pan = canvas.model().pan;
+    script("add hub H2").await?;
+    if canvas.model().pan != pan {
+        return Err("a script has moved the view of the user".into());
+    }
+
+    // the second click of two finds what the first one has found
+    let put = |to: (f64, f64)| canvas.pan_by(to.0 - at("S1").0, to.1 - at("S1").1);
+    let settings = canvas.area.settings();
+    let usual = settings.gtk_double_click_time();
+    settings.set_gtk_double_click_time(800);
+    put(beside);
+    let t0 = Instant::now();
+    canvas.press(at("S1"), none);
+    canvas.release();
+    while t0.elapsed() < Duration::from_millis(700) {
+        if !near(at("S1"), beside) || size().0 < wide {
+            return Err(format!("the second click misses, at {:?}", t0.elapsed()));
+        }
+        glib::timeout_future(Duration::from_millis(10)).await;
+    }
+    settled(true, wide).await?;
+    seen("clicked twice", "S1")?;
+    canvas.select(&[]);
+    settled(false, wide).await?;
+    // (and nobody waits where nothing is covered)
+    settings.set_gtk_double_click_time(20_000);
+    put((wide / 4.0, high / 2.0));
+    canvas.press(at("S1"), none);
+    canvas.release();
+    settled(true, wide).await?;
+    settings.set_gtk_double_click_time(usual);
+
+    // the wheel, and a script, while it is dragged
+    let from = at("S1");
+    let to = (from.0 + 40.0, from.1 + 30.0);
+    canvas.press(from, none);
+    canvas.drag_to(40.0, 30.0, false);
+    let dragged = |what: &str| match near(at("S1"), to) {
+        true => Ok(()),
+        false => Err(format!("{what}: S1 is at {:?}, not at {to:?}", at("S1"))),
+    };
+    dragged("dragged")?;
+    canvas.pan_by(0.0, -120.0);
+    dragged("with the wheel")?;
+    canvas.zoom_by(1.5);
+    dragged("with Ctrl and the wheel")?;
+    canvas.release();
+    canvas.fit();
+    let from = at("S1");
+    let to = (from.0 + 1.0, from.1);
+    let dragged = |what: &str| match near(at("S1"), to) {
+        true => Ok(()),
+        false => Err(format!("{what}: S1 is at {:?}, not at {to:?}", at("S1"))),
+    };
+    canvas.press(from, none);
+    canvas.drag_to(1.0, 0.0, false);
+    script("add hub H3").await?;
+    dragged("with a script")?;
+    canvas.release();
+    // (a click moves nothing, whatever the view does)
+    let places = canvas.places();
+    canvas.press(at("S1"), none);
+    script("add hub H4").await?;
+    canvas.zoom_by(0.9);
+    canvas.release();
+    if places.iter().any(|p| !canvas.places().contains(p)) {
+        return Err("a click has moved something".into());
+    }
+
+    // let go where it is not seen
+    canvas.reset_zoom();
+    for (what, dx, dy) in [
+        ("under the palette", -2.0, 0.0),
+        ("under the properties", 2.0, 0.0),
+        ("above", 0.0, -2.0),
+        ("below", 0.0, 2.0),
+    ] {
+        put((size().0 / 2.0, high / 2.0));
+        canvas.press(at("S1"), none);
+        canvas.drag_to(dx * size().0, dy * high, false);
+        canvas.release();
+        seen(&format!("let go {what}"), "S1")?;
+    }
+    for key in [
+        gdk::Key::Left,
+        gdk::Key::Up,
+        gdk::Key::Right,
+        gdk::Key::Down,
+    ] {
+        for _ in 0..15 {
+            canvas.key(key, gdk::ModifierType::SHIFT_MASK);
+        }
+        seen(&format!("moved by {key:?}"), "S1")?;
+    }
+
+    // more is chosen than there is room for: the view does not go after it
+    for _ in 0..15 {
+        canvas.key(gdk::Key::Left, gdk::ModifierType::SHIFT_MASK);
+    }
+    canvas.key(gdk::Key::a, gdk::ModifierType::CONTROL_MASK);
+    settled(false, wide).await?;
+    put((wide / 2.0, high / 2.0));
+    canvas.press(at("S1"), none);
+    canvas.drag_to(40.0, 0.0, false);
+    canvas.release();
+    let to = (wide / 2.0 + 40.0, high / 2.0);
+    if !near(at("S1"), to) {
+        return Err(format!(
+            "all dragged: S1 is at {:?}, not at {to:?}",
+            at("S1")
+        ));
+    }
+
+    // no room for others
+    canvas.zoom_by(4.0);
+    for _ in 0..6 {
+        let before = canvas.model().nodes.len();
+        act(ui, "win.add-node", Some("hub"));
+        until("one more", 10, || canvas.model().nodes.len() > before).await?;
+        let new = canvas.model().selection.first().cloned();
+        seen("just added", &new.ok_or("it is not selected")?)?;
+    }
+    ui.link.request("close --no-save").await;
+    until("closed", 10, || !ui.project().active).await
+}
+
 /// Two addresses at the ends of the cables, as Graphviz places a small network, turned in
 /// every direction: each is read whole, and an exported picture has them all.
 fn addresses_can_be_read() -> R {
@@ -233,6 +537,7 @@ fn addresses_can_be_read() -> R {
         ports: vec![],
         pos: (x, y),
         placed: true,
+        chosen: true,
     };
     let cable = |name: &str, a: &str, b: &str| SceneCable {
         name: name.into(),
@@ -245,9 +550,6 @@ fn addresses_can_be_read() -> R {
         correct: true,
         label: String::new(),
     };
-    let surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 10, 10)
-        .map_err(|e| e.to_string())?;
-    let cr = gtk::cairo::Context::new(&surface).map_err(|e| e.to_string())?;
     let p = Palette::light();
     for turn in 0..16 {
         let (sin, cos) = (f64::from(turn) * std::f64::consts::PI / 8.0).sin_cos();
@@ -280,22 +582,18 @@ fn addresses_can_be_read() -> R {
                 vec!["192.168.100.254/24".into(), "2001:db8:100::254/64".into()],
             );
         }
-        let labels = cable_labels(&cr, &m, &p);
-        let addresses: Vec<_> = labels
-            .iter()
-            .filter(|t| t.says == Says::Addresses)
-            .collect();
-        if addresses.len() != 4 || addresses.iter().any(|t| !t.text.contains("::254/64")) {
-            return Err(format!(
-                "turn {turn}: {} labels of addresses",
-                addresses.len()
-            ));
+        let labels = cable_labels(&m, &p);
+        let addresses = labels.iter().filter(|t| t.says == Says::Addresses);
+        let written = addresses.filter(|t| t.text.contains("::254/64")).count();
+        if written != 4 {
+            return Err(format!("turn {turn}: {written} labels of addresses"));
         }
-        let (e, w, h) = export_frame(&m, &p, 1.0).map_err(|e| e.to_string())?;
-        for a in addresses {
-            for t in labels.iter().filter(|t| t.rect != a.rect) {
-                if shared_area(a.rect, t.letters()) + shared_area(a.letters(), t.rect) > 0.0 {
-                    return Err(format!("turn {turn}: {:?} is over {:?}", a.text, t.text));
+        let (e, w, h) = export_frame(&m, &p, 1.0);
+        for (i, a) in labels.iter().enumerate() {
+            // (one that is drawn after it, with its background)
+            for t in &labels[i + 1..] {
+                if shared_area(a.letters(), t.rect()) > 1.0 {
+                    return Err(format!("turn {turn}: {:?} is over {:?}", t.text, a.text));
                 }
             }
             for n in &m.nodes {
@@ -304,13 +602,13 @@ fn addresses_can_be_read() -> R {
                     (x - HALF, y - HALF, x + HALF, below),
                     (x - 8.0, below + 4.0, x + 8.0, below + 15.0),
                 );
-                if shared_area(a.rect, icon) + shared_area(a.rect, name) > 1.0 {
+                if shared_area(a.letters(), icon) + shared_area(a.letters(), name) > 1.0 {
                     return Err(format!("turn {turn}: {:?} meets {}", a.text, n.name));
                 }
             }
             let (tl, br) = (
-                e.to_screen((a.rect.0, a.rect.1)),
-                e.to_screen((a.rect.2, a.rect.3)),
+                e.to_screen((a.rect().0, a.rect().1)),
+                e.to_screen((a.rect().2, a.rect().3)),
             );
             if tl.0 < 0.0 || tl.1 < 0.0 || br.0 > w || br.1 > h {
                 return Err(format!("turn {turn}: the picture cuts {:?}", a.text));
@@ -474,6 +772,12 @@ fn main() {
             let mut r = addresses_can_be_read();
             if r.is_ok() {
                 r = oracle_project(ui.clone(), d.clone()).await;
+            }
+            if r.is_ok() {
+                r = built_by_a_script(ui.clone(), d.clone()).await;
+            }
+            if r.is_ok() {
+                r = the_chosen_is_in_sight(&ui, &d).await;
             }
             if r.is_ok() {
                 r = big_project(ui.clone(), d).await;

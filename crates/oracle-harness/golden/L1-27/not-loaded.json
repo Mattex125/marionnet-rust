@@ -1,0 +1,51 @@
+[
+  {
+    "request": "open <WORK>/cut.mar",
+    "reply": {
+      "ok": false,
+      "error": "internal",
+      "detail": "loading \"<WORK>/cut.mar\" did not complete: the project is flagged as unsaved right after opening (malformed file? see the log)",
+      "notifications": [
+        {
+          "seq": 1,
+          "time": "<time>",
+          "kind": "error",
+          "title": "Failed loading the project",
+          "body": "<tt><small><WORK>/cut.mar</small></tt>\n\nPlease ensure that the file be well-formed.",
+          "items": []
+        }
+      ]
+    }
+  },
+  {
+    "request": "save",
+    "reply": {
+      "ok": false,
+      "error": "internal",
+      "detail": null,
+      "notifications": []
+    }
+  },
+  {
+    "request": "save-as <WORK>/other.mar",
+    "reply": {
+      "ok": false,
+      "error": "internal",
+      "detail": null,
+      "notifications": []
+    }
+  },
+  {
+    "request": "status",
+    "reply": {
+      "ok": true,
+      "active": true,
+      "file": "<WORK>/cut.mar",
+      "runnable": false,
+      "saved": false,
+      "nodes": 0,
+      "exam": false,
+      "pid": "<pid>"
+    }
+  }
+]

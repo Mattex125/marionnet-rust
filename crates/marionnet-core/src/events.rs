@@ -236,6 +236,23 @@ impl State {
     }
 }
 
+/// The session state, of one thread at a time, each in its turn. A `Mutex` alone promises no
+/// turns: while "start everything" was at work, one component after the other, whoever asked for
+/// the state waited for all of them.
+pub struct Session {
+    state: Mutex<State>,
+    next: Mutex<()>,
+}
+
+impl Session {
+    pub fn new(state: State) -> Session {
+        Session {
+            state: Mutex::new(state),
+            next: Mutex::default(),
+        }
+    }
+}
+
 /// The only way to the session state: a guard which publishes what its holder changed.
 pub struct StateGuard<'a> {
     g: MutexGuard<'a, State>,
@@ -243,10 +260,19 @@ pub struct StateGuard<'a> {
 }
 
 /// Lock the session state (a poisoned lock is taken over: the state stays usable).
-pub fn guard(m: &Mutex<State>) -> StateGuard<'_> {
-    StateGuard {
-        g: m.lock().unwrap_or_else(|p| p.into_inner()),
-        touched: false,
+pub fn guard(m: &Session) -> StateGuard<'_> {
+    // who is next waits for the state, and the others for this: so does the one that has the
+    // state now, when it wants it again
+    let next = m.next.lock().unwrap_or_else(|p| p.into_inner());
+    let g = m.state.lock().unwrap_or_else(|p| p.into_inner());
+    drop(next);
+    StateGuard { g, touched: false }
+}
+
+impl StateGuard<'_> {
+    /// The state, for who does not change what the session is.
+    pub(crate) fn quietly(&mut self) -> &mut State {
+        &mut self.g
     }
 }
 
@@ -269,6 +295,7 @@ impl Drop for StateGuard<'_> {
         if !self.touched {
             return;
         }
+        self.g.keeper.tell();
         if std::thread::panicking() {
             // what the section did is unknown: the next guard publishes everything
             self.g.published.stale = true;
@@ -284,8 +311,35 @@ mod tests {
     use crate::inventory::Inventory;
     use std::sync::Arc;
 
-    fn shared() -> Mutex<State> {
-        Mutex::new(State::new(Arc::new(Inventory::default())))
+    fn shared() -> Session {
+        Session::new(State::new(Arc::new(Inventory::default())))
+    }
+
+    /// Who does one thing after the other with the state lets the others have it in between.
+    #[test]
+    fn the_state_is_given_in_turns() {
+        let m = Arc::new(shared());
+        let busy = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (its, count) = (m.clone(), busy.clone());
+        let one_after_the_other = std::thread::spawn(move || {
+            for _ in 0..20 {
+                let _g = guard(&its);
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
+        let done = || busy.load(std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..4 {
+            while done() == 0 {
+                std::thread::yield_now();
+            }
+            let asked = done();
+            drop(guard(&m));
+            let waited = done() - asked;
+            assert!(waited <= 2, "{waited} things were done first");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        one_after_the_other.join().unwrap();
     }
 
     fn drain(rx: &async_channel::Receiver<Event>) -> Vec<Event> {

@@ -10,7 +10,7 @@
 use super::common::*;
 use crate::ensure;
 use crate::mar::xforest;
-use crate::session::{chown_tree, LaunchOpts, Session};
+use crate::session::{chown_tree, Backend, LaunchOpts, Session};
 use crate::suite::{fail, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -145,15 +145,24 @@ fn l1_01(ctx: &mut Ctx) -> R {
             .unwrap_or_default();
         let opened = st.json["active"] == true;
         let mut n = normalizer(&s);
-        observed.insert(
-            name.into(),
-            n.json(&json!({
-                "open": if opened { r.json.clone() } else { json!("<refused>") },
-                "status_active": st.json["active"],
-                "nodes": ls.json.get("count"),
-                "notification_titles": titles,
-            })),
-        );
+        let mut seen = n.json(&json!({
+            "open": if opened { r.json.clone() } else { json!("<refused>") },
+            "status_active": st.json["active"],
+            "nodes": ls.json.get("count"),
+            "notification_titles": titles,
+        }));
+        let unread = ["ifconfig-wrong-format", "defects-malformed"].contains(&name);
+        if unread && ctx.backend != Backend::Oracle {
+            // the original leaves the table empty without a word; the port says which one, and
+            // the rest is the same (COMPATIBILITY.md)
+            let said = std::mem::replace(&mut seen["notification_titles"], json!([]));
+            ensure!(
+                said == json!(["Part of the project could not be read"]),
+                "{name}: nothing was said of the table that cannot be read: {said}"
+            );
+            seen["open"]["notifications"] = json!([]);
+        }
+        observed.insert(name.into(), seen);
         let _ = s.ctl("close --no-save");
     }
     ctx.golden("envelope-variants", &Value::Object(observed.clone()))?;
@@ -940,7 +949,7 @@ fn l1_16(ctx: &mut Ctx) -> R {
     // Consumer: ALWAYS the oracle.
     let oracle_ctx = Ctx {
         env: ctx.env.clone(),
-        backend: crate::session::Backend::Oracle,
+        backend: Backend::Oracle,
         mode: ctx.mode,
         case_id: ctx.case_id,
         golden_dir: ctx.golden_dir.clone(),
@@ -1010,7 +1019,7 @@ fn l1_16(ctx: &mut Ctx) -> R {
 fn oracle_ctx_of(ctx: &Ctx) -> Ctx {
     Ctx {
         env: ctx.env.clone(),
-        backend: crate::session::Backend::Oracle,
+        backend: Backend::Oracle,
         mode: ctx.mode,
         case_id: ctx.case_id,
         golden_dir: ctx.golden_dir.clone(),
@@ -1671,7 +1680,7 @@ fn l1_19(ctx: &mut Ctx) -> R {
     // Consumer: always the oracle.
     let oracle_ctx = Ctx {
         env: ctx.env.clone(),
-        backend: crate::session::Backend::Oracle,
+        backend: Backend::Oracle,
         mode: ctx.mode,
         case_id: ctx.case_id,
         golden_dir: ctx.golden_dir.clone(),
@@ -1903,6 +1912,38 @@ pub static CASES: &[Case] = &[
         needs: &[],
         timeout: Duration::from_secs(400),
         run: l1_26,
+    },
+    Case {
+        id: "L1-27",
+        level: Level::L1,
+        title: "a project that was not loaded, one that cannot be written: not said to be saved",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l1_27,
+    },
+    Case {
+        id: "L1-28",
+        level: Level::L1,
+        title: "a table of the project that cannot be read: the rest opens, and it is said",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l1_28,
+    },
+    Case {
+        id: "L1-29",
+        level: Level::L1,
+        title: "a temporary folder that cannot be used: the project is unpacked in the next one",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l1_29,
+    },
+    Case {
+        id: "L1-30",
+        level: Level::L1,
+        title: "started by root: it says that it should not be, and works",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l1_30,
     },
     Case {
         id: "L1-18",
@@ -2289,4 +2330,206 @@ fn l1_26(ctx: &mut Ctx) -> R {
         "kept",
         &json!({"card": card["fields"].take(), "defects": defects["children"][0]["fields"], "memory": memory}),
     )
+}
+
+// L1-27 — what cannot be kept is not said to be kept. A project that was not loaded, because
+// its file is cut short, is not saved, with its name or another; the port takes no component in
+// it either. One that can be read and not written stays to be saved (the original says that it
+// is saved).
+fn l1_27(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("close --no-save")?;
+    let whole = std::fs::read(&base)?;
+    let half = &whole[..whole.len() / 2];
+    let (cut, other) = (mar_path(&s, "cut.mar"), mar_path(&s, "other.mar"));
+    std::fs::write(&cut, half)?;
+    chown_tree(&cut, s.env());
+    let mut told = vec![];
+    for line in [
+        &format!("open {}", cut.display()),
+        "save",
+        &format!("save-as {}", other.display()),
+        "status",
+    ] {
+        let mut r = nreply(&s, line)?;
+        // (of an error inside the original, the text is a line number of its own)
+        if line.starts_with("save") {
+            r["reply"]["detail"].take();
+        }
+        told.push(r);
+    }
+    ctx.golden("not-loaded", &Value::Array(told))?;
+    if !matches!(ctx.backend, Backend::Oracle) {
+        let r = s.ctl("add switch S9")?;
+        ensure!(!r.ok(), "a switch in no project: {}", r.raw);
+    }
+    ensure!(!other.exists(), "a project that was not loaded was written");
+    ensure!(
+        std::fs::read(&cut)? == half,
+        "the file cut short was changed"
+    );
+    let _ = s.ctl("close --no-save");
+
+    // the folder of somebody else
+    let lab = s.work().join("shelf/lab.mar");
+    std::fs::create_dir(s.work().join("shelf"))?;
+    std::fs::write(&lab, &whole)?;
+    open_ok(&s, &lab)?;
+    s.ok("add switch S9")?;
+    let saved = s.ctl("save")?;
+    if !matches!(ctx.backend, Backend::Oracle) {
+        let after = s.ok("status")?;
+        ensure!(
+            !saved.ok()
+                && saved.raw.contains("Permission denied")
+                && after.json["saved"] == json!(false),
+            "{} then {}",
+            saved.raw,
+            after.raw
+        );
+        ensure!(!s.ctl("close")?.ok(), "closed, with changes that are lost");
+    }
+    ensure!(std::fs::read(&lab)? == whole, "a file of somebody else");
+    Ok(())
+}
+
+// L1-28 — a project one of whose tables cannot be read opens with the others, and the rows of
+// that one are as if new. The port says which one, and that to save the project is to lose it
+// for good (the original says it of the interfaces only, and only when their file is not there).
+fn l1_28(ctx: &mut Ctx) -> R {
+    let (s, base) = all_kinds(ctx, "base.mar")?;
+    s.ok("close --no-save")?;
+    let mut opened = serde_json::Map::new();
+    for (file, table, what) in [
+        ("ifconfig", "ifconfig", "the settings of the interfaces"),
+        ("defects", "defects", "the defects of the cables"),
+        (
+            "states-forest",
+            "history",
+            "the saved disks of the machines",
+        ),
+        ("texts", "documents", "the documents"),
+    ] {
+        for how in ["gone", "broken"] {
+            let p = mar_path(&s, &format!("{how}-{file}.mar"));
+            rewrite_mar(&s, &base, &p, |root| {
+                let f = root.join(format!("states/{file}.json"));
+                if how == "gone" {
+                    std::fs::remove_file(&f)?;
+                } else {
+                    let half = std::fs::metadata(&f)?.len() / 2;
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&f)?
+                        .set_len(half)?;
+                }
+                Ok(())
+            })?;
+            s.ok("notifications --clear")?;
+            open_ok(&s, &p)?;
+            let nodes = s.ok("status")?.json["nodes"].clone();
+            let rows = |t: &str| -> Result<usize, Fault> {
+                let r = s.ok(t)?.json["rows"].as_array().map_or(0, Vec::len);
+                Ok(r)
+            };
+            opened.insert(
+                format!("{file} {how}"),
+                json!({"nodes": nodes, "rows": rows(table)?}),
+            );
+            let told = s.ok("notifications")?.raw;
+            if !matches!(ctx.backend, Backend::Oracle) {
+                let title = "Part of the project could not be read";
+                ensure!(
+                    told.contains(title) && told.contains(what),
+                    "{how} {file}: {told}"
+                );
+            }
+            s.ok("close --no-save")?;
+        }
+    }
+    ctx.golden("opened", &Value::Object(opened))
+}
+
+// L1-29 — the temporary folder of the settings is not there, belongs to somebody else, is a file:
+// the project is unpacked in the next one ($TMPDIR, then /tmp), and works. The port says which
+// folder it did not use and why, once for each, however many settings name it.
+fn l1_29(ctx: &mut Ctx) -> R {
+    let absent = "there is no such folder";
+    for (chosen, why, both) in [
+        ("/nowhere/at-all", absent, false),
+        ("/usr", "it is not writable", false),
+        ("/etc/passwd", absent, false),
+        ("/usr", "it is not writable", true),
+    ] {
+        let mut o = LaunchOpts::default();
+        for var in ["MARIONNET_TMPDIR", "TMPDIR"] {
+            if both || var == "MARIONNET_TMPDIR" {
+                o.extra_env.push((var.into(), chosen.into()));
+            }
+        }
+        let s = ctx.launch(&o)?;
+        let lab = new_project(&s, "lab.mar")?;
+        play(&s, "add hub h1\nsave")?;
+        let saved = read_mar(&lab)?.text("netmodel/network.json");
+        ensure!(
+            saved.is_some_and(|t| t.contains("\"h1\"")),
+            "{chosen}: the project was not saved"
+        );
+        let own = s.dir.join("tmp");
+        let mut there = std::fs::read_dir(&own)?.flatten();
+        let unpacked = there.any(|e| e.file_name().to_string_lossy().starts_with("marionnet-"));
+        ensure!(unpacked != both, "{chosen}: not where it had to be");
+        if !matches!(ctx.backend, Backend::Oracle) {
+            let told = s.ok("notifications")?.json["notifications"].clone();
+            let bodies: Vec<&str> = (told.as_array().into_iter().flatten())
+                .filter(|n| n["title"] == "Another temporary folder is used")
+                .filter_map(|n| n["body"].as_str())
+                .collect();
+            let used = if both { Path::new("/tmp") } else { &own };
+            let expected = format!(
+                "{chosen}: {why}\n\nThe project is unpacked in {} instead.",
+                used.display()
+            );
+            ensure!(bodies == [expected.as_str()], "{chosen}: {told}");
+        }
+        s.ok("close")?;
+    }
+    Ok(())
+}
+
+// L1-30 — started by root: it says that it should not be, once, and works. Nobody else is told.
+fn l1_30(ctx: &mut Ctx) -> R {
+    for as_root in [true, false] {
+        let s = ctx.launch(&LaunchOpts {
+            as_root,
+            ..Default::default()
+        })?;
+        let lab = new_project(&s, "lab.mar")?;
+        play(&s, "add hub h1\nsave")?;
+        let saved = read_mar(&lab)?.text("netmodel/network.json");
+        ensure!(
+            saved.is_some_and(|t| t.contains("\"h1\"")),
+            "the project was not saved"
+        );
+        let all = s.ok("notifications")?.json["notifications"].clone();
+        let told: Vec<_> = (all.as_array().into_iter().flatten())
+            .map(|n| (&n["kind"], &n["title"], &n["body"]))
+            .collect();
+        let expected = (
+            &json!("warning"),
+            &json!("You should not be root!"),
+            &json!(
+                "Marionnet is running with UID 0; this is bad from a security point of view... \
+                 Continuing anyway."
+            ),
+        );
+        let right = if as_root {
+            told == [expected]
+        } else {
+            told.is_empty()
+        };
+        ensure!(right, "started by root: {as_root}; it is told {all}");
+        s.ok("close")?;
+    }
+    Ok(())
 }

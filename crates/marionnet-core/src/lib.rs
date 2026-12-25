@@ -10,7 +10,8 @@
 //! - [`persist`]: the `.mar` v3 project format (JSON documents in a tar.gz archive).
 //! - [`model`], [`treeview`], [`inventory`]: the network model, its four treeviews, the
 //!   installed kernels and filesystems.
-//! - [`project`]: the session state (open project, working directory, notifications).
+//! - [`project`]: the session state (open project, working directory, notifications);
+//!   [`recovery`]: what is left of it when the session dies.
 //! - [`control`]: the control channel (`--control-socket`), verb for verb the oracle's.
 //! - [`ocaml`], [`net`]: what the oracle's messages inherit from OCaml and `ocamlbricks`.
 //! - [`life`], [`sim`], [`vm`], [`uml`], [`history`]: the simulation level (VDE processes,
@@ -40,8 +41,10 @@ pub mod ocaml;
 pub mod persist;
 pub mod port_helper;
 pub mod project;
+pub mod recovery;
 pub mod registry;
 pub mod remains;
+pub mod screen;
 pub mod serve;
 pub mod sim;
 pub mod treeview;

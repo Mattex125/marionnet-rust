@@ -56,6 +56,29 @@ if [[ -f /etc/arch-release ]]; then
 fi
 chmod -R a+rX "$rel"
 
+# where it cannot go on it says why: nothing to download from (with wget, whose quiet mode says
+# nothing), a folder without this computer's package
+if command -v apt-get >/dev/null; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q wget >/dev/null
+  no_curl=$(mktemp -d)
+  ln -s /usr/bin/* "$no_curl/"
+  rm "$no_curl/curl"
+  chmod a+rx "$no_curl"
+  stops() {  # stops WORDS ENVIRONMENT OPTIONS: install.sh ends saying WORDS
+    if out=$(su student -c "env $2 bash -s -- $3 --yes --no-images" < "$rel/install.sh" 2>&1); then
+      fail "install.sh did not stop: $1"
+    fi
+    grep -q "error: $1" <<<"$out" || { echo "$out"; fail "install.sh stopped without saying: $1"; }
+  }
+  nowhere="MARIONNET_RELEASES_URL=http://127.0.0.1:9/none"
+  stops "http://127.0.0.1:9/none/.* cannot be downloaded (curl" "$nowhere" ""
+  stops "http://127.0.0.1:9/none/.* cannot be downloaded (wget" "PATH=$no_curl $nowhere" ""
+  empty=$(mktemp -d)
+  touch "$empty/marionnet-rs_${version}_other.deb"
+  chmod a+rx "$empty"
+  stops "no marionnet-rs .deb for" "PATH=$PATH" "--from $empty"
+fi
+
 # a release whose GTK is too old (Ubuntu 22.04): refused up front, in words, nothing installed
 if [[ $(. /etc/os-release; echo "$ID $VERSION_ID") == "ubuntu 22.04" ]]; then
   if out=$(su student -c "bash -s -- --from $files --yes --no-images" < /src/packaging/install-release.sh 2>&1); then

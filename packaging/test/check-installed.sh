@@ -146,12 +146,16 @@ ask "wait-all --state=off --timeout=30" >/dev/null || fail "the machines did not
 ask "quit" >/dev/null || true
 wait || true
 
-step "the window opens and stays up under Xvfb"
+step "the window opens and stays up under Xvfb, and the desktop entry has its class"
 set +e
-su student -c "GSK_RENDERER=cairo timeout 15 xvfb-run -a marionnet /tmp/lab.mar"
+su student -c "GSK_RENDERER=cairo timeout 15 xvfb-run -a sh -c '
+  (sleep 10; xwininfo -root -tree > /tmp/windows 2>&1) &
+  exec marionnet /tmp/lab.mar'"
 code=$?
 set -e
 [[ $code == 124 ]] || fail "the window ended with $code before the timeout"
+class=$(sed -n 's/^StartupWMClass=//p' /usr/share/applications/org.marionnet.Marionnet.desktop)
+grep -F "(\"$class\" \"$class\")" /tmp/windows || fail "no window of the class «$class»: $(cat /tmp/windows)"
 
 step "removing the package takes its sudoers rules away"
 marionnet-sudoers.sh install student >/dev/null || fail "marionnet-sudoers.sh install"

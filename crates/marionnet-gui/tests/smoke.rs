@@ -14,6 +14,7 @@ use marionnet_core::events::Event;
 use marionnet_core::inventory::{Filesystem, Inventory};
 use marionnet_core::model::{DevState, Kind};
 use marionnet_core::project::State;
+use marionnet_core::recovery::{self, Leftover};
 use marionnet_gui::link::CoreLink;
 use marionnet_gui::ui::Ui;
 use std::cell::RefCell;
@@ -54,7 +55,7 @@ fn project_with_a_machine(file: &Path) {
         ..Default::default()
     }];
     let mut st = State::new(Arc::new(inv));
-    st.new_project(file);
+    st.new_project(file).unwrap();
     st.net.new_node(Kind::Machine, "m1", None).unwrap();
     st.net.new_node(Kind::Switch, "s1", None).unwrap();
     st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));
@@ -102,6 +103,111 @@ fn button_of_toast(ui: &Ui, text: &str) -> Option<gtk::Button> {
     find(&toast, &button)?.downcast().ok()
 }
 
+/// The path of a project is not the words of a command: two spaces are two, and what looks like
+/// an option is a name. (`back` is open, and saved, before and after.)
+async fn odd_names(ui: &Ui, dir: &Path, back: &Path) -> Result<(), String> {
+    let [odd, copy, new] = [
+        "two  spaces --timeout=1 --save",
+        "a  copy --x",
+        "a  new --exam",
+    ]
+    .map(|n| dir.join(format!("{n}.mar")));
+    ui.set_answer(Some("discard"));
+    for (action, file) in [
+        ("win.save-as-at", odd.as_path()),
+        ("win.copy-to-at", &copy),
+        ("win.open-at", back),
+        ("win.open-at", &odd),
+        ("win.new-at", &new),
+        ("win.open-at", &copy),
+        ("win.open-at", back),
+    ] {
+        activate(ui, action, Some(file));
+        until(&format!("{action} {}", file.display()), || match action {
+            "win.copy-to-at" => file.exists(),
+            _ => ui.project().file.as_deref() == Some(file),
+        })
+        .await?;
+    }
+    ui.set_answer(None);
+    until("s1 listed again", || names(ui) == ["s1"]).await
+}
+
+/// The lock of an exam is shown to whoever sits it, and is not theirs to lift.
+async fn the_lock_of_an_exam(ui: &Rc<Ui>) -> Result<(), String> {
+    let preferences = marionnet_gui::app::preferences_dialog(ui);
+    preferences.present(Some(&ui.window));
+    until("the preferences", || ui.window.visible_dialog().is_some()).await?;
+    let lock = find(preferences.upcast_ref(), &|w| {
+        let row = w.downcast_ref::<adw::SwitchRow>();
+        row.is_some_and(|r| r.title().starts_with("Forbid removing"))
+    });
+    let theirs = lock.map(|l| l.is_sensitive());
+    until("the preferences closed", || {
+        ui.window.visible_dialog().is_none_or(|d| {
+            d.close();
+            false
+        })
+    })
+    .await?;
+    match theirs {
+        Some(false) => Ok(()),
+        _ => Err(format!(
+            "the lock of the exam, if it can be lifted: {theirs:?}"
+        )),
+    }
+}
+
+/// Who leaves a project with changes is told what goes with them. Who sits an exam is not asked,
+/// and loses nothing. (`file` is open, with a hub that is not saved, before and after.)
+async fn leaving(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
+    let paper = file.with_extension("txt");
+    std::fs::write(&paper, "notes").map_err(|e| e.to_string())?;
+    ui.import_document(paper).await;
+    ui.set_answer(None);
+    activate(ui, "win.close-project", None);
+    until("the question", || ui.window.visible_dialog().is_some()).await?;
+    let question = ui.window.visible_dialog();
+    let question = question.and_then(|d| d.downcast::<adw::AlertDialog>().ok());
+    let said = question.map(|d| d.body()).unwrap_or_default();
+    if !said.ends_with("Discarding them loses a new document.") {
+        return Err(format!("what leaving loses: {said:?}"));
+    }
+    until("the question gone", || {
+        ui.window.visible_dialog().is_none_or(|d| {
+            d.close();
+            false
+        })
+    })
+    .await?;
+    if !ui.project().active {
+        return Err("closed, by whoever changed their mind".into());
+    }
+    marionnet_core::config::update_options(|o| o.exam = true);
+    the_lock_of_an_exam(ui).await?;
+    activate(ui, "win.close-project", None);
+    let closed = until("an exam, closed without a question", || {
+        !ui.project().active
+    });
+    let closed = closed.await;
+    marionnet_core::config::update_options(|o| o.exam = false);
+    closed?;
+    activate(ui, "win.open-at", Some(file));
+    until("the project as it was left", || {
+        ui.project().active && names(ui).len() == 2
+    })
+    .await?;
+    let papers = ui.link.read_state(|st| st.net.documents.rows.len()).await;
+    if papers != Some(1) {
+        return Err(format!("documents after an exam: {papers:?}"));
+    }
+    let _ = ui.link.request("add hub h3").await;
+    until("h3 listed, not saved", || {
+        names(ui).len() == 3 && !ui.project().saved
+    })
+    .await
+}
+
 /// What the window does about a running component.
 async fn while_running(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
     let r = ui.link.request("start s1").await;
@@ -125,21 +231,18 @@ async fn while_running(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
         ui.set_answer(Some(answer));
         ui.inspector_edit("defects:port1:inward:loss", loss).await;
         ui.set_answer(None);
-        let went_off = std::cell::Cell::new(false);
-        let was_off = || {
-            while let Ok(e) = events.try_recv() {
-                if matches!(e, Event::NodeState { name, state: DevState::Off } if name == "s1") {
-                    went_off.set(true);
-                }
-            }
-            went_off.get()
+        // (from the events: what the window shows comes a moment later)
+        let becomes = |wanted: DevState| {
+            let is_it = |e: Event| matches!(e, Event::NodeState { name, state } if name == "s1" && state == wanted);
+            std::iter::from_fn(|| events.try_recv().ok()).any(is_it)
         };
         if answer == "restart" {
-            until("s1 off, to restart", was_off).await?;
-            until("s1 on again", || running(true)).await?;
+            until("s1 off, to restart", || becomes(DevState::Off)).await?;
+            until("s1 on again", || becomes(DevState::On)).await?;
+            until("s1 shown on again", || running(true)).await?;
         } else {
             glib::timeout_future(Duration::from_secs(1)).await;
-            if was_off() {
+            if becomes(DevState::Off) {
                 return Err("s1 was restarted, and \"Later\" was chosen".into());
             }
         }
@@ -149,7 +252,10 @@ async fn while_running(ui: &Rc<Ui>, file: &Path) -> Result<(), String> {
         }
     }
 
-    let _ = ui.link.request("poweroff s1").await;
+    let r = ui.link.request("poweroff s1").await;
+    if r["ok"] != true {
+        return Err(format!("poweroff: {r}"));
+    }
     until("s1 off", || running(false)).await
 }
 
@@ -185,7 +291,8 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
     until("the refusal and its button", || {
         button_of_toast(ui, &start).is_some()
     })
-    .await?;
+    .await
+    .map_err(|e| format!("{e}; what was said: {:?}", ui.toasts_shown()))?;
     shot("refusal").await;
     if let Some(b) = button_of_toast(ui, &start) {
         b.emit_clicked();
@@ -196,6 +303,13 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
     })
     .await?;
     shot("refusal-whole").await;
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .and_downcast::<adw::AlertDialog>();
+    if dialog.and_then(|d| d.default_response()).as_deref() != Some("ok") {
+        return Err("Enter does not close a text that was read".into());
+    }
     if ui.project().saved {
         return Err("a project that could not be written is shown as saved".into());
     }
@@ -209,11 +323,122 @@ async fn not_saved_and_why(ui: &Ui, file: &Path) -> Result<(), String> {
     .await
 }
 
+/// The working folder of a session that died at work on `file`, never saved. The mark in it is
+/// as version 0.3.0 writes it: a later one reads it too.
+fn dead_session(tmp: &Path, file: &Path) -> PathBuf {
+    let mut st = State::new(Arc::new(Inventory::default()));
+    st.new_project(file).unwrap();
+    st.net.new_node(Kind::Switch, "found", None).unwrap();
+    st.save_project(None).unwrap_or_else(|e| panic!("{}", e.0));
+    let states = st.net.states_dir();
+    let its_own = states.ancestors().nth(2).unwrap();
+    let name = file.file_stem().unwrap().to_string_lossy();
+    let left = tmp.join(format!("marionnet-{name}.dir"));
+    let copy = std::process::Command::new("cp")
+        .arg("-r")
+        .args([its_own, &left])
+        .status();
+    assert!(copy.is_ok_and(|s| s.success()));
+    st.close();
+    std::fs::remove_file(file).unwrap();
+    let here = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+    let mark = serde_json::json!({
+        "project": file, "saved": false, "session": "1 1 before", "computer": here.trim(),
+    });
+    std::fs::write(left.join(".session"), mark.to_string()).unwrap();
+    left
+}
+
+/// What dead sessions left is offered: to be kept for another time, thrown away, or made a
+/// project of, which is opened.
+async fn recovery_of_dead_sessions(ui: &Rc<Ui>, dir: &Path) -> Result<(), String> {
+    // (a look, and nothing else: whoever runs this test may have work of their own to recover)
+    let left_in = |dir: &Path| -> Vec<Leftover> {
+        let mut found = recovery::unsaved_work();
+        found.retain(|l| l.dir.starts_with(dir));
+        found
+    };
+    let lost = [dir.join("lost lab.mar"), dir.join("other.mar")];
+    let folders: Vec<PathBuf> = lost.iter().map(|f| dead_session(dir, f)).collect();
+
+    let offered = {
+        let (ui, found) = (ui.clone(), left_in(dir));
+        glib::spawn_future_local(async move { ui.offer_recovery(found, true).await })
+    };
+    let asked = |text: &str| {
+        let dialog = ui.window.visible_dialog();
+        dialog.is_some_and(|d| find(d.upcast_ref(), &|l| says(l, text)).is_some())
+    };
+    until("the question", || asked("lost lab (") && asked("other (")).await?;
+    shot("recover").await;
+    until("the question closed", || match ui.window.visible_dialog() {
+        Some(d) => {
+            d.close();
+            false
+        }
+        None => true,
+    })
+    .await?;
+    let _ = offered.await;
+    if !folders.iter().all(|d| d.is_dir()) || ui.project().active {
+        return Err("\"Not Now\" did something".into());
+    }
+
+    let mut found = left_in(dir);
+    let other = found.iter().position(|l| l.name() == "other");
+    let other = found.remove(other.ok_or("the second is not found again")?);
+    drop(found);
+    ui.set_answer(Some("discard"));
+    ui.offer_recovery(vec![other], true).await;
+    if folders[1].exists() || !folders[0].exists() {
+        return Err("what was to be discarded is there, or the rest is not".into());
+    }
+
+    ui.set_answer(Some("recover"));
+    ui.offer_recovery(left_in(dir), true).await;
+    ui.set_answer(None);
+    // (the window hears of what the core opened a moment after its answer)
+    let recovered = || {
+        let file = ui.project().file.unwrap_or_default();
+        let its_name = file.file_name().unwrap_or_default().to_string_lossy();
+        its_name.starts_with("recovered-lost lab.")
+    };
+    until("the project of the dead session", recovered).await?;
+    if folders[0].exists() {
+        return Err("what was recovered is still to be recovered".into());
+    }
+    until("the network of the dead session", || names(ui) == ["found"]).await?;
+    shot("recovered").await;
+    activate(ui, "win.close-project", None);
+    until("the project closed", || !ui.project().active).await
+}
+
+/// The page of a window without a project has its words on one line, also where nobody says how
+/// big the text is, as `main` does here (Wayland, without GNOME's settings).
+async fn words_of_the_empty_page(ui: &Ui) -> Result<(), String> {
+    const WORDS: &str = "Create a new project or open an existing one.";
+    let label = || {
+        let label = find(ui.window.upcast_ref(), &|w| says(w, WORDS))?;
+        label.downcast::<gtk::Label>().ok()
+    };
+    until("the empty page", || label().is_some_and(|l| l.width() > 0)).await?;
+    match label().map(|l| l.layout().line_count()) {
+        Some(1) => Ok(()),
+        lines => Err(format!(
+            "the words of the empty page are on {lines:?} lines"
+        )),
+    }
+}
+
 async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
+    words_of_the_empty_page(&ui).await?;
+    recovery_of_dead_sessions(&ui, &dir).await?;
+
+    // (names that a line of the channel would take apart)
     let (p1, p2, p3) = (
         dir.join("one.mar"),
-        dir.join("two.mar"),
-        dir.join("three.mar"),
+        dir.join("two  words.mar"),
+        dir.join("three -- of --them.mar"),
     );
 
     // every action of the window exists; those needing a project are disabled without one
@@ -275,6 +500,23 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
     if ui.project().file.as_deref() != Some(&p2) {
         return Err("copy-to changed the project's name".into());
     }
+    odd_names(&ui, &dir, &p2).await?;
+
+    // a name written without its extension: asked before the file it becomes is replaced
+    let one = p1.with_extension("");
+    for (typed, answer, file) in [
+        (&one, Some("cancel"), None),
+        (&one, Some("ok"), Some(p1.clone())),
+        (&p1, None, Some(p1.clone())),
+        (&dir.join("lab1.2"), None, Some(dir.join("lab1.2.mar"))),
+    ] {
+        ui.set_answer(answer);
+        let got = ui.to_be_written(typed.clone(), "mar").await;
+        if got != file {
+            return Err(format!("{} ({answer:?}): {got:?}", typed.display()));
+        }
+    }
+    ui.set_answer(None);
 
     // a notification of the core becomes a toast
     ui.link
@@ -348,6 +590,8 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> Result<(), String> {
         return Err("cancel did not keep the project".into());
     }
 
+    leaving(&ui, &p2).await?;
+
     if have("vde_switch") {
         while_running(&ui, &dir.join("four.mar")).await?;
     } else {
@@ -400,6 +644,10 @@ fn main() {
                 app.activate_action("quit", None);
             }
         });
+    });
+    app.connect_startup(|_| {
+        let settings = gtk::Settings::default().expect("a display has its settings");
+        settings.set_gtk_xft_dpi(-1);
     });
     glib::timeout_add_seconds_local_once(120, || {
         eprintln!("smoke: the application did not end");

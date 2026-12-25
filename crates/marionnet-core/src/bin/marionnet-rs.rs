@@ -9,7 +9,7 @@
 use marionnet_core::serve;
 
 fn usage() -> ! {
-    eprintln!("usage: marionnet-rs --control-socket <path> [--exam] [--debug] [--console-log] [--terminal-log]");
+    eprintln!("usage: marionnet-rs --control-socket <path> [--exam] [--debug] [--console-log] [--terminal-log]\n       {}", marionnet_core::recovery::USAGE.replacen("marionnet", "marionnet-rs", 1));
     std::process::exit(2)
 }
 
@@ -23,6 +23,9 @@ fn main() {
     if matches!(args.first().map(String::as_str), Some("--version" | "-V")) {
         println!("marionnet-rs {}", env!("CARGO_PKG_VERSION"));
         return;
+    }
+    if args.first().map(String::as_str) == Some("recover") {
+        std::process::exit(marionnet_core::recovery::command(&args[1..]));
     }
     let Some(path) = serve::socket_path_of(&args) else {
         usage()

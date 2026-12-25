@@ -1,0 +1,12 @@
+[
+  {
+    "asked": "rename m1 first",
+    "ok": true,
+    "error": null
+  },
+  {
+    "asked": "set m2 memory 96",
+    "ok": true,
+    "error": null
+  }
+]

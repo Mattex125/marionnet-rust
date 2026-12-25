@@ -66,9 +66,21 @@ fn kept_suffix(path: &Path) -> String {
 }
 
 /// `import_file`: a fresh `document-<n><ext>` in the documents directory, copied (or moved)
-/// from `path`, then made read-only. Returns its name and its format.
-fn import_file(st: &mut State, path: &Path, move_it: bool) -> Option<(String, &'static str)> {
-    let format = file_to_format(path)?;
+/// from `path`, then made read-only. Returns its name and its format, or why there is none.
+fn import_file(
+    st: &mut State,
+    path: &Path,
+    move_it: bool,
+) -> Result<(String, &'static str), String> {
+    if !st.loaded() {
+        return Err(crate::project::NOT_LOADED.into());
+    }
+    if !path.is_file() && path.exists() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    let format = file_to_format(path).ok_or(
+        "This kind of document cannot be imported (PDF, PostScript, DVI, HTML, text, Markdown)",
+    )?;
     let dir = st.net.states_dir();
     let suffix = kept_suffix(path);
     let fresh = loop {
@@ -86,9 +98,9 @@ fn import_file(st: &mut State, path: &Path, move_it: bool) -> Option<(String, &'
     } else {
         std::fs::copy(path, &fresh).map(|_| ())
     };
-    if done.is_err() {
+    if let Err(e) = done {
         let _ = std::fs::remove_file(&fresh);
-        return None;
+        return Err(format!("{} cannot be copied: {e}", path.display()));
     }
     // `set_perm ~a:() ~w:false`: nobody may write it any more
     if let Ok(m) = std::fs::metadata(&fresh) {
@@ -96,13 +108,13 @@ fn import_file(st: &mut State, path: &Path, move_it: bool) -> Option<(String, &'
         let mode = m.permissions().mode() & !0o222;
         let _ = std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(mode));
     }
-    let name = fresh.file_name()?.to_string_lossy().into_owned();
-    Some((name, format))
+    let name = fresh.file_name().unwrap_or_default().to_string_lossy();
+    Ok((name.into_owned(), format))
 }
 
 /// `import_document` followed by the fields every exam document gets.
 fn import(st: &mut State, path: &Path, move_it: bool, title: String, kind: &str) {
-    let Some((file, format)) = import_file(st, path, move_it) else {
+    let Ok((file, format)) = import_file(st, path, move_it) else {
         return;
     };
     let comment = format!("created on {}", crate::history::date_now());
@@ -132,9 +144,9 @@ fn full_user_name() -> Option<String> {
 }
 
 /// `import_document` (the "Import a document" menu): a copy in the documents directory, a
-/// row titled after the file, typed after its extension, signed by the user. `None` when
-/// the format is not one the documents know, or the copy failed.
-pub fn import_user_document(st: &mut State, path: &Path) -> Option<String> {
+/// row titled after the file, typed after its extension, signed by the user. Its id, or why
+/// there is none.
+pub fn import_user_document(st: &mut State, path: &Path) -> Result<String, String> {
     let (file, format) = import_file(st, path, false)?;
     let mut fields = vec![
         ("FileName", Item::Str(file)),
@@ -150,7 +162,19 @@ pub fn import_user_document(st: &mut State, path: &Path) -> Option<String> {
         fields.push(("Author", Item::Str(author)));
     }
     let rng = &mut st.net.rng;
-    Some(st.net.documents.add_row(None, fields, rng))
+    Ok(st.net.documents.add_row(None, fields, rng))
+}
+
+/// A cell of the table changed by a person: only the columns that are theirs to write.
+/// `false`: there is no such document, or no such column.
+pub fn edit_document(st: &mut State, id: &str, column: &str, text: &str) -> bool {
+    let documents = &mut st.net.documents;
+    let theirs = documents.editable_headers().contains(&column);
+    if !theirs || documents.find(id).is_none() {
+        return false;
+    }
+    documents.set_field(id, column, Item::Str(text.to_string()));
+    true
 }
 
 /// The file of a document row.

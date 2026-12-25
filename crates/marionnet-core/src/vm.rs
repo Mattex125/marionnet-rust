@@ -10,11 +10,14 @@
 //! writes the hostfs directory; starting it spawns the kernel and the wirefilters; a machine
 //! or a router loses its device at every stop (the next start gets a new COW file).
 
-use crate::life::{NodeDevice, Shared};
+use crate::life::{terminate_all, NodeDevice, Shared};
 use crate::model::{DevState, Kind, QUAGGA};
 use crate::project::State;
 use crate::sim::{self, Defects, Process};
 use crate::uml::{Guest, Iface, Uml};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The oracle reports a stopping guest as `on` for a while (its stop runs as a task with a
@@ -194,10 +197,6 @@ pub fn prepare(st: &mut State, name: &str, dev: &mut NodeDevice) {
                 .find(|(a, _, _)| *a == q.acronym)
                 .map(|(_, _, p)| *p)
                 .unwrap_or(2601);
-            if !uml.container {
-                // `telnet_process ~delay:2.`: the delay is spent in its constructor
-                std::thread::sleep(Duration::from_secs(2));
-            }
             let mut args = vec![
                 "-T".into(),
                 format!(
@@ -237,10 +236,10 @@ pub fn begin_spawn(st: &mut State, name: &str) -> Option<(Uml, std::sync::Arc<si
     Some((uml, sp))
 }
 
-/// The second half: the guest goes back into its device and the accessories are spawned.
-/// `false` when the device went away meanwhile (the component was deleted or changed): the
-/// guest just spawned is then powered off here.
-pub fn finish_spawn(st: &mut State, name: &str, mut uml: Uml) -> bool {
+/// The second half: the guest goes back into its device and the accessories are spawned. If the
+/// device went away meanwhile (the component was deleted or changed), the guest is given back,
+/// to be ended: that takes its time.
+pub fn finish_spawn(st: &mut State, name: &str, uml: Uml) -> Option<Uml> {
     let sp = st.sim.as_ref().map(|s| s.spawner.clone());
     let still_off = st
         .net
@@ -257,100 +256,104 @@ pub fn finish_spawn(st: &mut State, name: &str, mut uml: Uml) -> bool {
                     d.accessories.push(p);
                 }
             }
-            true
+            None
         }
-        _ => {
-            uml.terminate();
-            false
-        }
+        _ => Some(uml),
     }
 }
 
-/// `spawn_processes` of a guest: the kernel and the interface wirefilters (in parallel in
-/// the oracle), then the accessories.
-pub fn spawn(st: &mut State, name: &str) {
-    let Some(i) = st.net.node_index(name) else {
-        return;
-    };
-    let half = st.net.nodes[i].port_no as usize;
-    let Some(sp) = st.sim.as_ref().map(|s| s.spawner.clone()) else {
-        return;
-    };
-    let defects: Vec<(Defects, Defects)> = (0..half)
-        .map(|k| crate::life::port_defects(&st.net.defects, name, k))
-        .collect();
-    let Some(d) = st.sim.as_mut().and_then(|s| s.nodes.get_mut(name)) else {
-        return;
-    };
-    let wirefilter = format!("{}wirefilter", sim::vde_prefix());
-    let sockets = d.hublet_sockets.clone();
-    let mut internals = vec![];
-    for (k, (inward, outward)) in defects.iter().enumerate() {
-        // left end: the inner hublet; right end: the outer one
-        let args = sim::wirefilter_args(None, outward, inward, &sockets[half + k], &sockets[k]);
-        if let Ok(p) = sp.spawn(&wirefilter, &args) {
-            internals.push(p);
-        }
-    }
-    if let Some(u) = d.uml.as_mut() {
-        let _ = u.spawn(&sp);
-    }
-    d.internals = internals;
-    for (prog, args) in d.pending_accessories.clone() {
-        if let Ok(p) = sp.spawn(&prog, &args) {
-            p.stop_monitoring();
-            d.accessories.push(p);
-        }
-    }
+/// What a guest runs, taken from its device to be ended.
+struct Running {
+    uml: Option<Uml>,
+    internals: Vec<Process>,
+    accessories: Vec<Process>,
+    hurried: Arc<AtomicBool>,
 }
 
-fn take_processes(st: &mut State, name: &str) -> Option<(Option<Uml>, Vec<Process>, Vec<Process>)> {
+fn take_processes(st: &mut State, name: &str) -> Option<Running> {
     let d = st.sim.as_mut()?.nodes.get_mut(name)?;
-    Some((
-        d.uml.take(),
-        std::mem::take(&mut d.internals),
-        std::mem::take(&mut d.accessories),
-    ))
-}
-
-fn terminate_list(ps: Vec<Process>) {
-    let hs: Vec<_> = ps
-        .into_iter()
-        .map(|p| std::thread::spawn(move || p.terminate()))
-        .collect();
-    for h in hs {
-        let _ = h.join();
-    }
+    Some(Running {
+        uml: d.uml.take(),
+        internals: std::mem::take(&mut d.internals),
+        accessories: std::mem::take(&mut d.accessories),
+        hurried: d.hurried.clone(),
+    })
 }
 
 /// The processes of a guest, terminated: gracefully (mconsole `cad`, …) or not.
-fn terminate(uml: Option<Uml>, internals: Vec<Process>, accessories: Vec<Process>, graceful: bool) {
-    terminate_list(accessories);
+fn terminate(running: Running, graceful: bool) {
+    let Running { uml, hurried, .. } = running;
+    terminate_all(running.accessories);
     let h = std::thread::spawn(move || {
         if let Some(mut u) = uml {
             if graceful {
-                u.gracefully_terminate();
+                u.gracefully_terminate(&hurried);
             } else {
                 u.terminate();
             }
         }
     });
-    terminate_list(internals);
+    terminate_all(running.internals);
     let _ = h.join();
 }
 
+/// After how long it is worth saying that a guest is still shutting down: a healthy one takes
+/// a few seconds.
+const SLOW: Duration = Duration::from_secs(20);
+
+/// Why nothing happens, and what to do about it. (The original waits up to 75 s, in silence.)
+fn tell_that_it_waits(st: &mut State, name: &str) {
+    let what_now = match crate::config::options().poweroff_allowed() {
+        true => "Power Off ends it now; else it is ended in a minute, whatever it is doing.",
+        false => "It is ended in a minute, whatever it is doing.",
+    };
+    let body = format!(
+        "It was asked {} seconds ago: something in it does not want to stop, or its startup \
+         script never ends. {what_now}",
+        SLOW.as_secs(),
+    );
+    let title = format!("\"{name}\" is still shutting down");
+    st.notes.push("warning", &title, &body, vec![]);
+}
+
+/// How the title of the message ends.
+pub const LOST: &str = ": something was lost";
+
 /// A container writes its disk state when it ends: say so if it could not.
 fn tell_what_was_lost(st: &mut State, name: &str) {
-    if let Some(e) = crate::container::error_of(&st.net.working_dir, name) {
-        let title = format!("{name}: something was lost");
-        st.notes.push("warning", &title, &format!("{e}."), vec![]);
+    if let Some(e) = crate::container::lost_of(&st.net.working_dir, name) {
+        let e = crate::host::markup_escape(&e);
+        let body = format!("{e}. At its next start it has the disk that it had at this one.");
+        st.notes
+            .push("warning", &format!("{name}{LOST}"), &body, vec![]);
     }
+}
+
+/// What the machines write is in the temporary folder: say it when it is about to be full.
+pub fn tell_of_little_room(st: &mut State) {
+    const LITTLE: u64 = 100 << 20;
+    let title = "Little room is left for the disks of the machines";
+    let left = crate::uml::room_left(&st.net.working_dir);
+    let Some(left) = left.filter(|left| *left < LITTLE) else {
+        return;
+    };
+    if st.notes.list.iter().any(|n| n.title == title) {
+        return;
+    }
+    let body = format!(
+        "{} MB in {}. When there is none, what the machines write is lost. To have more: delete \
+         files of yours there, delete the old states of the disks (the Snapshots view), or save \
+         the project, choose another temporary folder and open the project again.",
+        left >> 20,
+        st.net.temporary_folder(),
+    );
+    st.notes.push("warning", title, &body, vec![]);
 }
 
 /// Stop (or power off) a guest, with the session locked all along (closing a project).
 pub fn shutdown_locked(st: &mut State, name: &str, graceful: bool) {
-    if let Some((u, i, a)) = take_processes(st, name) {
-        terminate(u, i, a, graceful);
+    if let Some(running) = take_processes(st, name) {
+        terminate(running, graceful);
     }
     tell_what_was_lost(st, name);
     if let Some(i) = st.net.node_index(name) {
@@ -381,8 +384,21 @@ pub fn shutdown_unlocked(sh: &Shared, name: &str, graceful: bool, at_least: Dura
         }
         take_processes(&mut st, name)
     };
-    if let Some((u, i, a)) = taken {
-        terminate(u, i, a, graceful);
+    if let Some(running) = taken {
+        let hurried = running.hurried.clone();
+        std::thread::scope(|s| {
+            let (ended, end) = std::sync::mpsc::channel::<()>();
+            if graceful {
+                s.spawn(move || {
+                    let waits = end.recv_timeout(SLOW) == Err(RecvTimeoutError::Timeout);
+                    if waits && !hurried.load(Ordering::SeqCst) {
+                        tell_that_it_waits(&mut crate::life::lock(sh), name);
+                    }
+                });
+            }
+            terminate(running, graceful);
+            drop(ended);
+        });
     }
     if graceful {
         std::thread::sleep(at_least.saturating_sub(t0.elapsed()));
@@ -434,8 +450,8 @@ pub fn owns_kernel(d: &NodeDevice, pid: u32) -> bool {
 
 /// Power off the guest of a device whose node is being destroyed (lock held).
 pub fn poweroff_in_place(st: &mut State, name: &str) {
-    if let Some((u, i, a)) = take_processes(st, name) {
-        terminate(u, i, a, false);
+    if let Some(running) = take_processes(st, name) {
+        terminate(running, false);
     }
 }
 

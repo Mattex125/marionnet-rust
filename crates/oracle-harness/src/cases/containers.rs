@@ -16,7 +16,7 @@
 use super::common::*;
 use super::l3::{boot, write_work};
 use crate::ensure;
-use crate::session::{LaunchOpts, Session};
+use crate::session::{chown_tree, LaunchOpts, Session};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -1128,6 +1128,104 @@ fn c_11(ctx: &mut Ctx) -> R {
     f.tell(ctx)
 }
 
+// C-12 — names longer than a computer's may be (63 letters), and the same up to there: the
+// machines are two all the same, each with its disk, called as far as a computer can be.
+fn c_12(ctx: &mut Ctx) -> R {
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    new_project(&s, "names.mar")?;
+    let name = |end: &str| format!("{}{end}", "the_computer_of_".repeat(6));
+    let (one, other) = (&name("one"), &name("another"));
+    play(
+        &s,
+        &format!(
+            "add machine {one} {BASE}\nadd machine {other} {BASE}\n\
+             connect c1 {one}:eth0 {other}:eth0 --crossover\n\
+             ifconfig-set {one} eth0 ipv4-address 10.0.0.1/24\n\
+             ifconfig-set {other} eth0 ipv4-address 10.0.0.2/24"
+        ),
+    )?;
+    boot(&s, &[one, other], &[one, other])?;
+    for vm in [one, other] {
+        let called = format!("hostname | grep -x {}", &vm[..63]);
+        f.holds("the name, up to there", inside(&s, vm, &called));
+    }
+    f.holds(
+        "one reaches the other",
+        soon(20, || inside(&s, one, "ping -c 1 -w 2 10.0.0.2")),
+    );
+    inside(&s, one, "echo mine > /root/mine")?;
+    f.holds(
+        "each has its disk",
+        refused(inside(&s, other, "cat /root/mine")),
+    );
+    s.ok(&format!("stop {one}"))?;
+    s.ok(&format!("wait {one} --state=off --timeout=60"))?;
+    f.holds("the other goes on", inside(&s, other, "true"));
+    boot(&s, &[one], &[one])?;
+    f.holds(
+        "what was written is there again",
+        inside(&s, one, "grep -x mine /root/mine"),
+    );
+    f.tell(ctx)
+}
+
+// C-13 — the switches that only their own images have, set up as the official labs of Kathará
+// do (fixtures/labs/switches): P4 (BMv2: its control port wants a kernel with IPv6), and OpenFlow
+// (Open vSwitch, a module of the kernel) with a POX controller.
+fn c_13(ctx: &mut Ctx) -> R {
+    let installed = ctx.env.containers_dir().unwrap_or_default();
+    for image in ["bmv2", "sdn", "pox"] {
+        if !installed.join(format!("machine-kathara-{image}")).is_file() {
+            return skip(format!("kathara/{image} is not installed"));
+        }
+    }
+    let s = ctx.launch_default()?;
+    let mut f = Facts::default();
+    let lab = s.work().join("switches");
+    let ours = crate::env::harness_dir().join("fixtures/labs/switches");
+    sh(&format!("cp -r '{}' '{}'", ours.display(), lab.display()))?;
+    chown_tree(&lab, s.env());
+    let (lab, project) = (lab.display(), s.work().join("switches.mar"));
+    s.ok(&format!("import-kathara {lab} {}", project.display()))?;
+    s.ok("start-all")?;
+    s.ok("wait-all --state=on --timeout=300")?;
+    let ping = |from: &str, to: &str| inside(&s, from, &format!("ping -c 1 -W 2 {to}"));
+    if Path::new("/proc/sys/net/ipv6").is_dir() {
+        f.holds(
+            "the P4 switch forwards, by its program and its table",
+            soon(60, || ping("h1", "10.0.0.2")),
+        );
+    } else {
+        f.left_out.push("the P4 switch (no IPv6)".into());
+    }
+    f.holds(
+        "the OpenFlow switch is set up",
+        soon(60, || {
+            inside(&s, "s2", "ovs-vsctl get-controller s2 | grep 20.0.1.4")
+        }),
+    );
+    f.holds(
+        "without its controller it forwards nothing",
+        refused(ping("h3", "10.0.1.4")),
+    );
+    let pox = "python3.9 /pox/pox.py forwarding.l2_learning openflow.of_01 -port=6653";
+    let start = format!("(setsid {pox} > /pox.log 2>&1 < /dev/null &)");
+    f.holds("the controller starts", inside(&s, "controller", &start));
+    let tries = if kernel_has("openvswitch") { 60 } else { 1 };
+    f.holds_with(
+        "openvswitch",
+        "with it, it does",
+        soon(tries, || ping("h3", "10.0.1.4")),
+    );
+    f.holds_with(
+        "openvswitch",
+        "by the rules that it receives",
+        inside(&s, "s2", "ovs-ofctl dump-flows s2 | grep actions=output"),
+    );
+    f.tell(ctx)
+}
+
 const NEEDS: &[Need] = &[Need::Images, Need::NetAdmin];
 
 const fn case(id: &'static str, title: &'static str, run: fn(&mut Ctx) -> R) -> Case {
@@ -1196,5 +1294,15 @@ pub static CASES: &[Case] = &[
         "C-11",
         "why Podman does not create a machine is told in its words",
         c_11,
+    ),
+    case(
+        "C-12",
+        "two machines whose names are longer than a computer's, and the same up to there",
+        c_12,
+    ),
+    case(
+        "C-13",
+        "a P4 switch, and an OpenFlow switch with its controller, on Kathará's own images",
+        c_13,
     ),
 ];

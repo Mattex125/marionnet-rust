@@ -15,8 +15,9 @@ use crate::session::{Backend, Kernels, LaunchOpts, Session};
 use crate::spy::{self, Call};
 use crate::suite::{fail, skip, Case, Ctx, Fault, Level, Need, R};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn stub(name: &str) -> PathBuf {
     crate::env::harness_dir().join("fixtures/stubs").join(name)
@@ -160,6 +161,15 @@ fn start(s: &Session, name: &str) -> R {
 fn stop(s: &Session, name: &str) -> R {
     s.ok(&format!("stop {name}"))?;
     wait_state(s, name, "off", 120)
+}
+
+/// Let the clock go to its next second: the goldens tell the dates apart, which have no less.
+fn next_second() {
+    let now = || std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs());
+    let this = now();
+    while now() == this {
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Let asynchronous follow-ups (cables spawned after a node, deferred kills) land.
@@ -447,6 +457,7 @@ fn l2_08(ctx: &mut Ctx) -> R {
         .as_str()
         .unwrap_or("")
         .to_string();
+    next_second();
     let t = mark(&s);
     let r = s.ctl(&format!("history-start {cow}"))?;
     wait_state(&s, "m1", "on", 60)?;
@@ -930,6 +941,7 @@ fn l2_17(ctx: &mut Ctx) -> R {
     let after_cable = since(&s, t);
     let respawned = count_spawns(&after_cable, "wirefilter");
     let ls1 = s.ok("ls")?.json;
+    let said_of_cable = said_of(&s, cable_pid)?;
     // a hublet of the switch: the first vde_switch -x -n 3 of the trace
     let hub_pid = calls
         .iter()
@@ -945,17 +957,107 @@ fn l2_17(ctx: &mut Ctx) -> R {
     unsafe { libc::kill(hub_pid as i32, libc::SIGKILL) };
     std::thread::sleep(Duration::from_secs(5));
     let ls2 = s.ok("ls")?.json;
-    let notes = s.ok("notifications")?.json;
+    let trace = trace_since(&s, t, &[]);
+    let said_of_hublet = said_of(&s, hub_pid)?;
     let mut n = normalizer(&s);
     ctx.golden("deaths", &n.json(&json!({
-        "cable_killed": {"respawned_wirefilters": respawned, "ls": ls1, "trace": trace_since(&s, t, &[])},
-        "hublet_killed": {"ls": ls2},
-        "notifications": notes["notifications"].as_array().map(|a| a.iter().map(|x| x.get("title").cloned().unwrap_or(Value::Null)).collect::<Vec<_>>()),
+        "cable_killed": {"respawned_wirefilters": respawned, "ls": ls1, "trace": trace, "said": said_of_cable},
+        "hublet_killed": {"ls": ls2, "said": said_of_hublet},
     })))?;
-    let _ = since;
     ensure!(
         respawned == 1,
         "the cable's wirefilter was not restarted ({respawned})"
+    );
+    match ctx.backend {
+        Backend::Oracle => Ok(()),
+        _ => a_cable_that_never_runs(ctx),
+    }
+}
+
+/// What the user is told of the death of `pid` (the original takes some seconds).
+fn said_of(s: &Session, pid: u32) -> Result<Value, Fault> {
+    let of_it = format!("pid {pid} ");
+    let t0 = Instant::now();
+    loop {
+        let notes = s.ok("notifications")?.json["notifications"].clone();
+        let note = notes.as_array().into_iter().flatten().find(|n| {
+            let body = n["body"].as_str().unwrap_or_default();
+            body.contains(&of_it)
+        });
+        if let Some(n) = note {
+            let body = n["body"].as_str().unwrap_or_default();
+            return Ok(json!([n["title"], body.replace(&of_it, "pid <pid> ")]));
+        }
+        if t0.elapsed() > Duration::from_secs(30) {
+            return Ok(json!("nothing"));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// In place of `wirefilter`: while there is a file `broken` beside it, that of a cable ends as
+/// soon as it starts.
+const BROKEN_WIREFILTER: &str = r#"#!/bin/bash
+case "$*" in *--blink*)
+  echo "$$" >> "${0%/*}/started"
+  [[ ! -e ${0%/*}/broken ]] || exit 1
+esac
+exec wirefilter "$@"
+"#;
+
+/// The program of the cables ends as soon as it starts, every time (a broken installation). The
+/// original starts it again every two seconds, for ever; the port three times in all, then when
+/// it is asked to.
+fn a_cable_that_never_runs(ctx: &Ctx) -> R {
+    let programs = ctx.env.scratch.join("broken-programs");
+    std::fs::create_dir_all(&programs)?;
+    let real = sh("command -v vde_switch")?;
+    let _ = std::os::unix::fs::symlink(real.trim(), programs.join("vde_switch"));
+    let ours = |name: &str| programs.join(name);
+    std::fs::write(ours("wirefilter"), BROKEN_WIREFILTER)?;
+    for file in ["started", "broken"] {
+        std::fs::write(ours(file), "")?;
+    }
+    sh(&format!(
+        "chmod 777 '{0}' '{0}/wirefilter' '{0}/started'",
+        programs.display()
+    ))?;
+    let mut o = l2_opts();
+    let prefix = format!("{}/", programs.display());
+    o.extra_env.push(("MARIONNET_VDE_PREFIX".into(), prefix));
+    let s = ctx.launch(&o)?;
+    let starts = || std::fs::read_to_string(ours("started")).map_or(0, |t| t.lines().count());
+    let last_words = || -> Result<String, Fault> {
+        let notes = s.ok("notifications")?.json["notifications"].clone();
+        let last = notes.as_array().and_then(|n| n.last());
+        let body = last.and_then(|n| n["body"].as_str());
+        Ok(body.unwrap_or_default().to_string())
+    };
+    new_project(&s, "broken.mar")?;
+    play(
+        &s,
+        "add switch s1\nadd hub h1\nconnect c1 s1:port1 h1:port1 --crossover",
+    )?;
+    start(&s, "s1")?;
+    start(&s, "h1")?;
+    wait_until(Duration::from_secs(10), || starts() >= 3);
+    std::thread::sleep(Duration::from_secs(2));
+    let (tries, said) = (starts(), last_words()?);
+    ensure!(
+        tries == 3 && said.contains("\"c1\" carries nothing now"),
+        "a cable that ends at once was started {tries} times: {said}"
+    );
+    std::fs::remove_file(ours("broken"))?;
+    s.ok("suspend c1")?;
+    let unplugged = || s.ctl("can c1").is_ok_and(|r| r.raw.contains("\"resume\""));
+    wait_until(Duration::from_secs(10), unplugged);
+    s.ok("resume c1")?;
+    wait_until(Duration::from_secs(10), || starts() > 3);
+    std::thread::sleep(Duration::from_secs(1));
+    let (tries, said_then) = (starts(), last_words()?);
+    ensure!(
+        tries == 4 && said_then == said,
+        "when it was asked for: {tries} starts, {said_then}"
     );
     Ok(())
 }
@@ -1330,6 +1432,7 @@ fn l2_23(ctx: &mut Ctx) -> R {
     new_project(&s, "snap.mar")?;
     play(&s, "add machine m1")?;
     for _ in 0..3 {
+        next_second();
         start(&s, "m1")?;
         stop(&s, "m1")?;
     }
@@ -1346,6 +1449,7 @@ fn l2_23(ctx: &mut Ctx) -> R {
     let after_del = n.json(&s.ok("history m1")?.json);
     // two more runs, then all but one (in the middle again) and the root
     for _ in 0..2 {
+        next_second();
         start(&s, "m1")?;
         stop(&s, "m1")?;
     }
@@ -1404,6 +1508,7 @@ fn l2_25(ctx: &mut Ctx) -> R {
             }
             "on" => {
                 start(&s, "m1")?;
+                next_second();
                 start(&s, "s1")?;
             }
             "sleeping" => {
@@ -2377,6 +2482,152 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(240),
         run: l2_33,
     },
+    Case {
+        id: "L2-34",
+        level: Level::L2,
+        title:
+            "what there is to save: a guest that has run, the documents of an exam; closing asks",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_34,
+    },
+    Case {
+        id: "L2-35",
+        level: Level::L2,
+        title: "the defects of a running cable changed several times in a row: the last ones count",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l2_35,
+    },
+    Case {
+        id: "L2-36",
+        level: Level::L2,
+        title: "a component changed while \"start everything\" is at the others starts in its turn",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_36,
+    },
+    Case {
+        id: "L2-37",
+        level: Level::L2,
+        title: "two sessions with a machine of the same name: what ends in one is not in the other",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_37,
+    },
+    Case {
+        id: "L2-38",
+        level: Level::L2,
+        title: "told to end by a signal: in order, and what is not saved is said",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_38,
+    },
+    Case {
+        id: "L2-39",
+        level: Level::L2,
+        title: "names longer than the address of a socket",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_39,
+    },
+    Case {
+        id: "L2-40",
+        level: Level::L2,
+        title: "the work of a session that died: told by the next one, and recovered",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_40,
+    },
+    Case {
+        id: "L2-41",
+        level: Level::L2,
+        title: "a guest that does not shut down: it is said, and a power off ends it",
+        needs: &[],
+        timeout: Duration::from_secs(180),
+        run: l2_41,
+    },
+    Case {
+        id: "L2-42",
+        level: Level::L2,
+        title: "an exam that ends from outside its window: the copy is saved, and nothing is asked",
+        needs: &[],
+        timeout: Duration::from_secs(300),
+        run: l2_42,
+    },
+    Case {
+        id: "L2-43",
+        level: Level::L2,
+        title: "the NAT bridge of a session that was killed: the next one has its network",
+        needs: &[Need::NetAdmin],
+        timeout: Duration::from_secs(240),
+        run: l2_43,
+    },
+    Case {
+        id: "L2-44",
+        level: Level::L2,
+        title: "the disk of a machine cannot be copied: it does not start on half of it",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_44,
+    },
+    Case {
+        id: "L2-45",
+        level: Level::L2,
+        title: "opened where an image is missing: start-all does not save without its machines",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_45,
+    },
+    Case {
+        id: "L2-46",
+        level: Level::L2,
+        title:
+            "a machine whose network cards end at once: stopped, said once, nothing waits for it",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_46,
+    },
+    Case {
+        id: "L2-47",
+        level: Level::L2,
+        title: "a defect written with the sign, or with a comma, is worth what is written",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_47,
+    },
+    Case {
+        id: "L2-48",
+        level: Level::L2,
+        title: "a machine changed while it starts: nobody waits, and nothing is left of that start",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_48,
+    },
+    Case {
+        id: "L2-49",
+        level: Level::L2,
+        title: "a NAT bridge that takes its time to start and to stop: nobody waits, and it is given back",
+        needs: &[],
+        timeout: Duration::from_secs(240),
+        run: l2_49,
+    },
+    Case {
+        id: "L2-50",
+        level: Level::L2,
+        title: "a kernel that the system cannot run: the machine is stopped, and the reason is said",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l2_50,
+    },
+    Case {
+        id: "L2-51",
+        level: Level::L2,
+        title: "Ctrl+C in the terminal while a project is written for the first time: it is written",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l2_51,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -2513,8 +2764,850 @@ fn l2_32(ctx: &mut Ctx) -> R {
     Ok(())
 }
 
+// L2-34 — what there is to save. A guest that starts leaves a new state of its disk in the
+// project, and in an exam its documents too: closing asks, as after any other change. A
+// component that keeps nothing leaves the project as it was.
+fn l2_34(ctx: &mut Ctx) -> R {
+    let mut seen = vec![];
+    for exam in [false, true] {
+        let mut o = l2_opts();
+        if exam {
+            o.extra_args.push("--exam".into());
+        }
+        let s = ctx.launch(&o)?;
+        new_project(&s, "work.mar")?;
+        play(&s, "add machine m1\nadd hub h1")?;
+        let mut n = normalizer(&s);
+        let mut steps = vec![];
+        for step in [
+            "save", "start h1", "stop h1", "start m1", "stop m1", "save", "close",
+        ] {
+            match step.split_once(' ') {
+                Some(("start", g)) => start(&s, g)?,
+                Some((_, g)) => stop(&s, g)?,
+                None => drop(s.ok(step)?),
+            }
+            settle();
+            let saved = s.ok("status")?.json["saved"].clone();
+            let refused = match step {
+                "start m1" | "stop m1" => n.json(&s.ctl("close")?.json),
+                _ => Value::Null,
+            };
+            steps.push(json!({"after": step, "saved": saved, "close": refused}));
+        }
+        seen.push(json!({"exam": exam, "steps": steps}));
+    }
+    ctx.golden("saved", &Value::Array(seen))
+}
+
+// L2-35 — the last word counts. Of a running cable whose defects are changed several times in a
+// row, one process is left, and it has them all.
+fn l2_35(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "last.mar")?;
+    play(
+        &s,
+        "add hub h1\nadd hub h2\nconnect c1 h1:port1 h2:port1 --crossover",
+    )?;
+    start(&s, "h1")?;
+    start(&s, "h2")?;
+    settle();
+    for change in [
+        "leftward loss 10",
+        "leftward minimum-delay-ms 40",
+        "leftward maximum-delay-ms 50",
+        "rightward duplication 3",
+        "leftward loss 30",
+    ] {
+        s.ok(&format!("defects-set c1 {change}"))?;
+    }
+    let cables = || -> Vec<String> {
+        let all = s.session_processes().into_iter().map(|p| p.1);
+        all.filter(|c| c.starts_with("wirefilter ") && c.contains(" --blink "))
+            .collect()
+    };
+    wait_until(Duration::from_secs(20), || {
+        let now = cables();
+        now.len() == 1 && now[0].contains(" RL30.0") && now[0].contains(" LR3.0")
+    });
+    settle();
+    let now = normalizer(&s).json(&json!(cables()));
+    ctx.golden("cable", &now)
+}
+
+// L2-36 — a component renamed while "start everything" is at the others starts when its turn
+// comes, with its new name. (The original loses sight of it, and says that it could not start
+// one that has the new name.)
+fn l2_36(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "turn.mar")?;
+    play(
+        &s,
+        "add switch s1\nadd switch s2\nadd switch s3\nadd machine m1\nadd machine m2",
+    )?;
+    s.ok("save")?;
+    s.ok("start-all")?;
+    let mut told = vec![];
+    for line in ["rename m1 first", "set m2 memory 96"] {
+        let r = s.ctl(line)?;
+        told.push(json!({"asked": line, "ok": r.ok(), "error": r.error()}));
+    }
+    if !matches!(ctx.backend, Backend::Oracle) {
+        let on = s.ctl("wait-all --state=on --timeout=60")?;
+        ensure!(on.ok(), "not all on: {}", s.ok("ls")?.raw);
+        // (the change that comes when the kernel is being run already: it is given up for another)
+        let guests = || -> Vec<String> {
+            let all = s.session_processes().into_iter();
+            let mut all: Vec<String> = all
+                .filter_map(|(_, line)| {
+                    let word = |start: &str| {
+                        let w = line.split_whitespace().find(|w| w.starts_with(start));
+                        w.map(str::to_string)
+                    };
+                    Some(format!("{} {}", word("umid=")?, word("mem=")?))
+                })
+                .collect();
+            all.sort();
+            all
+        };
+        let right = ["umid=first mem=192M", "umid=m2 mem=96M"];
+        wait_until(Duration::from_secs(20), || guests() == right);
+        ensure!(guests() == right, "the kernels: {:?}", guests());
+    }
+    ctx.golden("told", &Value::Array(told))
+}
+
+// L2-37 — two sessions of the same user, with a machine of the same name in each: what is done
+// in one is not done to the other. (In the original the second kernel takes a name at random,
+// and the first is told to end when the second is.)
+fn l2_37(ctx: &mut Ctx) -> R {
+    let one = launch_l2(ctx)?;
+    let mut o = l2_opts();
+    let kernels_of_the_user = one.dir.join("home/.uml").display().to_string();
+    o.extra_env.push(("UML_DIR".into(), kernels_of_the_user));
+    let other = ctx.launch(&o)?;
+    for s in [&one, &other] {
+        new_project(s, "same.mar")?;
+        play(s, "add machine m1\nadd router r1")?;
+        start(s, "m1")?;
+        start(s, "r1")?;
+    }
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let kernels = |s: &Session| {
+        let all = s.session_processes().into_iter();
+        all.filter(|p| p.1.contains(" umid=")).count()
+    };
+    // (first in the second session, whose kernels found their names taken)
+    for (this, that, how) in [(&other, &one, "poweroff"), (&one, &other, "stop")] {
+        for g in ["m1", "r1"] {
+            this.ok(&format!("{how} {g}"))?;
+            wait_state(this, g, "off", 60)?;
+        }
+        settle();
+        let left = if how == "poweroff" { 2 } else { 0 };
+        ensure!(
+            kernels(this) == 0 && kernels(that) == left,
+            "{how}: {} kernels left in that session, {} in the other",
+            kernels(this),
+            kernels(that)
+        );
+        if left == 2 {
+            wait_state(that, "m1", "on", 1)?;
+            wait_state(that, "r1", "on", 1)?;
+        }
+        let told = this.ok("notifications")?.json["notifications"].clone();
+        ensure!(told == json!([]), "{how}: {told}");
+    }
+    Ok(())
+}
+
+// L2-38 — told to end (Ctrl+C in its terminal, `kill`, the terminal that is closed), it ends in
+// order: the guests are asked to shut down, nothing is left, and what is not saved is said. Its
+// window asks what to do with it. (The original does not listen to `kill`, and takes Ctrl+C for
+// its window's button.)
+fn l2_38(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let window = matches!(ctx.backend, Backend::Gui(_));
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let mut s = launch_l2(ctx)?;
+        new_project(&s, "told.mar")?;
+        play(&s, "add machine m1\nadd hub h1")?;
+        start(&s, "m1")?;
+        start(&s, "h1")?;
+        let tell = || unsafe { libc::kill(s.pid as i32, signal) };
+        let ended = |secs| wait_until(Duration::from_secs(secs), || !s.is_alive());
+        tell();
+        if window {
+            ensure!(!ended(3), "signal {signal}: the window did not ask");
+            ensure!(s.ctl("wait m1 --state=on --timeout=1")?.ok(), "m1 is off");
+            s.ok("quit --save")?;
+        }
+        ensure!(ended(60), "signal {signal}: it did not end");
+        let said = std::fs::read_to_string(s.dir.join("session.stderr"))?;
+        ensure!(
+            window || said.contains("told.mar had unsaved changes"),
+            "signal {signal}: {said:?}"
+        );
+        let left = s.session_processes();
+        ensure!(left.is_empty(), "signal {signal}: {left:?}");
+        ensure!(!s.socket.exists(), "signal {signal}: its socket is there");
+        let rest = sh(&format!("ls -A '{}'", s.dir.join("tmp").display()))?;
+        ensure!(rest.trim().is_empty(), "signal {signal}: left {rest}");
+        s.quit();
+    }
+    Ok(())
+}
+
+// L2-39 — a name longer than the address of a socket has room for: the name of a component is in
+// those of its sockets.
+fn l2_39(ctx: &mut Ctx) -> R {
+    let s = launch_l2(ctx)?;
+    new_project(&s, "long.mar")?;
+    let long = "a_component_with_a_name_that_goes_on_and_on_and_does_not_end";
+    let all = [
+        "switch",
+        "hub",
+        "world_gateway",
+        "cloud",
+        "machine",
+        "router",
+    ];
+    for kind in all {
+        s.ok(&format!("add {kind} {kind}_{long}"))?;
+    }
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    for kind in all {
+        start(&s, &format!("{kind}_{long}"))?;
+    }
+    for kind in all {
+        stop(&s, &format!("{kind}_{long}"))?;
+    }
+    let told = s.ok("notifications")?.json["notifications"].clone();
+    ensure!(told == json!([]), "{told}");
+    Ok(())
+}
+
+// L2-40 — the work of a session that died before it was saved is not lost: the next session says
+// so, and `recover` makes a project of it, with the network as it was and the disks. A session
+// that had saved it all leaves nothing to say. (The original counts the folders, and its
+// `marionnet-cleanup` makes projects of them: with the network of the last save.)
+fn l2_40(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    // a change is in the working folder two seconds later
+    let settle = || std::thread::sleep(Duration::from_secs(4));
+    let mut dead = launch_l2(ctx)?;
+    let project = new_project(&dead, "work.mar")?;
+    play(&dead, "add machine m1")?;
+    save(&dead)?;
+    settle();
+    dead.kill_session_process();
+    let left = || sh(&format!("ls -A '{}'", dead.dir.join("tmp").display()));
+    ensure!(
+        left()?.contains("marionnet-"),
+        "no folder of it: {}",
+        left()?
+    );
+
+    let mut next = next_session(ctx, &dead, l2_opts())?;
+    let gone = wait_until(Duration::from_secs(60), || {
+        left().is_ok_and(|l| l.trim().is_empty())
+    });
+    ensure!(gone, "of a session that had saved it all: {}", left()?);
+    next.ok(&format!("open {}", project.display()))?;
+    start(&next, "m1")?;
+    play(&next, "add switch late")?;
+    settle();
+    nothing_to_recover(&next, &dead)?;
+    next.kill_session_process();
+
+    let s = next_session(ctx, &dead, l2_opts())?;
+    told_of_work(&s, "work")?;
+    let file = recover(&s, &dead, "work")?;
+    ensure!(file.parent() == project.parent(), "in {}", file.display());
+    ensure!(left()?.trim().is_empty(), "still there: {}", left()?);
+    nothing_to_recover(&s, &dead)?;
+    let disks = read_mar(&file)?.listing();
+    let disks: Vec<_> = disks.iter().filter(|f| f.contains(".cow")).collect();
+    ensure!(disks.len() == 1, "the disks in it: {disks:?}");
+    s.ok(&format!("open {}", file.display()))?;
+    ensure!(
+        component_names(&s)? == ["m1", "late"],
+        "{:?}",
+        component_names(&s)?
+    );
+    start(&s, "m1")?;
+    let told = s.ok("notifications")?.json["notifications"].clone();
+    ensure!(told == json!([]), "{told}");
+    Ok(())
+}
+
+// L2-41 — a guest that is told to shut down and does not (a startup script that never ends):
+// after a while the session says so, and a power off ends it then and there. (The original waits
+// 75 s in silence, and a power off asked meanwhile waits for its turn: L2-11.)
+fn l2_41(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    o.extra_env
+        .push(("MRN_FAKE_UML_IGNORE".into(), "cad".into()));
+    let s = ctx.launch(&o)?;
+    new_project(&s, "stubborn.mar")?;
+    play(&s, "add machine m1\nadd router r1")?;
+    let said = || -> Result<Vec<String>, Fault> {
+        let r = s.ok("notifications")?.json;
+        let notes = r["notifications"].as_array().into_iter().flatten();
+        let titles = notes.filter_map(|n| n["title"].as_str().map(String::from));
+        Ok(titles.collect())
+    };
+    for (stop, end, at_once) in [
+        ("stop m1", "poweroff m1", true),
+        ("shutdown-all", "poweroff-all", false),
+    ] {
+        for g in ["m1", "r1"].iter().take(if at_once { 1 } else { 2 }) {
+            start(&s, g)?;
+        }
+        let from = mark(&s);
+        s.ok(stop)?;
+        std::thread::sleep(Duration::from_secs(1));
+        if !at_once {
+            wait_until(Duration::from_secs(60), || {
+                said().is_ok_and(|t| t.len() >= 2)
+            });
+            let mut told = said()?;
+            told.sort();
+            let all = ["\"m1\"", "\"r1\""].map(|g| format!("{g} is still shutting down"));
+            ensure!(told == all, "after a while: {told:?}");
+        }
+        let kernels = || {
+            let all = s.session_processes().into_iter();
+            all.filter(|(_, c)| c.contains("umid=")).count()
+        };
+        ensure!(kernels() > 0, "`{stop}`: it did shut down");
+        let asked = Instant::now();
+        s.ok(end)?;
+        s.ok("wait-all --state=off --timeout=60")?;
+        let after = asked.elapsed();
+        ensure!(
+            after < Duration::from_secs(10) && kernels() == 0,
+            "`{end}` after `{stop}`: off after {after:?}, {} kernels left",
+            kernels()
+        );
+        let calls = since(&s, from);
+        let asked_of_it: Vec<&str> = spy::of_tool(&calls, "mconsole")
+            .iter()
+            .filter_map(|c| c.str("command"))
+            .collect();
+        for one in ["cad", "sysrq e", "sysrq i", "halt"] {
+            let times = asked_of_it.iter().filter(|c| **c == one).count();
+            let guests = if at_once { 1 } else { 2 };
+            ensure!(times == guests, "{one}: {times} times ({asked_of_it:?})");
+        }
+    }
+    ensure!(said()?.len() == 2, "said: {:?}", said()?);
+    Ok(())
+}
+
 #[allow(dead_code)]
 fn unused() -> R {
     let _ = (fail::<()>(""), skip::<()>(""));
+    Ok(())
+}
+
+// L2-42 — who sits an exam and leaves is not asked whether to save: the copy is saved, with what
+// was done inside the guests and the documents that they leave when they shut down. Ctrl+C in the
+// terminal is the button that closes the window (the project of the original is closed then, and
+// its window stays); the port listens to `kill` too, and does the same without a window.
+fn l2_42(ctx: &mut Ctx) -> R {
+    let oracle = matches!(ctx.backend, Backend::Oracle);
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        if oracle && signal == libc::SIGTERM {
+            continue;
+        }
+        let mut o = l2_opts();
+        o.extra_args.push("--exam".into());
+        let s = ctx.launch(&o)?;
+        let copy = new_project(&s, "copy.mar")?;
+        play(&s, "add machine m1\nadd hub h1")?;
+        start(&s, "m1")?;
+        start(&s, "h1")?;
+        settle();
+        unsafe { libc::kill(s.pid as i32, signal) };
+        let left = || match oracle {
+            true => s
+                .ctl("status")
+                .is_ok_and(|r| r.json["active"] == json!(false)),
+            false => !s.is_alive(),
+        };
+        ensure!(
+            wait_until(Duration::from_secs(120), left),
+            "signal {signal}: the project was not left"
+        );
+        if !oracle {
+            let said = std::fs::read_to_string(s.dir.join("session.stderr"))?;
+            let asked = said.contains("unsaved changes");
+            ensure!(!asked, "signal {signal}: {said:?}");
+        }
+
+        // (another session: the folder of this one goes away when it is over)
+        let after = launch_l2(ctx)?;
+        after.ok(&format!("open {}", copy.display()))?;
+        let documents = after.ok("documents")?.json["rows"].clone();
+        let documents = documents.as_array().cloned().unwrap_or_default();
+        let titles: Vec<&Value> = documents.iter().map(|r| &r["fields"]["Title"]).collect();
+        let states = after.ok("history m1")?.json["rows"][0]["children"].clone();
+        let kept = json!({
+            "components": component_names(&after)?,
+            "documents": titles,
+            "states of m1": states.as_array().map(Vec::len),
+        });
+        ctx.golden("kept", &kept)?;
+    }
+    Ok(())
+}
+
+// L2-43 — a session is killed with a NAT bridge on: the next one to ask for the same network has
+// it, and nothing stays of the dead one. (In the original the network is taken until the computer
+// is restarted, and the user is told to choose another.)
+fn l2_43(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let started = |s: &Session| -> R {
+        new_project(s, "nat.mar")?;
+        play(
+            s,
+            "add nat_bridge nb1\nset nb1 network_address 192.168.212.0",
+        )?;
+        start(s, "nb1")?;
+        let told = s.ok("notifications")?.json["notifications"].clone();
+        ensure!(told == json!([]), "{told}");
+        Ok(())
+    };
+    let mut dead = launch_l2(ctx)?;
+    started(&dead)?;
+    dead.kill_session_process();
+    let s = launch_l2(ctx)?;
+    started(&s)?;
+    let of_the_dead = sh(&format!("ip -o link | grep 'mnbr{}-' || true", dead.pid))?;
+    ensure!(of_the_dead.is_empty(), "still there: {of_the_dead}");
+    stop(&s, "nb1")?;
+    settle();
+    let rules = sh("iptables-save | grep 192.168.212 || true")?;
+    ensure!(rules.is_empty(), "still there: {rules}");
+    Ok(())
+}
+
+// L2-44 — no room for the disk that a machine starts from: it does not start, the user is told,
+// and once there is room it starts from the state where it was left. (The original starts it on
+// what there is of the copy, with a warning: the rest of its files is lost.)
+fn l2_44(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let full = (ctx.env.scratch).join(format!("full-{}", std::process::id()));
+    let mut o = l2_opts();
+    o.stubs.insert("cp".into(), stub("cp"));
+    o.extra_env
+        .push(("MRN_DISK_FULL".into(), full.display().to_string()));
+    let s = ctx.launch(&o)?;
+    new_project(&s, "full.mar")?;
+    play(&s, "add machine m1")?;
+    start(&s, "m1")?;
+    stop(&s, "m1")?;
+    let disks = || {
+        sh(&format!(
+            "cd '{}'/tmp/*/*/states; ls *.cow",
+            s.dir.display()
+        ))
+    };
+    let left = (s.ok("history")?.json, disks()?);
+    // the network cards made on this computer for the machine, and not given back
+    let cards = || {
+        let mut held = BTreeSet::new();
+        for c in spy::read(&s.spy_log()) {
+            match &c.argv[..] {
+                [.., verb, card, _] if verb == "create-ghost" => held.insert(card.clone()),
+                [.., verb, card] if verb == "delete" => held.remove(card),
+                _ => continue,
+            };
+        }
+        held
+    };
+
+    std::fs::write(&full, "")?;
+    s.ok("start m1")?;
+    let title = "\"m1\" was not started";
+    let told = wait_until(Duration::from_secs(60), || {
+        let told = s
+            .ctl("notifications")
+            .map(|r| r.json["notifications"].clone());
+        told.is_ok_and(|t| (t.as_array().into_iter().flatten()).any(|n| n["title"] == title))
+    });
+    let off = s.ctl("wait m1 --state=off --timeout=30")?;
+    ensure!(told && off.ok(), "{}", s.ok("notifications")?.raw);
+    ensure!(
+        (s.ok("history")?.json, disks()?) == left,
+        "not as before: {} / {}",
+        s.ok("history")?.raw,
+        disks()?
+    );
+    ensure!(cards().is_empty(), "still there: {:?}", cards());
+    std::fs::remove_file(&full)?;
+    start(&s, "m1")?;
+    ensure!(cards().len() == 1, "{:?}", cards());
+    let rows = s.ok("history")?.json["rows"].clone();
+    let last = &rows[0]["children"][0]["children"];
+    ensure!(last.as_array().map(Vec::len) == Some(1), "{rows}");
+    Ok(())
+}
+
+// L2-45 — a project opened where the image of its machine is not installed has lost the machine:
+// to save it then is the user's choice, not something that start-all does by itself (it saves a
+// network that never ran, as in the original: L2-28).
+fn l2_45(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let here = launch_l2(ctx)?;
+    let lab = new_project(&here, "lab.mar")?;
+    play(
+        &here,
+        "add machine m1\nadd switch s1\nconnect c1 m1:eth0 s1:port1\nsave",
+    )?;
+    let whole = std::fs::read(&lab)?;
+
+    let mut o = l2_opts();
+    let nowhere = here.dir.join("home").display().to_string();
+    o.extra_env
+        .push(("MARIONNET_FILESYSTEMS_PATH".into(), nowhere));
+    let s = ctx.launch(&o)?;
+    s.ok(&format!("open {}", lab.display()))?;
+    ensure!(component_names(&s)? == ["s1"], "{:?}", component_names(&s)?);
+    // something to save, or start-all has nothing to put away
+    play(&s, "add switch s2")?;
+    s.ok("start-all")?;
+    let on = s.ctl("wait-all --state=on --timeout=60")?;
+    ensure!(on.ok(), "{}", on.raw);
+    ensure!(std::fs::read(&lab)? == whole, "saved, without its machine");
+    s.ok("poweroff-all")?;
+    let off = s.ctl("wait-all --state=off --timeout=60")?;
+    ensure!(off.ok(), "{}", off.raw);
+    // what the user asks for is done
+    s.ok("save")?;
+    let saved = read_mar(&lab)?.text("netmodel/network.json");
+    ensure!(saved.is_some_and(|t| !t.contains("\"m1\"")), "not saved");
+    Ok(())
+}
+
+// L2-46 — what the network cards of a machine are (a vde_switch each) ends as soon as it starts: a
+// broken installation, a folder without room. The machine is stopped and that is said, once; it
+// was started again for ever, with a save that waited for the end of that.
+fn l2_46(ctx: &mut Ctx) -> R {
+    let programs = (ctx.env.scratch).join(format!("no-cards-{}", std::process::id()));
+    std::fs::create_dir_all(&programs)?;
+    std::fs::write(programs.join("vde_switch"), "#!/bin/sh\nexit 1\n")?;
+    sh(&format!("chmod -R a+rx '{}'", programs.display()))?;
+    let mut o = l2_opts();
+    let prefix = format!("{}/", programs.display());
+    o.extra_env.push(("MARIONNET_VDE_PREFIX".into(), prefix));
+    let s = ctx.launch(&o)?;
+    new_project(&s, "lab.mar")?;
+    play(&s, "add machine m1\nsave")?;
+    s.ok("start m1")?;
+    let told = || -> Result<usize, Fault> {
+        let notes = s.ok("notifications")?.json["notifications"].clone();
+        let notes = notes.as_array().into_iter().flatten();
+        let of_it = |n: &&Value| n["body"].as_str().is_some_and(|b| b.contains("m1"));
+        Ok(notes.filter(of_it).count())
+    };
+    let any = wait_until(Duration::from_secs(20), || told().is_ok_and(|n| n > 0));
+    ensure!(any, "nothing was said");
+    // (when it would start again)
+    std::thread::sleep(Duration::from_secs(5));
+    let off = s.ctl("wait m1 --state=off --timeout=5")?;
+    let saved = s.ctl("save")?;
+    ensure!(
+        told()? == 1 && off.ok() && saved.ok(),
+        "{} / {} / {}",
+        off.raw,
+        saved.raw,
+        s.ok("notifications")?.raw
+    );
+    Ok(())
+}
+
+// L2-47 — a loss written as people write it: "5%", "0,5" where the comma is the decimal point. The
+// tables take it; the original then does not start the component, and the port read "0,5" as 0.
+fn l2_47(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let s = launch_l2(ctx)?;
+    new_project(&s, "comma.mar")?;
+    play(
+        &s,
+        "add hub h1\nadd hub h2\nconnect c1 h1:port1 h2:port1 --crossover\n\
+         defects-set h1 port1 inward loss 0,5\n\
+         defects-set h1 port1 inward maximum-delay-ms 7,5\n\
+         defects-set c1 leftward loss 2,25%\n\
+         defects-set c1 leftward duplication 3%",
+    )?;
+    let t = mark(&s);
+    start(&s, "h1")?;
+    start(&s, "h2")?;
+    settle();
+    let filters = spy::spawns_of(&since(&s, t), "wirefilter");
+    let has = |cable: bool, options: &[&str]| {
+        let given = |f: &Vec<String>| options.iter().all(|o| f.iter().any(|a| a == o));
+        let of_it = |f: &&Vec<String>| f.iter().any(|a| a == "--blink") == cable;
+        filters.iter().filter(of_it).any(given)
+    };
+    ensure!(
+        has(false, &["RL0.500000", "RL0.000000+7.500000"])
+            && has(true, &["RL2.250000", "RL3.000000"]),
+        "not what is written: {filters:?}"
+    );
+    Ok(())
+}
+
+// L2-48 — a machine is given another name while its kernel begins to run: that one is given up,
+// and the machine starts with its new name. The session does not wait for the end of the first,
+// which takes seconds, and the history has nothing of it: neither a state nor a disk. (In the
+// original the start fails.)
+fn l2_48(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    for (what, value) in [("BOOTS", "2"), ("IGNORE", "halt")] {
+        let what = format!("MRN_FAKE_UML_{what}");
+        o.extra_env.push((what, value.into()));
+    }
+    let s = ctx.launch(&o)?;
+    let lab = new_project(&s, "changed.mar")?;
+    play(&s, "add machine m1")?;
+    s.ok("start m1")?;
+    let kernels = |name: &str| {
+        let all = s.session_processes().into_iter();
+        all.filter(|p| p.1.contains(&format!(" umid={name} ")))
+            .count()
+    };
+    let begun = wait_until(Duration::from_secs(20), || kernels("m1") == 1);
+    ensure!(begun, "no kernel: {:?}", s.session_processes());
+    s.ok("rename m1 first")?;
+    let mut slowest = Duration::ZERO;
+    let on = wait_until(Duration::from_secs(60), || {
+        let asked = std::time::Instant::now();
+        let all = s.ok("ls").map(|r| r.json["nodes"][0]["state"] == "on");
+        slowest = slowest.max(asked.elapsed());
+        all.unwrap_or(false)
+    });
+    ensure!(on, "it does not start: {}", s.ok("ls")?.raw);
+    ensure!(
+        slowest < Duration::from_millis(1500),
+        "all waited {slowest:?} for the end of the first kernel"
+    );
+    ensure!(
+        kernels("m1") == 0 && kernels("first") == 1,
+        "{:?}",
+        s.session_processes()
+    );
+    // (its filesystem, and one state)
+    let history = s.ok("history first")?.raw;
+    ensure!(history.matches(".cow\"").count() == 2, "{history}");
+    stop(&s, "first")?;
+    s.ok("save")?;
+    let disks = read_mar(&lab)?.listing();
+    let disks: Vec<_> = disks.iter().filter(|f| f.ends_with(".cow")).collect();
+    ensure!(disks.len() == 1, "saved with {disks:?}");
+    Ok(())
+}
+
+// L2-49 — this computer takes its time to give a NAT bridge what it runs on, and to have it back:
+// who asks something meanwhile has the answer. Renamed or deleted before it runs, the bridge has
+// given back what it was given.
+fn l2_49(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    let script = stub("fake-natbridge.sh").display().to_string();
+    for (name, value) in [
+        ("MARIONNET_NATBRIDGE_SCRIPT", script.as_str()),
+        ("MRN_NATBRIDGE_TAKES", "2"),
+    ] {
+        o.extra_env.push((name.into(), value.into()));
+    }
+    let s = ctx.launch(&o)?;
+    new_project(&s, "slow.mar")?;
+    play(&s, "add nat_bridge n1")?;
+    let asked = || -> Vec<String> {
+        let all = spy::read(&s.spy_log()).into_iter();
+        let asked = all.filter(|c| c.tool == "natbridge-stub");
+        let verbs = asked.filter_map(|c| c.argv.first().cloned());
+        verbs.filter(|v| v == "up" || v == "down").collect()
+    };
+    let becomes = |name: &str, state: &str| -> R {
+        let mut slowest = Duration::ZERO;
+        let done = wait_until(Duration::from_secs(20), || {
+            let began = std::time::Instant::now();
+            let now = s.ok("ls").map(|r| r.json["nodes"][0].clone());
+            slowest = slowest.max(began.elapsed());
+            now.is_ok_and(|n| n["name"] == name && n["state"] == state)
+        });
+        ensure!(done, "{name} is not {state}: {}", s.ok("ls")?.raw);
+        let at_once = slowest < Duration::from_millis(1000);
+        ensure!(at_once, "{name} {state}: all waited {slowest:?}");
+        Ok(())
+    };
+    for (action, state) in [
+        ("start", "on"),
+        ("suspend", "sleeping"),
+        ("resume", "on"),
+        ("stop", "off"),
+    ] {
+        s.ok(&format!("{action} n1"))?;
+        becomes("n1", state)?;
+    }
+    ensure!(asked() == ["up", "down", "up", "down"], "{:?}", asked());
+
+    s.ok("start n1")?;
+    let begun = wait_until(Duration::from_secs(20), || asked().len() == 5);
+    ensure!(begun, "{:?}", asked());
+    s.ok("rename n1 n2")?;
+    becomes("n2", "on")?;
+    ensure!(asked()[4..] == ["up", "down", "up"], "{:?}", asked());
+    stop(&s, "n2")?;
+
+    s.ok("start n2")?;
+    let begun = wait_until(Duration::from_secs(20), || asked().len() == 9);
+    ensure!(begun, "{:?}", asked());
+    s.ok("del n2")?;
+    let back = wait_until(Duration::from_secs(20), || asked().len() == 10);
+    ensure!(back && asked()[8..] == ["up", "down"], "{:?}", asked());
+    let left = s.ok("ls")?;
+    ensure!(left.json["count"] == 0, "{}", left.raw);
+    Ok(())
+}
+
+// L2-50 — a kernel copied by hand without its permissions, or whose C library is not installed
+// (the 32-bit one of the routers' kernel, optional on Arch), ends before it begins: the notice
+// of its end says why, and so does `doctor`.
+fn l2_50(ctx: &mut Ctx) -> R {
+    use std::os::unix::fs::PermissionsExt;
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let s = launch_l2(ctx)?;
+    new_project(&s, "norun.mar")?;
+    play(&s, "add machine m1\nadd router r1")?;
+    let kernels: Vec<PathBuf> = std::fs::read_dir(s.dir.join("kernels"))?
+        .filter_map(|f| Some(f.ok()?.path()))
+        .filter(|f| f.extension().is_none_or(|e| e != "config"))
+        .collect();
+    let whole = std::fs::read(&kernels[0])?;
+    // the same program, which asks for a loader that nobody has
+    let mut orphan = whole.clone();
+    let name = b"/ld-linux";
+    let places = (0..4096).filter(|i| whole[*i..].starts_with(name));
+    let places: Vec<usize> = places.collect();
+    ensure!(places.len() == 1, "the loader is named {places:?}");
+    orphan[places[0]..][..name.len()].copy_from_slice(b"/no-linux");
+    for (what, bytes, mode, words, remedy) in [
+        (
+            "not executable",
+            &whole,
+            0o644,
+            "it is not executable",
+            "chmod a+rx ",
+        ),
+        ("no C library", &orphan, 0o755, "/no-linux", ""),
+    ] {
+        for k in &kernels {
+            std::fs::remove_file(k)?;
+            std::fs::write(k, bytes)?;
+            std::fs::set_permissions(k, std::fs::Permissions::from_mode(mode))?;
+        }
+        for g in ["m1", "r1"] {
+            s.ok("notifications --clear")?;
+            s.ok(&format!("start {g}"))?;
+            let mut told = String::new();
+            wait_until(Duration::from_secs(20), || {
+                if let Ok(r) = s.ctl("notifications") {
+                    let body = r.json["notifications"][0]["body"].as_str();
+                    told = body.unwrap_or_default().to_string();
+                }
+                !told.is_empty()
+            });
+            let why = told.split_once(" The reason: the system cannot run ");
+            ensure!(
+                why.is_some_and(|w| w.1.contains(words)),
+                "{what}, {g}: {told:?}"
+            );
+            wait_state(&s, g, "off", 30)?;
+        }
+        // (`doctor` is of the program with the window)
+        if !matches!(ctx.backend, Backend::Gui(_)) {
+            continue;
+        }
+        let doctor = s.once_more(&["doctor"])?;
+        let said = String::from_utf8_lossy(&doctor.stdout).to_string();
+        for k in &kernels {
+            let line = format!("{}: the system cannot run it: ", k.display());
+            let lines = said.split_once(&line).map_or("", |(_, l)| l);
+            let ok =
+                lines.lines().next().is_some_and(|l| l.contains(words)) && lines.contains(remedy);
+            ensure!(ok, "{what}: {} in {said}", k.display());
+        }
+    }
+    Ok(())
+}
+
+// L2-51 — Ctrl+C in a terminal is said to every program that was started there, `tar` among them.
+// The project whose save was asked for before is saved all the same: there may be no other copy.
+fn l2_51(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let mut o = l2_opts();
+    o.stubs.insert("tar".into(), stub("tar"));
+    o.extra_env.push(("MRN_TAR_TAKES".into(), "2".into()));
+    let mut s = ctx.launch(&o)?;
+    let file = new_project(&s, "first.mar")?;
+    play(&s, "add machine m1")?;
+    let _ = std::fs::remove_file(&file);
+    let mark = spy::read(&s.spy_log()).len();
+    let answer = std::thread::scope(|t| {
+        let save = t.spawn(|| s.ctl("save").map(|r| r.raw).unwrap_or_default());
+        let written = || {
+            spy::read(&s.spy_log())[mark..]
+                .iter()
+                .any(|c| c.tool == "tar")
+        };
+        wait_until(Duration::from_secs(10), written);
+        std::thread::sleep(Duration::from_millis(300));
+        unsafe { libc::killpg(s.pid as i32, libc::SIGINT) };
+        save.join().unwrap_or_default()
+    });
+    ensure!(answer.contains(r#""saved":true"#), "the save: {answer}");
+    let saved = read_mar(&file)?.listing();
+    ensure!(
+        saved.iter().any(|f| f.ends_with("states-forest.json")),
+        "{saved:?}"
+    );
+    if !matches!(ctx.backend, Backend::Gui(_)) {
+        let ended = wait_until(Duration::from_secs(30), || !s.is_alive());
+        ensure!(ended, "it did not end");
+    }
+    s.quit();
     Ok(())
 }

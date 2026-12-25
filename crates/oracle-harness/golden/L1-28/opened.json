@@ -1,0 +1,34 @@
+{
+  "ifconfig gone": {
+    "nodes": 9,
+    "rows": 3
+  },
+  "ifconfig broken": {
+    "nodes": 9,
+    "rows": 3
+  },
+  "defects gone": {
+    "nodes": 9,
+    "rows": 17
+  },
+  "defects broken": {
+    "nodes": 9,
+    "rows": 17
+  },
+  "states-forest gone": {
+    "nodes": 9,
+    "rows": 3
+  },
+  "states-forest broken": {
+    "nodes": 9,
+    "rows": 3
+  },
+  "texts gone": {
+    "nodes": 9,
+    "rows": 0
+  },
+  "texts broken": {
+    "nodes": 9,
+    "rows": 0
+  }
+}

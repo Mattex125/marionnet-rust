@@ -9,10 +9,11 @@
 //! save excludes it at any depth). The oracle keeps unknown files of `netmodel/` across an
 //! open and a save (it tars the whole root): the positions travel with the project.
 //!
-//! The file is only written when something changed it (a move, a rename, a deletion): a
-//! project opened and saved again keeps it byte for byte, and a project which never had one
-//! does not get one. The oracle may rename, delete or add components without touching it:
-//! unknown names are ignored, and components without a position are placed by the caller.
+//! The file is only written when the user changed something by hand (moved, added, connected,
+//! renamed or deleted it: the places of all the others are then kept too): a project opened and
+//! saved again keeps it byte for byte, and a project which never had one does not get one. The
+//! oracle, or a script, may rename, delete or add components without touching it: unknown names
+//! are ignored, and components without a position are placed by the caller.
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;

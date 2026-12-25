@@ -12,10 +12,11 @@
 use crate::ocaml::Rng;
 use crate::sim::{Process, Spawner};
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub const GUEST_REPORT_DEADLINE: i64 = 45;
@@ -62,6 +63,26 @@ pub fn run(cmd: &str) -> (String, bool) {
     }
 }
 
+/// Copy the disk that a machine starts from: whole, or not at all. On a part of it (the
+/// temporary folder is full) the machine would run, and what is missing would be lost.
+fn copy_disk(from: &Path, to: &Path) -> Result<(), NotStarted> {
+    let [from, new] = [from, to].map(|p| quote(&p.display().to_string()));
+    let (said, copied) = run(&format!("cp --sparse=always {from} {new} 2>&1"));
+    if copied {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(to);
+    Err(NotStarted::Disk(to.to_path_buf(), said.trim().to_string()))
+}
+
+/// The bytes that this user can still write in a folder.
+pub fn room_left(folder: &Path) -> Option<u64> {
+    let folder = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    let known = unsafe { libc::statvfs(folder.as_ptr(), &mut st) } == 0;
+    known.then(|| st.f_bavail as u64 * st.f_frsize as u64)
+}
+
 pub(crate) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -99,30 +120,51 @@ pub fn fresh_tap_name() -> String {
     )
 }
 
-/// `make_eth42_tap`: the ghost tap that routes the guest's eth42 address.
-pub fn make_eth42_tap(ip42: &str) -> Result<String, TapError> {
-    if !ip42.starts_with("172.23.") {
-        return Err(TapError(format!(
-            "refusing to route {ip42}: outside the 172.23.0.0/16 ghost network"
-        )));
-    }
+/// `make_eth42_tap`: the ghost tap that routes the guest's eth42 address. The second member of a
+/// failure: is the address routed already?
+fn make_eth42_tap(ip42: &str) -> Result<String, (TapError, bool)> {
     let tap = fresh_tap_name();
     match tap_command(&format!("create-ghost {tap} {ip42}")) {
         Ok(_) => Ok(tap),
         Err(e) => {
             let _ = tap_command(&format!("delete {tap}"));
             // who routes the address already? (`colliding_session_of_address`)
-            let _ = run(&format!(
+            let (route, _) = run(&format!(
                 "LC_ALL=C LANGUAGE= ip -o route show {ip42}/32 2>&1"
             ));
-            Err(e)
+            Err((e, route.contains(" dev ")))
         }
     }
 }
 
+const NO_TAP: &str = "wrong-tap-name";
+
+/// The eth42 address of a component, and the tap that routes it. Every Marionnet gives the same
+/// addresses, from the first one on: when another one is open and has it, this one takes the
+/// next that is free. (The original leaves the machine without, and says it.)
+fn ghost_network(id: u64) -> (String, String) {
+    let own = ip42_of_id(id);
+    let mut address = own.clone();
+    for others in 1.. {
+        match make_eth42_tap(&address) {
+            Ok(tap) => return (address, tap),
+            Err((_, true)) if others < 200 => address = ip42_of_id(id + 254 * others),
+            Err(_) => break,
+        }
+    }
+    (own, NO_TAP.into())
+}
+
 pub fn destroy_tap(tap: &str) {
-    if tap != "wrong-tap-name" {
+    if tap != NO_TAP {
         let _ = tap_command(&format!("delete {tap}"));
+    }
+}
+
+/// `purge_orphan_taps`: remove the taps of the Marionnet that were killed.
+pub fn purge_orphan_taps() {
+    for tap in crate::host::left_by_the_dead("mtap") {
+        destroy_tap(&tap);
     }
 }
 
@@ -239,13 +281,28 @@ pub struct Uml {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub console_journal: Option<PathBuf>,
-    pub cow_copy: Option<(PathBuf, PathBuf)>,
+    /// The file of the disk state that this start has put in the history.
+    pub cow_file: PathBuf,
+    /// The disk that it starts from, if it is to be copied there.
+    pub cow_source: Option<PathBuf>,
     pub process: Option<Process>,
     pub debug: bool,
     /// See [`Guest::container`]: no tap, no swap, no X server's access.
     pub container: bool,
-    /// What [`mconsole`] calls it: its umid, or the path of a container's control socket.
-    pub address: String,
+    /// The folder of a container ([`crate::container::control_dir`]).
+    pub folder: PathBuf,
+}
+
+/// Where a guest that runs listens to what Marionnet asks of it (mconsole).
+#[derive(Debug, Clone)]
+pub enum Console {
+    /// A container's control socket.
+    Container(PathBuf),
+    /// A kernel's: it is in the folder that the kernel makes for itself, called as its umid.
+    /// But two Marionnet that are open may each have a machine called m1: the second kernel,
+    /// like one whose umid is too long, gives its folder another name. What says whose a folder
+    /// is, is the pid in it.
+    Kernel { umid: String, pid: u32 },
 }
 
 fn split_terminal(spec: &str) -> Option<(String, String, String)> {
@@ -253,14 +310,19 @@ fn split_terminal(spec: &str) -> Option<(String, String, String)> {
     (v.len() == 3).then(|| (v[0].to_string(), v[1].to_string(), v[2].to_string()))
 }
 
+/// Write a script that the kernels run: in the project's folder, as the oracle, or where the
+/// kernels have theirs if nothing can be run from there (a /tmp mounted `noexec`). There other
+/// sessions may be reading it: it is put in place whole.
 fn deposit(dir: &Path, name: &str, content: &str) -> Option<PathBuf> {
-    let p = dir.join(name);
-    let ok = std::fs::write(&p, content).is_ok();
-    if ok {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755));
-    }
-    ok.then_some(p)
+    use std::os::unix::fs::PermissionsExt;
+    let elsewhere = || folders_of_kernels().find(|f| made(f) && runs_programs(f));
+    let dir = Some(dir.to_path_buf()).filter(|d| runs_programs(d));
+    let p = dir.or_else(elsewhere)?.join(name);
+    let new = p.with_extension(std::process::id().to_string());
+    let written = std::fs::write(&new, content)
+        .and_then(|()| std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)))
+        .and_then(|()| std::fs::rename(&new, &p));
+    written.is_ok().then_some(p)
 }
 
 /// `numeric_TZ`: the output of `date +%:z`.
@@ -274,16 +336,6 @@ fn numeric_tz() -> String {
         Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
         Err(_) => String::new(),
     }
-}
-
-/// `X.guest_display_dot_screen`, from `$DISPLAY`.
-pub fn guest_display_dot_screen() -> String {
-    let d = std::env::var("DISPLAY").unwrap_or_default();
-    let after = d.rsplit(':').next().unwrap_or("0");
-    let mut it = after.splitn(2, '.');
-    let display = it.next().filter(|s| !s.is_empty()).unwrap_or("0");
-    let screen = it.next().filter(|s| !s.is_empty()).unwrap_or("0");
-    format!("{display}.{screen}")
 }
 
 fn netmask_of_cidr(c: i64) -> String {
@@ -389,11 +441,10 @@ impl Uml {
             (None, Some((r, t, e))) => format!("{},{t},{e}", r.display()),
             (None, None) => terminal,
         };
-        let ip42 = ip42_of_id(g.id);
-        let tap = if g.container {
-            String::new()
+        let (ip42, tap) = if g.container {
+            (ip42_of_id(g.id), String::new())
         } else {
-            make_eth42_tap(&ip42).unwrap_or_else(|_| "wrong-tap-name".into())
+            ghost_network(g.id)
         };
         let mut args: Vec<String> = g
             .ifaces
@@ -511,28 +562,21 @@ impl Uml {
             args,
             env,
             console_journal,
-            cow_copy: cow_source.map(|s| (s, g.cow_file.clone())),
+            cow_file: g.cow_file.clone(),
+            cow_source,
             process: None,
             debug: o.debug,
             container: g.container,
-            address: if g.container {
-                control.join("mconsole").display().to_string()
-            } else {
-                g.umid.clone()
-            },
+            folder: control,
         };
         make_hostfs_content(g, &ip42, &tap);
         uml
     }
 
     /// `uml_process#spawn`: the COW copy, the X server access, the swap, the kernel.
-    pub fn spawn(&mut self, sp: &Spawner) -> std::io::Result<Process> {
-        if let Some((src, dst)) = &self.cow_copy {
-            system(&format!(
-                "cp --sparse=always {} {}",
-                quote(&src.display().to_string()),
-                quote(&dst.display().to_string())
-            ));
+    pub fn spawn(&mut self, sp: &Spawner) -> Result<Process, NotStarted> {
+        if let Some(from) = &self.cow_source {
+            copy_disk(from, &self.cow_file)?;
         }
         if !self.container {
             let redirection = if self.debug {
@@ -556,25 +600,43 @@ impl Uml {
             Some(j) => std::fs::OpenOptions::new().append(true).open(j).ok(),
             None => None,
         };
+        let mut env = self.env.clone();
+        if let (false, Ok(Some(folder))) = (self.container, memory_folder()) {
+            env.push(("TMPDIR".into(), folder.display().to_string()));
+        }
         let p = sp.spawn_full(
             &self.kernel.display().to_string(),
             &self.args,
-            &self.env,
+            &env,
             stdout,
             !self.container,
-        )?;
+        );
+        let p = p.map_err(NotStarted::Kernel)?;
         // Not in the oracle, whose GUI thread is slow enough to hide it: the device is
         // declared `on' only once the kernel serves its mconsole (early in the boot), so a
         // `stop' right after a `start' reaches it at the first try (quirk Q-28).
         let t0 = std::time::Instant::now();
+        self.process = Some(p.clone());
         while p.is_alive()
-            && mconsole_socket(&self.address).is_none()
+            && self.console().is_some_and(|c| c.socket().is_none())
             && t0.elapsed() < Duration::from_secs_f64(MCONSOLE_READY_DEADLINE)
         {
             std::thread::sleep(Duration::from_millis(20));
         }
-        self.process = Some(p.clone());
         Ok(p)
+    }
+
+    /// `None`: it does not run.
+    pub fn console(&self) -> Option<Console> {
+        let pid = self.process.as_ref()?.pid;
+        Some(if self.container {
+            Console::Container(self.folder.join("mconsole"))
+        } else {
+            Console::Kernel {
+                umid: self.umid.clone(),
+                pid,
+            }
+        })
     }
 
     /// What follows `xterm … -e` for a terminal on a daemon of the guest (Quagga's).
@@ -582,8 +644,8 @@ impl Uml {
         if self.container {
             // its network is reached from inside: it has no eth42
             let program = self.kernel.display().to_string();
-            let control = self.address.trim_end_matches("/mconsole");
-            [&program, "telnet", control, &port.to_string(), "45"]
+            let folder = self.folder.display().to_string();
+            [&program, "telnet", &folder, &port.to_string(), "45"]
                 .map(String::from)
                 .to_vec()
         } else {
@@ -594,13 +656,13 @@ impl Uml {
     /// Freeze the guest, or thaw it. A UML kernel is a process like another; a container is
     /// not, and is asked to do it.
     pub fn suspend(&self, on: bool) {
-        match &self.process {
-            Some(_) if self.container => {
-                let _ = mconsole(&self.address, if on { "stop" } else { "go" }, 5.0);
+        match (&self.process, self.console()) {
+            (Some(_), Some(c)) if self.container => {
+                let _ = c.ask(if on { "stop" } else { "go" }, 5.0);
             }
-            Some(p) if on => p.stop(),
-            Some(p) => p.cont(),
-            None => {}
+            (Some(p), _) if on => p.stop(),
+            (Some(p), _) => p.cont(),
+            (None, _) => {}
         }
     }
 
@@ -617,8 +679,12 @@ impl Uml {
 
     /// `gracefully_terminate`: arm the deferred hierarchy kill (75 s), then `cad` (5 tries,
     /// 1 s apart), else `halt` (3 tries, 2 s apart), else kill; wait for the end; clean up.
-    /// Blocking: call it without holding the session lock.
-    pub fn gracefully_terminate(&mut self) {
+    /// `hurried`: it is powered off meanwhile, and the wait is over. (The original waits all the
+    /// same.) Blocking: call it without holding the session lock.
+    pub fn gracefully_terminate(&mut self, hurried: &AtomicBool) {
+        let Some(console) = self.console() else {
+            return;
+        };
         let Some(p) = self.process.take() else { return };
         let pid = p.pid;
         let start = starttime(pid);
@@ -640,25 +706,34 @@ impl Uml {
             });
         }
         p.stop_monitoring();
-        let ok = mconsole_retry(&self.address, "cad", 5, 1.0, 2.0)
-            || mconsole_retry(&self.address, "halt", 3, 2.0, 2.0);
+        let ok = console.ask_again("cad", 5, 1.0, 2.0) || console.ask_again("halt", 3, 2.0, 2.0);
         if !ok {
             kill_descendants_then(pid);
         }
         while p.is_alive() {
+            if hurried.load(Ordering::SeqCst) {
+                self.power_off(&console, &p);
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
         self.cleanup();
     }
 
-    /// `terminate` (poweroff): `sysrq e`, `sysrq i`, `halt`, then signals.
+    /// `terminate` (poweroff). A guest whose kernel never started has only something to give back.
     pub fn terminate(&mut self) {
-        let Some(p) = self.process.take() else { return };
+        if let (Some(console), Some(p)) = (self.console(), self.process.take()) {
+            p.stop_monitoring();
+            self.power_off(&console, &p);
+        }
+        self.cleanup();
+    }
+
+    /// `sysrq e`, `sysrq i`, `halt`, then signals, until it has ended.
+    fn power_off(&self, console: &Console, p: &Process) {
         let pid = p.pid;
-        p.stop_monitoring();
-        let _ = mconsole_retry(&self.address, "sysrq e", 1, 1.0, 2.0);
-        let _ = mconsole_retry(&self.address, "sysrq i", 1, 1.0, 2.0);
-        if !mconsole_retry(&self.address, "halt", 1, 1.0, 2.0) {
+        let _ = console.ask_again("sysrq e", 1, 1.0, 2.0);
+        let _ = console.ask_again("sysrq i", 1, 1.0, 2.0);
+        if !console.ask_again("halt", 1, 1.0, 2.0) {
             kill_descendants_then(pid);
         }
         let allow = |secs: f64| {
@@ -685,7 +760,6 @@ impl Uml {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        self.cleanup();
     }
 }
 
@@ -784,7 +858,12 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
     } else {
         let _ = std::fs::remove_file(h.join(relay_ipv6));
     }
-    let mut bp = vec![("x11_display_number".to_string(), guest_display_dot_screen())];
+    // (a container has no way to the screen)
+    let screen = match g.container {
+        true => "0.0".to_string(),
+        false => crate::screen::for_a_guest(),
+    };
+    let mut bp = vec![("x11_display_number".to_string(), screen)];
     bp.push(("ethernet_interfaces_no".into(), g.ifaces.len().to_string()));
     for (i, f) in g.ifaces.iter().enumerate() {
         bp.extend(iface_bindings(i, f));
@@ -805,6 +884,14 @@ fn make_hostfs_content(g: &Guest, ip42: &str, tap: &str) {
 }
 
 // ---- processes ---------------------------------------------------------------------------
+
+/// Why a guest did not start.
+pub enum NotStarted {
+    /// The disk that it starts from could not be copied to this file: why.
+    Disk(PathBuf, String),
+    /// Its kernel could not be run.
+    Kernel(std::io::Error),
+}
 
 /// The start time of a process (`/proc/<pid>/stat`, field 22): identifies it against pid
 /// recycling.
@@ -886,29 +973,116 @@ pub enum McError {
 #[error("{0}")]
 pub struct TapError(pub String);
 
-/// The control socket of a guest: in the directory of its umid, or where `umid`, a path, says.
-fn mconsole_socket(umid: &str) -> Option<PathBuf> {
-    if umid.starts_with('/') {
-        return Some(PathBuf::from(umid)).filter(|p| p.exists());
+/// Can a file made in this folder be mapped as a program? Not where it is mounted `noexec`.
+fn runs_programs(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    unsafe {
+        let mut fs: libc::statvfs = std::mem::zeroed();
+        libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0
+            && libc::statvfs(path.as_ptr(), &mut fs) == 0
+            && fs.f_flag & libc::ST_NOEXEC == 0
     }
-    let mut c = vec![];
-    if let Ok(d) = std::env::var("UML_DIR") {
-        c.push(PathBuf::from(d).join(umid).join("mconsole"));
+}
+
+/// The folder is there, or is made now.
+fn made(folder: &Path) -> bool {
+    std::fs::create_dir_all(folder).is_ok()
+}
+
+/// The folder where a UML kernel makes the file of its guest's memory, if left to itself
+/// (arch/um/os-Linux/mem.c).
+fn memory_folder_of_kernels() -> PathBuf {
+    let of = |v| std::env::var_os(v).filter(|d| !d.is_empty());
+    let chosen = ["TMPDIR", "TMP", "TEMP"].into_iter().find_map(of);
+    let in_memory = || {
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+        let shm = mounts.lines().any(|l| l.contains(" /dev/shm tmpfs "));
+        if shm { "/dev/shm" } else { "/tmp" }.into()
+    };
+    chosen.map_or_else(in_memory, PathBuf::from)
+}
+
+/// A UML kernel maps the memory of its guest as a program, and ends at once if the folder where
+/// it keeps it is mounted `noexec`, as /dev/shm is in Docker and on hardened computers. The
+/// folder to give it instead of its own, if that one will not do; an error if none does.
+pub fn memory_folder() -> Result<Option<PathBuf>, String> {
+    let common = ["/dev/shm", "/tmp", "/var/tmp"].map(PathBuf::from);
+    let others = common.into_iter().chain(folders_of_kernels());
+    memory_folder_instead_of(&memory_folder_of_kernels(), others, runs_programs)
+}
+
+fn memory_folder_instead_of(
+    own: &Path,
+    mut others: impl Iterator<Item = PathBuf>,
+    will_do: impl Fn(&Path) -> bool,
+) -> Result<Option<PathBuf>, String> {
+    if will_do(own) {
+        return Ok(None);
     }
-    if let Ok(h) = std::env::var("HOME") {
-        c.push(PathBuf::from(h).join(".uml").join(umid).join("mconsole"));
+    let found = others.find(|f| made(f) && will_do(f));
+    found.map(Some).ok_or_else(|| {
+        format!(
+            "{} is mounted noexec, and so is every other temporary folder: the kernel cannot \
+             keep the memory of the machine there",
+            own.display()
+        )
+    })
+}
+
+/// Where the kernels of this user make their folders (`uml_mconsole` looks there too).
+fn folders_of_kernels() -> impl Iterator<Item = PathBuf> {
+    let of = |variable| std::env::var_os(variable).map(PathBuf::from);
+    let homes = [of("UML_DIR"), of("HOME").map(|h| h.join(".uml"))];
+    let homes = homes.into_iter().flatten();
+    homes.chain([PathBuf::from("/tmp/uml")])
+}
+
+/// The folder of the kernel `pid`, that was given this umid.
+fn folder_of_kernel(umid: &str, pid: u32) -> Option<PathBuf> {
+    let its_own = |f: &PathBuf| {
+        let written = std::fs::read_to_string(f.join("pid"));
+        written.is_ok_and(|t| t.trim().parse() == Ok(pid))
+    };
+    let named = folders_of_kernels().map(|d| d.join(umid)).find(its_own);
+    named.or_else(|| {
+        let all = folders_of_kernels().filter_map(|d| d.read_dir().ok());
+        all.flatten().flatten().map(|e| e.path()).find(its_own)
+    })
+}
+
+impl Console {
+    fn socket(&self) -> Option<PathBuf> {
+        let path = match self {
+            Console::Container(path) => path.clone(),
+            Console::Kernel { umid, pid } => folder_of_kernel(umid, *pid)?.join("mconsole"),
+        };
+        Some(path).filter(|p| p.exists())
     }
-    c.push(PathBuf::from("/tmp/uml").join(umid).join("mconsole"));
-    c.into_iter().find(|p| p.exists())
+
+    /// One request, and its answer.
+    pub fn ask(&self, cmd: &str, timeout: f64) -> Result<String, McError> {
+        mconsole(&self.socket().ok_or(McError::NoSocket)?, cmd, timeout)
+    }
+
+    /// `gracefully_terminate_with_mconsole`: up to `tries` attempts, `delay` apart.
+    fn ask_again(&self, cmd: &str, tries: u32, delay: f64, timeout: f64) -> bool {
+        for _ in 0..tries {
+            if self.ask(cmd, timeout).is_ok() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_secs_f64(delay));
+        }
+        false
+    }
 }
 
 /// `Mconsole.command`: one request, one (possibly multi-part) answer.
-pub fn mconsole(umid: &str, cmd: &str, timeout: f64) -> Result<String, McError> {
+fn mconsole(socket: &Path, cmd: &str, timeout: f64) -> Result<String, McError> {
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::net::{SocketAddr, UnixDatagram};
-    let Some(path) = mconsole_socket(umid) else {
-        return Err(McError::NoSocket);
-    };
     let n = BIND_COUNTER.fetch_add(1, Ordering::SeqCst) + 1;
     let name = format!("marionnet-mconsole-{}-{n}", std::process::id());
     let addr = SocketAddr::from_abstract_name(name.as_bytes())
@@ -920,7 +1094,7 @@ pub fn mconsole(umid: &str, cmd: &str, timeout: f64) -> Result<String, McError> 
     req[4..8].copy_from_slice(&VERSION.to_ne_bytes());
     req[8..12].copy_from_slice(&(len as u32).to_ne_bytes());
     req[HEADER..HEADER + len].copy_from_slice(&cmd.as_bytes()[..len]);
-    sock.send_to(&req, &path)
+    sock.send_to(&req, socket)
         .map_err(|e| McError::System(format!("sendto: {e}")))?;
     let deadline = Instant::now() + Duration::from_secs_f64(timeout);
     let mut failed = false;
@@ -956,20 +1130,35 @@ pub fn mconsole(umid: &str, cmd: &str, timeout: f64) -> Result<String, McError> 
     }
 }
 
-/// `gracefully_terminate_with_mconsole`: up to `tries` attempts, `delay` apart.
-pub fn mconsole_retry(umid: &str, cmd: &str, tries: u32, delay: f64, timeout: f64) -> bool {
-    for _ in 0..tries {
-        if mconsole(umid, cmd, timeout).is_ok() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_secs_f64(delay));
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_memory_of_a_guest_is_kept_where_programs_run() {
+        let d = tempfile::tempdir().unwrap();
+        let [first, second] = ["1", "2"].map(|n| d.path().join(n));
+        let others = || [&first, &second].map(PathBuf::from).into_iter();
+        let its_own = d.path().join("own");
+        let choose = |will_do: &Path| {
+            memory_folder_instead_of(&its_own, others(), |f| f.starts_with(will_do))
+        };
+        assert_eq!(choose(d.path()), Ok(None));
+        assert_eq!(choose(&second), Ok(Some(second.clone())));
+        let none = choose(Path::new("/nowhere"));
+        assert!(none.is_err_and(|e| e.contains("mounted noexec")));
+        // (the folder of this test, which runs; and what this computer has mounted so)
+        let here = std::env::current_exe().unwrap();
+        assert!(runs_programs(here.parent().unwrap()));
+        let mounts = std::fs::read_to_string("/proc/mounts").unwrap();
+        let mounts = mounts.lines().map(|m| m.split(' ').skip(1));
+        let mounts = mounts.filter_map(|mut m| Some((m.next()?, m.nth(1)?)));
+        // (of two on the same folder the last is what is seen)
+        let seen: std::collections::BTreeMap<&str, &str> = mounts.collect();
+        for (folder, _) in seen.iter().filter(|(_, how)| how.contains("noexec")) {
+            assert!(!runs_programs(Path::new(folder)), "{folder}");
+        }
+    }
 
     #[test]
     fn only_a_file_of_the_guest_itself_is_read_or_written() {

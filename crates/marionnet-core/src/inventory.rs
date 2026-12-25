@@ -11,12 +11,14 @@
 //!
 //! Kernels are listed from the newest to the oldest: the first one a filesystem supports is
 //! what a new component gets, and an old kernel does not boot on a recent computer. The
-//! epithets of the filesystems are in lexicographic order; the default one is `default` when
-//! it exists, the first one otherwise. A filesystem that supports no installed kernel is not
-//! offered at all.
+//! epithets of the filesystems are in lexicographic order. The default one is what
+//! `MARIONNET_MACHINE_FILESYSTEM` and `MARIONNET_ROUTER_FILESYSTEM` name, else `default`, else
+//! the first one; of containers, the first of Kathará's before those that the user added. A
+//! filesystem that supports no installed kernel is not offered at all.
 
 use regex::Regex;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -43,6 +45,8 @@ pub struct Installations {
     /// "machine-" or "router-".
     pub prefix: String,
     pub filesystems: Vec<Filesystem>,
+    /// Those that are there without a kernel they are for: nothing can start them.
+    pub without_kernel: Vec<PathBuf>,
     /// Newest first.
     pub kernels: Vec<String>,
     pub default_filesystem: Option<String>,
@@ -299,7 +303,7 @@ fn installations(
     newest_first(&mut kernels);
     let containers = kernel_files.contains_key(crate::container::KERNEL);
     let files = files_of(dirs, prefix);
-    let mut filesystems = vec![];
+    let (mut filesystems, mut without_kernel) = (vec![], vec![]);
     for (epithet, path) in &files {
         let beside = |suffix: &str| {
             let mut p = path.clone().into_os_string();
@@ -317,6 +321,7 @@ fn installations(
         }
         .unwrap_or_else(|| kernels.iter().map(|k| (k.clone(), None)).collect());
         if kernel_params.is_empty() {
+            without_kernel.push(path.clone());
             continue;
         }
         // its own variants, then those of the other names of the same file
@@ -346,18 +351,136 @@ fn installations(
         });
     }
     let wanted = crate::config::variable(default_var).unwrap_or_else(|| "default".into());
+    // of the containers, one of the catalogue before those that the user added: `images fetch
+    // debian:13` brings one more kind of machine, without the network tools
+    let of_the_catalogue =
+        |f: &&Filesystem| containers && crate::container::images::is_known(&f.epithet);
     let default_filesystem = filesystems
         .iter()
         .find(|f| f.epithet == wanted)
+        .or_else(|| filesystems.iter().find(of_the_catalogue))
         .or(filesystems.first())
         .map(|f| f.epithet.clone());
     Installations {
         prefix: prefix.to_string(),
         filesystems,
+        without_kernel,
         kernels,
         default_filesystem,
         kernel_files: kernel_files.clone(),
     }
+}
+
+/// The first 2 KiB of a file.
+fn head_of(file: &Path) -> Option<Vec<u8>> {
+    let mut head = vec![];
+    let f = std::fs::File::open(file).ok()?;
+    f.take(2048).read_to_end(&mut head).ok()?;
+    Some(head)
+}
+
+/// The number that `n` bytes make, the smallest part first.
+fn number(head: &[u8], o: usize, n: usize) -> Option<u64> {
+    let bytes = head.get(o..o.checked_add(n)?)?;
+    Some(bytes.iter().rev().fold(0, |v, b| v << 8 | u64::from(*b)))
+}
+
+/// The length that a disk image (ext2, ext3, ext4) or a program (ELF) says to have, in its own
+/// first 2 KiB.
+fn whole_length(head: &[u8]) -> Option<u64> {
+    let at = |o: usize, n: usize| number(head, o, n);
+    if head.starts_with(b"\x7fELF") {
+        // its last part is the table of its sections
+        let (table, one, sections) = match (at(4, 1)?, at(5, 1)?) {
+            (1, 1) => (at(32, 4)?, at(46, 2)?, at(48, 2)?),
+            (2, 1) => (at(40, 8)?, at(58, 2)?, at(60, 2)?),
+            _ => return None,
+        };
+        return table.checked_add(one * sections).filter(|_| table > 0);
+    }
+    // the superblock is after the first KiB
+    let ext = |o: usize, n: usize| at(1024 + o, n);
+    let block = ext(24, 4).filter(|log| *log <= 6)?;
+    let high = if ext(0x60, 4)? & 0x80 == 0 {
+        0
+    } else {
+        ext(0x150, 4)?
+    };
+    (ext(56, 2)? == 0xef53)
+        .then(|| (high << 32 | ext(4, 4)?).checked_mul(1024 << block))
+        .flatten()
+}
+
+/// `None`: `file` is whole, or it is something that does not say how long it is. Otherwise,
+/// what there is of it: a disk image or a kernel whose download was interrupted is there, with
+/// its name, and nothing that uses it says why it does not work.
+pub fn cut_short(file: &Path) -> Option<String> {
+    let there = file.metadata().ok().filter(|m| m.is_file())?.len();
+    let whole = whole_length(&head_of(file)?)?;
+    let mb = |n: u64| n.div_ceil(1_000_000);
+    (there < whole).then(|| {
+        if mb(there) < mb(whole) {
+            format!("{} MB of {}", mb(there), mb(whole))
+        } else {
+            format!("{there} bytes of {whole}")
+        }
+    })
+}
+
+/// Why the system cannot run a program, which is there, at all.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum CannotRun {
+    #[error("it is not executable")]
+    Mode,
+    #[error("its folder is mounted noexec")]
+    Noexec,
+    /// What loads it into the memory.
+    #[error("it needs {0}, of the {1} C library, which is not installed")]
+    Loader(String, &'static str),
+}
+
+/// What has to load the program (ELF) that begins with `head`, and for which C library.
+fn loader(head: &[u8]) -> Option<(String, &'static str)> {
+    let at = |o: usize, n: usize| Some(number(head, o, n)? as usize);
+    // where the table of its segments is, how large one of them is, and how many; of a
+    // segment, in how many bytes and where it is written where it is, and how long
+    let ((table, one, segments), (n, place, length), library) =
+        match (head.starts_with(b"\x7fELF"), at(4, 1)?, at(5, 1)?) {
+            (true, 1, 1) => ((at(28, 4)?, at(42, 2)?, at(44, 2)?), (4, 4, 16), "32-bit"),
+            (true, 2, 1) => ((at(32, 8)?, at(54, 2)?, at(56, 2)?), (8, 8, 32), "64-bit"),
+            _ => return None,
+        };
+    (0..segments).find_map(|i| {
+        let segment = table.checked_add(i * one).filter(|s| *s < head.len())?;
+        if at(segment, 4)? != 3 {
+            return None;
+        }
+        let (from, long) = (at(segment + place, n)?, at(segment + length, n)?);
+        let name = head.get(from..from.checked_add(long)?)?;
+        let name = String::from_utf8_lossy(name);
+        Some((name.trim_end_matches('\0').to_string(), library))
+    })
+}
+
+/// `None`: the system can run `file`, or it is not there. Who starts a program is told only
+/// that it has ended.
+pub fn cannot_run(file: &Path) -> Option<CannotRun> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(file.as_os_str().as_bytes()).ok()?;
+    unsafe {
+        let mut fs: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(path.as_ptr(), &mut fs) != 0 {
+            return None;
+        }
+        if fs.f_flag & libc::ST_NOEXEC != 0 {
+            return Some(CannotRun::Noexec);
+        }
+        if libc::access(path.as_ptr(), libc::X_OK) != 0 {
+            return Some(CannotRun::Mode);
+        }
+    }
+    let (loader, library) = loader(&head_of(file)?)?;
+    (!Path::new(&loader).exists()).then_some(CannotRun::Loader(loader, library))
 }
 
 const MACHINES: (&str, &str) = ("machine-", "MARIONNET_MACHINE_FILESYSTEM");
@@ -530,6 +653,65 @@ mod tests {
         ks.iter().map(|s| s.to_string()).collect()
     }
 
+    /// The head of a program (ELF) for a processor of 32 or 64 bits, which asks for `loader`.
+    fn a_program(wide: bool, loader: &str) -> Vec<u8> {
+        let mut head = vec![0; 512];
+        let mut put = |o: usize, bytes: &[u8]| head[o..][..bytes.len()].copy_from_slice(bytes);
+        put(0, b"\x7fELF");
+        put(4, &[if wide { 2 } else { 1 }, 1]);
+        // two segments, from the byte 64 on: the second one is the name, at the byte 256
+        let long = loader.len() as u8 + 1;
+        let (table, one, segments, size, place, length) = match wide {
+            true => (32, 54, 56, 56, 8, 32),
+            false => (28, 42, 44, 32, 4, 16),
+        };
+        put(table, &[64]);
+        put(one, &[size]);
+        put(segments, &[2]);
+        let second = 64 + usize::from(size);
+        put(64, &[1]);
+        put(second, &[3]);
+        put(second + place, &[0, 1]);
+        put(second + length, &[long]);
+        put(256, loader.as_bytes());
+        head
+    }
+
+    #[test]
+    fn a_kernel_that_the_system_cannot_run_is_told_why() {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(cannot_run(&std::env::current_exe().unwrap()), None);
+        assert_eq!(cannot_run(Path::new("/nowhere")), None);
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("linux-9");
+        let why = |bytes: &[u8], mode: u32| {
+            std::fs::write(&file, bytes).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            cannot_run(&file)
+        };
+        let absent = |library| CannotRun::Loader("/lib/no.so.2".into(), library);
+        assert_eq!(why(b"", 0o644), Some(CannotRun::Mode));
+        assert_eq!(why(b"#!/bin/sh\n", 0o755), None);
+        assert_eq!(
+            why(&a_program(false, "/lib/no.so.2"), 0o755),
+            Some(absent("32-bit"))
+        );
+        assert_eq!(
+            why(&a_program(true, "/lib/no.so.2"), 0o755),
+            Some(absent("64-bit"))
+        );
+        assert_eq!(why(&a_program(true, "/"), 0o755), None);
+        // a file that is not what it says
+        for n in 0..300 {
+            for wide in [false, true] {
+                let mut head = a_program(wide, "/lib/no.so.2");
+                head[n] = 0xff;
+                loader(&head);
+                loader(&head[..n]);
+            }
+        }
+    }
+
     #[test]
     fn supported_kernels_statements() {
         let ks = names(&["6.12.95", "6.12.95-i386", "3.2.64-ghost"]);
@@ -673,6 +855,7 @@ mod tests {
         }
         let program = d("marionnet-container");
         for f in [
+            "machine-debian-13",
             "machine-kathara-base",
             "machine-kathara-frr",
             "router-kathara-quagga",
@@ -703,7 +886,12 @@ mod tests {
         let m = &inv.machine;
         assert_eq!(
             m.epithets(),
-            ["debian-trixie-1", "kathara-base", "kathara-frr"]
+            [
+                "debian-trixie-1",
+                "debian-13",
+                "kathara-base",
+                "kathara-frr"
+            ]
         );
         assert_eq!(m.default_filesystem.as_deref(), Some("debian-trixie-1"));
         assert_eq!(m.supported_kernels_of("debian-trixie-1"), ["6.12.95"]);

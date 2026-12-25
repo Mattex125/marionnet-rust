@@ -13,7 +13,7 @@
 //! `win.delete-at` (a name), `win.cable-tool` (a toggle).
 
 use super::Ui;
-use crate::canvas::{draw, model, Target};
+use crate::canvas::{draw, model, Positions, Target};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use marionnet_core::control::Server;
@@ -30,8 +30,20 @@ pub fn suggest(net: &Network, prefix: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What the user changes in the network leaves the rest where they see it: the places that
+/// Graphviz gave become the project's, in the job that made the change (a drawing in between
+/// would give others).
+fn keep(s: &Server, places: &Positions) {
+    marionnet_core::api::set_positions(&mut s.lock(), places);
+}
+
 /// `add`, then the new component's position, in one job: the reply, and the name.
-pub(super) fn add_job(s: &Server, kind: &str, at: (f64, f64)) -> (Value, String) {
+pub(super) fn add_job(
+    s: &Server,
+    kind: &str,
+    at: (f64, f64),
+    mut places: Positions,
+) -> (Value, String) {
     let Some(d) = registry::by_key(kind) else {
         return (
             serde_json::json!({"ok": false, "detail": format!("no kind of component named {kind}")}),
@@ -41,18 +53,20 @@ pub(super) fn add_job(s: &Server, kind: &str, at: (f64, f64)) -> (Value, String)
     let name = suggest(&s.lock().net, d.name_prefix);
     let (r, _) = s.dispatch(&format!("add {kind} {name}"));
     if r.is_ok() {
-        let mut g = s.lock();
-        marionnet_core::api::set_positions(
-            &mut g,
-            &[(name.clone(), model::snap_grid(at.0), model::snap_grid(at.1))],
-        );
+        places.push((name.clone(), model::snap_grid(at.0), model::snap_grid(at.1)));
+        keep(s, &places);
     }
     (r.to_value(), name)
 }
 
 /// `connect` with the kind of cable the endpoints want (`wiring::recommended_crossover`),
 /// the oracle's name for it, and the first free port of an endpoint whose port is not given.
-fn connect_job(s: &Server, a: &str, pa: Option<String>, b: &str, pb: Option<String>) -> Value {
+fn connect_job(
+    s: &Server,
+    (a, pa): (&str, Option<String>),
+    (b, pb): (&str, Option<String>),
+    places: &Positions,
+) -> Value {
     let line = {
         let g = s.lock();
         let net = &g.net;
@@ -73,92 +87,41 @@ fn connect_job(s: &Server, a: &str, pa: Option<String>, b: &str, pb: Option<Stri
             if crossover { " --crossover" } else { "" }
         )
     };
-    s.dispatch(&line).0.to_value()
+    let (r, _) = s.dispatch(&line);
+    if r.is_ok() {
+        keep(s, places);
+    }
+    r.to_value()
 }
 
-/// Rename a component (`rename`), or a cable as the oracle's GUI does: the cable is
-/// destroyed and made again with the new name, the same ends, kind and label
-/// (`cable.ml`, `Update.reaction`); the channel refuses to rename a cable in place.
-pub(super) fn rename_job(s: &Server, old: &str, new: &str) -> Value {
-    match cable_of(s, old) {
-        Some(c) => {
-            let kind = c.crossover;
-            remake_cable(s, old, new, c, kind)
+/// Rename a component (`rename`), or a cable, which the channel refuses to rename.
+pub(super) fn rename_job(s: &Server, old: &str, new: &str, mut places: Positions) -> Value {
+    if let Some(crossover) = kind_of_cable(s, old) {
+        return s.remake_cable(old, new, crossover).to_value();
+    }
+    let r = s.set_field(old, "name", new);
+    if r.is_ok() {
+        for p in places.iter_mut().filter(|p| p.0 == old) {
+            p.0 = new.to_string();
         }
-        None => s.set_field(old, "name", new).to_value(),
+        keep(s, &places);
     }
+    r.to_value()
 }
 
-/// Make a cable again with the other kind (straight or crossover): the same name, ends and
-/// label (the oracle's cable dialog does the same, `cable.ml`, `Update.reaction`).
-pub(super) fn recable_job(s: &Server, name: &str, crossover: bool) -> Value {
-    match cable_of(s, name) {
-        Some(c) if c.crossover == crossover => serde_json::json!({"ok": true}),
-        Some(c) => remake_cable(s, name, name, c, crossover),
-        None => serde_json::json!({"ok": false, "detail": format!("no cable named {name}")}),
+fn delete_job(s: &Server, name: &str, places: &Positions) -> Value {
+    let (r, _) = s.dispatch(&format!("del {name}"));
+    if r.is_ok() {
+        keep(s, places);
     }
+    r.to_value()
 }
 
-/// What makes a cable again.
-struct CableSpec {
-    left: (String, String),
-    right: (String, String),
-    crossover: bool,
-    label: String,
-}
-
-fn cable_of(s: &Server, name: &str) -> Option<CableSpec> {
-    s.lock()
-        .net
-        .cables
-        .iter()
-        .find(|c| c.name == name)
-        .map(|c| CableSpec {
-            left: c.left.clone(),
-            right: c.right.clone(),
-            crossover: c.crossover,
-            label: c.label.clone(),
-        })
-}
-
-/// Destroy cable `old` and make it again as `new`, of kind `crossover`, with the same ends
-/// and label. What `connect` would refuse is checked before the cable is destroyed, and if
-/// the new cable is refused all the same, the old one is made again: a refused edit never
-/// loses a cable.
-fn remake_cable(s: &Server, old: &str, new: &str, c: CableSpec, crossover: bool) -> Value {
-    if new != old {
-        if !marionnet_core::ocaml::identifierp(new, false) {
-            return serde_json::json!({"ok": false, "detail": format!("\"{new}\" is not a well-formed name: admissible characters are letters, digits and underscores")});
-        }
-        if s.lock().net.name_exists(new) {
-            return serde_json::json!({"ok": false, "detail": format!("the name \"{new}\" is already used in this network")});
-        }
-    }
-    let (r, _) = s.dispatch(&format!("del {old}"));
-    if !r.is_ok() {
-        return r.to_value();
-    }
-    let make = |name: &str, cross: bool| -> Value {
-        let line = format!(
-            "connect {name} {}:{} {}:{}{}",
-            c.left.0,
-            c.left.1,
-            c.right.0,
-            c.right.1,
-            if cross { " --crossover" } else { "" }
-        );
-        let r = s.dispatch(&line).0.to_value();
-        if r["ok"] == true && !c.label.is_empty() {
-            return s.set_field(name, "label", &c.label).to_value();
-        }
-        r
-    };
-    let r = make(new, crossover);
-    if r["ok"] != true {
-        // put the cable back as it was
-        let _ = make(old, c.crossover);
-    }
-    r
+/// Is this cable a crossover one? (`None`: there is no such cable.)
+fn kind_of_cable(s: &Server, name: &str) -> Option<bool> {
+    let g = s.lock();
+    let i = g.net.cable_index(name)?;
+    Some(g.net.cables[i].crossover)
 }
 
 /// The glyph of a kind, for the dock.
@@ -251,10 +214,12 @@ pub fn dock() -> (gtk::ScrolledWindow, gtk::Box) {
         .visible(false)
         .build();
     col.append(&templates);
+    // (the names of the templates take the room there is, and would ask for it here too)
     let scrolled = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(&col)
         .width_request(180)
+        .hexpand(false)
         .build();
     (scrolled, templates)
 }
@@ -380,7 +345,11 @@ impl Ui {
 
     pub async fn add_node(&self, kind: &str, at: (f64, f64)) {
         let kind = kind.to_string();
-        if let Some((r, name)) = self.link.with_server(move |s| add_job(s, &kind, at)).await {
+        let places = self.canvas.places();
+        let job = self
+            .link
+            .with_server(move |s| add_job(s, &kind, at, places));
+        if let Some((r, name)) = job.await {
             if self.report(&r) {
                 // selected before a scene shows it
                 self.canvas.expect_rename(&name, &name, true);
@@ -391,9 +360,10 @@ impl Ui {
 
     pub async fn connect(&self, a: &str, pa: Option<String>, b: &str, pb: Option<String>) {
         let (a, b) = (a.to_string(), b.to_string());
+        let places = self.canvas.places();
         if let Some(r) = self
             .link
-            .with_server(move |s| connect_job(s, &a, pa, &b, pb))
+            .with_server(move |s| connect_job(s, (&a, pa), (&b, pb), &places))
             .await
         {
             self.report(&r);
@@ -446,10 +416,7 @@ impl Ui {
         let pop = gtk::Popover::builder().child(&grid).build();
         pop.set_parent(&self.canvas.area);
         pop.set_pointing_to(Some(&gdk::Rectangle::new(at.0 as i32, at.1 as i32, 1, 1)));
-        pop.connect_closed(|p| {
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
+        super::gone_when_closed(&pop);
         let ui = self.clone();
         let p2 = pop.clone();
         go.connect_clicked(move |_| {
@@ -465,7 +432,11 @@ impl Ui {
     pub async fn rename(&self, old: &str, new: &str) {
         self.canvas.expect_rename(old, new, true);
         let (o, n) = (old.to_string(), new.to_string());
-        let Some(r) = self.link.with_server(move |s| rename_job(s, &o, &n)).await else {
+        let places = self.canvas.places();
+        let job = self
+            .link
+            .with_server(move |s| rename_job(s, &o, &n, places));
+        let Some(r) = job.await else {
             return;
         };
         if !self.report(&r) {
@@ -496,6 +467,7 @@ impl Ui {
         d.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
         d.set_default_response(Some("rename"));
         d.set_close_response("cancel");
+        d.set_focus(Some(&entry));
         let preset = self.answer.borrow().clone();
         let answer = match preset {
             Some(a) => a,
@@ -519,8 +491,9 @@ impl Ui {
                 .any(|x| &x.name == c && (nodes.contains(&x.left.0) || nodes.contains(&x.right.0)))
         });
         for n in cables.into_iter().chain(nodes) {
-            let r = self.link.request(format!("del {n}")).await;
-            if !self.report(&r) {
+            let places = self.canvas.places();
+            let job = self.link.with_server(move |s| delete_job(s, &n, &places));
+            if !job.await.is_some_and(|r| self.report(&r)) {
                 break;
             }
         }
@@ -537,23 +510,24 @@ impl Ui {
         if names.is_empty() {
             return;
         }
-        let what = if names.len() == 1 {
-            names[0].clone()
-        } else {
-            let cables = names
-                .iter()
-                .filter(|n| m.cables.iter().any(|c| &c.name == *n))
-                .count();
-            match (names.len() - cables, cables) {
-                (n, 0) => format!("these {n} components"),
-                (0, k) => format!("these {k} cables"),
-                (n, k) => format!("these {n} components and {k} cables"),
-            }
+        let is_cable = |n: &&String| m.cables.iter().any(|c| &c.name == *n);
+        let cables = names.iter().filter(is_cable).count();
+        let components = names.len() - cables;
+        let what = match (components, cables) {
+            _ if names.len() == 1 => names[0].clone(),
+            (n, 0) => format!("these {n} components"),
+            (0, k) => format!("these {k} cables"),
+            (n, k) => format!("these {n} components and {k} cables"),
+        };
+        let too = match components {
+            0 => "",
+            1 => "Its cables are deleted too. ",
+            _ => "Their cables are deleted too. ",
         };
         if self
             .confirm(
                 &format!("Delete {what}?"),
-                "Their cables are deleted too. This cannot be undone.",
+                &format!("{too}This cannot be undone."),
                 "Delete",
             )
             .await
@@ -570,7 +544,19 @@ impl Ui {
         let menu = gio::Menu::new();
         match &target {
             Target::Node(_) => {}
-            Target::Cable(_) => {
+            Target::Cable(name) => {
+                let m = self.canvas.model();
+                let unplugged = m.cables.iter().any(|c| &c.name == name && !c.connected);
+                let (label, verb) = match unplugged {
+                    true => ("Reconnect", "resume"),
+                    false => ("Disconnect", "suspend"),
+                };
+                let item = gio::MenuItem::new(Some(label), None);
+                item.set_action_and_target_value(
+                    Some("win.node-action"),
+                    Some(&format!("{verb} {name}").to_variant()),
+                );
+                menu.append_item(&item);
                 menu.append(Some("Rename…"), Some("win.rename"));
                 menu.append(Some("Delete"), Some("win.delete"));
             }
@@ -587,7 +573,7 @@ impl Ui {
                 menu.append_section(Some("Add"), &add);
             }
         }
-        self.popup_menu(&menu, at);
+        super::sim::popup_menu(self.canvas.area.upcast_ref(), &menu, at);
     }
 }
 

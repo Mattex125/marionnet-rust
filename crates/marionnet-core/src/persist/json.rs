@@ -186,41 +186,63 @@ pub fn of_text<T>(
 
 const WIDTH: usize = 78;
 
-fn scalar(v: &Value) -> String {
-    // a `Value` always serializes (no map with non-string keys can be built)
-    serde_json::to_string(v).unwrap_or_default()
+/// Write a value that is on one line in any case.
+fn scalar(v: &Value, out: &mut String) {
+    match v {
+        Value::String(s) => quoted(s, out),
+        // (a `Value` always serializes: no map with other keys than strings can be built)
+        v => out.push_str(&serde_json::to_string(v).unwrap_or_default()),
+    }
 }
 
-/// The one-line form of a value, if it is small enough to be written on one line.
-fn inline(v: &Value) -> Option<String> {
+fn quoted(s: &str, out: &mut String) {
+    let as_it_is = |b: u8| b >= b' ' && b != b'"' && b != b'\\';
+    if s.bytes().all(as_it_is) {
+        out.extend(["\"", s, "\""]);
+    } else {
+        out.push_str(&serde_json::to_string(s).unwrap_or_default());
+    }
+}
+
+/// Write the one-line form of a value, if `out` is no longer than `end` with it. If not, a piece
+/// of it is written, and the answer is `false`.
+fn inline(v: &Value, end: usize, out: &mut String) -> bool {
     match v {
-        Value::Array(a) if a.is_empty() => Some("[]".into()),
-        Value::Object(m) if m.is_empty() => Some("{}".into()),
+        Value::Array(a) if a.is_empty() => out.push_str("[]"),
+        Value::Object(m) if m.is_empty() => out.push_str("{}"),
         Value::Array(a) => {
-            let parts: Option<Vec<String>> = a.iter().map(inline).collect();
-            parts.map(|p| format!("[ {} ]", p.join(", ")))
+            for (i, x) in a.iter().enumerate() {
+                out.push_str(if i == 0 { "[ " } else { ", " });
+                if !inline(x, end, out) {
+                    return false;
+                }
+            }
+            out.push_str(" ]");
         }
         Value::Object(m) => {
-            let parts: Option<Vec<String>> = m
-                .iter()
-                .map(|(k, x)| {
-                    inline(x).map(|x| format!("{}: {x}", scalar(&Value::String(k.clone()))))
-                })
-                .collect();
-            parts.map(|p| format!("{{ {} }}", p.join(", ")))
+            for (i, (k, x)) in m.iter().enumerate() {
+                out.push_str(if i == 0 { "{ " } else { ", " });
+                quoted(k, out);
+                out.push_str(": ");
+                if !inline(x, end, out) {
+                    return false;
+                }
+            }
+            out.push_str(" }");
         }
-        x => Some(scalar(x)),
+        Value::String(s) if out.len() + s.len() > end => return false,
+        x => scalar(x, out),
     }
-    .filter(|s| s.len() <= WIDTH)
+    out.len() <= end
 }
 
 fn pretty(v: &Value, indent: usize, out: &mut String) {
-    if let Some(s) = inline(v).filter(|s| {
-        indent + s.len() <= WIDTH && !matches!(v, Value::Object(m) if m.len() > 1 && indent == 0)
-    }) {
-        out.push_str(&s);
+    let start = out.len();
+    let toplevel = matches!(v, Value::Object(m) if m.len() > 1 && indent == 0);
+    if !toplevel && inline(v, start + WIDTH.saturating_sub(indent), out) {
         return;
     }
+    out.truncate(start);
     let pad = " ".repeat(indent + 2);
     match v {
         Value::Array(a) => {
@@ -238,7 +260,7 @@ fn pretty(v: &Value, indent: usize, out: &mut String) {
             let n = m.len();
             for (i, (k, x)) in m.iter().enumerate() {
                 out.push_str(&pad);
-                out.push_str(&scalar(&Value::String(k.clone())));
+                quoted(k, out);
                 out.push_str(": ");
                 pretty(x, indent + 2, out);
                 out.push_str(if i + 1 < n { ",\n" } else { "\n" });
@@ -246,13 +268,44 @@ fn pretty(v: &Value, indent: usize, out: &mut String) {
             out.push_str(&" ".repeat(indent));
             out.push('}');
         }
-        x => out.push_str(&scalar(x)),
+        x => scalar(x, out),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What has room on a line of 78 is on one line, wherever it begins.
+    #[test]
+    fn a_line_is_as_long_as_it_can_be() {
+        for (indent, longest) in [(0, 78), (10, 68), (90, 0)] {
+            for more in [0, 1] {
+                // [ "xxx", {}, { "k": [ 1 ] } ]
+                let filler = "x".repeat((longest + more as usize).saturating_sub(29));
+                let v = serde_json::json!([filler, {}, {"k": [1]}]);
+                let line = format!("[ \"{filler}\", {{}}, {{ \"k\": [ 1 ] }} ]");
+                let mut out = "before ".to_string();
+                pretty(&v, indent, &mut out);
+                let on_one_line = line.len() <= longest;
+                assert_eq!(
+                    out == format!("before {line}"),
+                    on_one_line,
+                    "{indent}: {out}"
+                );
+                let again: Value =
+                    serde_json::from_str(out.strip_prefix("before ").unwrap()).unwrap();
+                assert_eq!(again, v);
+            }
+        }
+        let mut out = String::new();
+        pretty(
+            &serde_json::json!({"a\"\n": "\u{1}è\\", "b": null}),
+            2,
+            &mut out,
+        );
+        assert_eq!(out, "{ \"a\\\"\\n\": \"\\u0001è\\\\\", \"b\": null }");
+    }
 
     #[test]
     fn text_is_byte_safe() {

@@ -11,10 +11,9 @@
 //! itself does in a driven session (`Script_mode`): an elevation that would need a password
 //! is not attempted, since nobody is there to type it.
 
-use crate::project::State;
 use crate::uml::quote;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
@@ -130,6 +129,28 @@ fn strings(xs: &[&str]) -> Vec<String> {
     xs.iter().map(|s| s.to_string()).collect()
 }
 
+/// The network interfaces that a Marionnet makes have its pid in their names,
+/// `<prefix><pid>-<n>`: this pid.
+pub(crate) fn maker_of(interface: &str, prefix: &str) -> Option<i32> {
+    let rest = interface.strip_prefix(prefix)?;
+    rest.split('-').next()?.parse().ok().filter(|p| *p > 0)
+}
+
+/// The interfaces of the Marionnets that are dead, which were killed.
+pub(crate) fn left_by_the_dead(prefix: &str) -> Vec<String> {
+    let is_dead = |pid: i32| {
+        let sent = unsafe { libc::kill(pid, 0) };
+        sent != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    };
+    std::fs::read_dir("/sys/class/net")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| maker_of(name, prefix).is_some_and(is_dead))
+        .collect()
+}
+
 /// `Glib.Markup.escape_text`.
 pub fn markup_escape(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
@@ -218,6 +239,14 @@ fn nat_up(r: &NatRequest, instance: Option<i64>) -> Result<NatBridge, GateError>
     nat_of_json(&call(&natbridge_script(), &args)?)
 }
 
+/// Remove the NAT bridges of the Marionnet that were killed, with their rules and their DHCP
+/// servers: the next one to ask for the same network would find it taken.
+pub fn purge_orphan_bridges() {
+    if !left_by_the_dead("mnbr").is_empty() {
+        let _ = call(&natbridge_script(), &strings(&["gc"]));
+    }
+}
+
 fn nat_down(instance: Option<i64>) -> Result<(), GateError> {
     let mut args = vec!["down".to_string()];
     args.extend(owner_pid_arguments());
@@ -255,49 +284,33 @@ fn nat_forget_usability() {
     *NAT_USABLE.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
-/// The NAT bridges of this process, by instance number (`Nat_bridge_host.mine`); the lock
+/// The instance numbers of the NAT bridges of this process (`Nat_bridge_host.mine`); the lock
 /// is also the allocation lock of `nat_bridge.ml` (reading the numbers in use and building
 /// the bridge are one gesture).
-static NAT_MINE: Mutex<Option<HashMap<i64, NatBridge>>> = Mutex::new(None);
+static NAT_MINE: Mutex<BTreeSet<i64>> = Mutex::new(BTreeSet::new());
 
 /// `resolve_bridge_name` of a NAT bridge: allocate an instance number (the smallest one no
-/// bridge of this process holds), then `ensure` the bridge.
-pub fn nat_ensure(
-    instance: Option<i64>,
-    r: &NatRequest,
-) -> (Option<i64>, Result<NatBridge, GateError>) {
+/// bridge of this process holds), then build the bridge.
+pub fn nat_ensure(r: &NatRequest) -> Result<(i64, NatBridge), GateError> {
     let mut mine = NAT_MINE.lock().unwrap_or_else(|p| p.into_inner());
-    let mine = mine.get_or_insert_with(HashMap::new);
-    let n = instance.unwrap_or_else(|| {
-        let taken: Vec<i64> = match nat_status() {
-            Ok(bs) => bs
-                .into_iter()
-                .filter(|b| b.owner_pid == owner_pid() as i64)
-                .filter_map(|b| b.instance)
-                .collect(),
-            Err(_) => vec![],
-        };
-        (1..).find(|k| !taken.contains(k)).unwrap_or(1)
-    });
-    if let Some(b) = mine.get(&n) {
-        return (Some(n), Ok(b.clone()));
-    }
-    match nat_up(r, Some(n)) {
-        Ok(b) => {
-            mine.insert(n, b.clone());
-            (Some(n), Ok(b))
-        }
-        Err(e) => (None, Err(e)),
-    }
+    let there = nat_status().unwrap_or_default().into_iter();
+    let taken: Vec<i64> = there
+        .filter(|b| b.owner_pid == owner_pid() as i64)
+        .filter_map(|b| b.instance)
+        .collect();
+    let free = |k: &i64| !taken.contains(k) && !mine.contains(k);
+    let n = (1..).find(free).unwrap_or(1);
+    purge_orphan_bridges();
+    let bridge = nat_up(r, Some(n))?;
+    mine.insert(n);
+    Ok((n, bridge))
 }
 
 /// `release`: the bridge goes down; the entry leaves the table even when the removal failed.
 pub fn nat_release(instance: i64) -> Result<(), GateError> {
     let mut mine = NAT_MINE.lock().unwrap_or_else(|p| p.into_inner());
     let outcome = nat_down(Some(instance));
-    if let Some(m) = mine.as_mut() {
-        m.remove(&instance);
-    }
+    mine.remove(&instance);
     outcome
 }
 
@@ -392,12 +405,7 @@ pub fn explicit_world_bridge_name() -> Option<String> {
 
 /// The `at_exit` of the two hosts: every bridge still held goes down (plain `down`).
 pub fn at_exit() {
-    let held: Vec<i64> = NAT_MINE
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .as_ref()
-        .map(|m| m.keys().copied().collect())
-        .unwrap_or_default();
+    let held = NAT_MINE.lock().unwrap_or_else(|p| p.into_inner()).clone();
     for n in held {
         let _ = nat_release(n);
     }
@@ -461,6 +469,10 @@ fn run_as_root(args: &[&str], script: &str) -> bool {
     ok
 }
 
+/// What there is to tell the user, once the session is at hand: kind, title and body of each
+/// notice.
+pub type Said = Vec<(&'static str, String, String)>;
+
 /// Which sudoers block a bridge needs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Block {
@@ -512,7 +524,7 @@ static LAN_VERDICT: Mutex<Option<String>> = Mutex::new(None);
 /// `ensure_block`: the probe; a refusal remembered for the session; the administrator's
 /// veto; an elevation with a live sudo ticket. A password is never asked for (nobody is
 /// there to type it: the oracle's driven sessions behave the same way).
-pub fn ensure_block(st: &mut State, block: Block) -> Result<(), String> {
+pub fn ensure_block(said: &mut Said, block: Block) -> Result<(), String> {
     let BlockSpec {
         probe,
         forget,
@@ -533,7 +545,7 @@ pub fn ensure_block(st: &mut State, block: Block) -> Result<(), String> {
     if let Some(reason) = policy_denial(&script, selector) {
         let command = format!("{} allow {selector}", basename(&script));
         let body = format!("The administrator of this machine has disabled this feature.\n\nTo turn it back on, an administrator must run in a terminal:\n\n    {}", markup_escape(&command));
-        st.notes.push("error", failure_title, &body, vec![]);
+        said.push(("error", failure_title.into(), body));
         *verdict.lock().unwrap_or_else(|p| p.into_inner()) = Some(reason.clone());
         return Err(reason);
     }
@@ -545,16 +557,15 @@ pub fn ensure_block(st: &mut State, block: Block) -> Result<(), String> {
         return Ok(());
     }
     // the password dialog, in a driven session: nobody is asked
-    st.notes.push(
+    said.push((
         "question",
-        "Administrator rights required",
-        "a password was requested but nobody was asked (driven session)",
-        vec![],
-    );
+        "Administrator rights required".into(),
+        "a password was requested but nobody was asked (driven session)".into(),
+    ));
     let message = cancelled.to_string();
     *verdict.lock().unwrap_or_else(|p| p.into_inner()) = Some(message.clone());
     let body = format!("Marionnet could not obtain the administrator rights it needs: {message}.\n\nThe components attached to this bridge will start all the same, but with no access to the real network. To grant those rights later, run in a terminal:\n\n    {} install --only {enable}", basename(&script));
-    st.notes.push("error", failure_title, &body, vec![]);
+    said.push(("error", failure_title.into(), body));
     Err(message)
 }
 

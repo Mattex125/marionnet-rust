@@ -120,6 +120,11 @@ fn epithet(image: &str) -> String {
         .collect()
 }
 
+/// Is `machine` the epithet of an image of the catalogue?
+pub fn is_known(machine: &str) -> bool {
+    CATALOGUE.iter().any(|k| epithet(k.image) == machine)
+}
+
 fn known(image: &str) -> Option<&'static Known> {
     let full = full_reference(image);
     CATALOGUE.iter().find(|k| full_reference(k.image) == full)
@@ -224,14 +229,18 @@ pub fn list() -> String {
         directory().is_some_and(|d| d.join(format!("{kind}-{}", epithet(image))).is_file())
     };
     let mut out = String::from("Container images (Podman, for you alone):\n");
+    let mut works = true;
     for k in &CATALOGUE {
         let state = if !k.kinds.iter().all(|kind| installed(kind, k.image)) {
             "not installed"
         } else {
-            match has_image(&full_reference(k.image)) {
-                Ok(true) => "installed",
-                Ok(false) => "installed, but no longer on this computer: fetch it again",
-                Err(_) => "installed, but Podman does not work: `marionnet doctor` says more",
+            // one that does not answer is not asked again
+            let here = works.then(|| has_image(&full_reference(k.image)).ok());
+            works = !matches!(here, None | Some(None));
+            match here.flatten() {
+                Some(true) => "installed",
+                Some(false) => "installed, but no longer on this computer: fetch it again",
+                None => "installed, but Podman does not work: `marionnet doctor` says more",
             }
         };
         out.push_str(&format!("  {:<16} {} ({state})\n", k.image, k.what));

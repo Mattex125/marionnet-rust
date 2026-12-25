@@ -14,6 +14,7 @@
 //! the UTF-8 errors) are in [`py`].
 
 pub mod depgen;
+pub mod files;
 pub mod import;
 pub mod py;
 pub mod script;
@@ -272,7 +273,9 @@ fn read_file(dir: &Path, file: &str) -> Result<Option<Vec<u8>>, KError> {
     if !p.exists() {
         return Ok(None);
     }
-    if p.is_dir() {
+    // (Kathará waits for what a pipe will say, and reads a device without end)
+    let is_empty = || std::fs::canonicalize(&p).is_ok_and(|p| p == Path::new("/dev/null"));
+    if !p.is_file() && !is_empty() {
         return err("OSError", format!("Cannot open {file} file."));
     }
     std::fs::read(&p)

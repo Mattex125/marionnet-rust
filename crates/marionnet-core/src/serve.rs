@@ -11,12 +11,12 @@ use crate::control::{After, Server};
 use crate::inventory::Inventory;
 use crate::ocaml;
 use crate::project::State;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAX_SESSIONS: usize = 8;
@@ -133,15 +133,13 @@ fn session(server: Arc<Server>, stream: UnixStream) {
 
 /// The checks the oracle runs when it starts (`marionnet.ml`, `talking.ml`,
 /// `tap_provider.ml`): can the temporary directory hold sparse files, can taps be made
-/// without a password, are the VDE tools and Graphviz installed. Their verdicts matter to the
+/// without a password (then those of the sessions that were killed go away, and here their NAT
+/// bridges too), are the VDE tools and Graphviz installed. Their verdicts matter to the
 /// simulation of machines; what they run on the host is part of the observable behaviour.
 pub fn startup_probes() {
     let quiet = |c: &mut Command| {
-        let _ = c
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let c = c.stdin(Stdio::null()).stdout(Stdio::null());
+        c.stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     };
     let tmp = crate::model::temporary_directory();
     quiet(
@@ -153,12 +151,12 @@ pub fn startup_probes() {
     );
     if Path::new("/dev/net/tun").exists() {
         let script = crate::config::gate("marionnet-tap.sh", "MARIONNET_TAP_SCRIPT");
-        quiet(
-            Command::new("sh")
-                .arg("-c")
-                .arg(format!("sudo -n '{script}' probe")),
-        );
+        let probe = format!("sudo -n '{script}' probe");
+        if quiet(Command::new("sh").arg("-c").arg(probe)) {
+            crate::uml::purge_orphan_taps();
+        }
     }
+    crate::host::purge_orphan_bridges();
     let prefix = crate::sim::vde_prefix();
     for tool in [
         format!("{prefix}vde_switch"),
@@ -170,14 +168,31 @@ pub fn startup_probes() {
     }
 }
 
+/// What root is told, in the words of the original, which goes on too.
+const TO_ROOT: (&str, &str) = (
+    "You should not be root!",
+    "Marionnet is running with UID 0; this is bad from a security point of view... Continuing \
+     anyway.",
+);
+
+fn is_root() -> bool {
+    unsafe { libc::geteuid() == 0 }
+}
+
 /// The session of a new process: options from the command line, the installed images, the
 /// runtime threads.
 pub fn new_server(args: &[String]) -> Result<Arc<Server>, String> {
     crate::config::set_options(crate::config::Options::from_args(args));
     let inv = Arc::new(Inventory::discover());
-    Server::new(State::new(inv))
-        .map(Arc::new)
-        .map_err(|e| format!("cannot start the simulation threads: {e}"))
+    let mut state = State::new(inv);
+    if is_root() {
+        let (title, body) = TO_ROOT;
+        state.notes.push("warning", title, body, vec![]);
+    }
+    let server =
+        Server::new(state).map_err(|e| format!("cannot start the simulation threads: {e}"))?;
+    crate::recovery::watch(&server);
+    Ok(Arc::new(server))
 }
 
 /// Make the socket file ready and bind it (mode 0600).
@@ -249,6 +264,96 @@ pub fn serve(server: Arc<Server>, listener: UnixListener) {
     }
 }
 
+/// Where [`tell`] writes.
+static TOLD: AtomicI32 = AtomicI32::new(-1);
+
+/// A signal handler: it may only do this much.
+extern "C" fn tell(signal: i32) {
+    unsafe {
+        let errno = *libc::__errno_location();
+        libc::write(
+            TOLD.load(Ordering::Relaxed),
+            [signal as u8].as_ptr().cast(),
+            1,
+        );
+        *libc::__errno_location() = errno;
+    }
+}
+
+/// Call `f` (in a thread of its own) at each signal that asks this process to end: Ctrl+C in
+/// its terminal, `kill`, the terminal that is closed. Those that whoever started it chose to
+/// ignore stay ignored (`nohup`, `&` in a script). The programs that it runs are not concerned.
+pub fn on_ending_signals(mut f: impl FnMut(i32) + Send + 'static) {
+    use std::os::fd::FromRawFd;
+    let mut ends = [0; 2];
+    if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return;
+    }
+    let mut pipe = unsafe { std::fs::File::from_raw_fd(ends[0]) };
+    TOLD.store(ends[1], Ordering::Relaxed);
+    std::thread::spawn(move || {
+        let mut signal = [0u8];
+        while pipe.read_exact(&mut signal).is_ok() {
+            f(signal[0].into());
+        }
+    });
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(signal, std::ptr::null(), &mut action);
+            if action.sa_sigaction != libc::SIG_IGN {
+                action.sa_sigaction = tell as extern "C" fn(i32) as usize;
+                action.sa_flags = libc::SA_RESTART;
+                libc::sigaction(signal, &action, std::ptr::null_mut());
+            }
+        }
+    }
+}
+
+/// Quit in order at the first of the ending signals, at once at the second.
+fn quit_when_told(prog: &str, server: &Arc<Server>) {
+    let (prog, server) = (prog.to_string(), server.clone());
+    let mut told = false;
+    on_ending_signals(move |signal| {
+        if std::mem::replace(&mut told, true) {
+            std::process::exit(128 + signal);
+        }
+        let (prog, server) = (prog.clone(), server.clone());
+        std::thread::spawn(move || {
+            // whoever sits an exam loses nothing: leaving is saving, as in the original
+            if crate::config::options().exam {
+                let r = server.close(Some(true)).to_value();
+                if r["ok"] != true && r["error"] != "no_active_project" {
+                    let why = r["detail"].as_str().unwrap_or_default();
+                    let _ = writeln!(std::io::stderr(), "{prog}: {why}");
+                    return;
+                }
+            }
+            let lost = {
+                let st = server.lock();
+                let to_save = st.loaded() && !st.saved();
+                st.filename.clone().filter(|_| to_save)
+            };
+            if let Some(file) = lost {
+                let what = format!("{prog}: {} had unsaved changes\n", file.display());
+                let _ = std::io::stderr().write_all(what.as_bytes());
+            }
+            quit(&server)
+        });
+    });
+}
+
+/// Say, where there is no window for it, what the sessions that died have left.
+pub fn tell_of_unsaved_work(prog: &str) {
+    let prog = prog.to_string();
+    std::thread::spawn(move || {
+        let found = crate::recovery::at_start();
+        if let Some(line) = crate::recovery::in_a_line(&prog, &found) {
+            let _ = std::io::stderr().write_all(line.as_bytes());
+        }
+    });
+}
+
 /// A headless process serving `path`, in the oracle's order: options, start-up probes, the
 /// socket, the session (`prog` names the program in its error messages).
 pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
@@ -262,6 +367,9 @@ pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
     crate::config::set_options(crate::config::Options::from_args(args));
     startup_probes();
     let listener = bind(path).unwrap_or_else(|d| refuse(d));
+    if is_root() {
+        eprintln!("{prog}: {} {}", TO_ROOT.0, TO_ROOT.1);
+    }
     let server = match new_server(args) {
         Ok(s) => s,
         Err(e) => {
@@ -269,6 +377,8 @@ pub fn run_headless(prog: &str, args: &[String], path: &Path) -> ! {
             std::process::exit(1);
         }
     };
+    quit_when_told(prog, &server);
+    tell_of_unsaved_work(prog);
     serve(server, listener);
     std::process::exit(0)
 }

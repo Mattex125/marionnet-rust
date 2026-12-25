@@ -16,13 +16,16 @@ pub use inspector::validate;
 mod sim;
 mod tables;
 
+use crate::canvas::model::VNode;
 use crate::canvas::Canvas;
 use crate::link::CoreLink;
 use crate::scene::Scene;
 use adw::prelude::*;
 use gtk::{gio, glib};
+use marionnet_core::control::{Reply, Server};
 use marionnet_core::events::Event;
 use marionnet_core::project::Notification;
+use marionnet_core::recovery::Leftover;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -53,6 +56,11 @@ fn escape(text: &str) -> String {
     glib::markup_escape_text(text).to_string()
 }
 
+/// Something that takes its time, off the main loop.
+async fn blocking<T: Send + Default + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    gio::spawn_blocking(f).await.unwrap_or_default()
+}
+
 /// A dialog with a text to read (Pango markup): it scrolls, and can be copied.
 fn text_dialog(heading: Option<&str>, markup: &str) -> adw::AlertDialog {
     let label = gtk::Label::builder()
@@ -73,6 +81,7 @@ fn text_dialog(heading: Option<&str>, markup: &str) -> adw::AlertDialog {
     let d = adw::AlertDialog::new(heading, None);
     d.set_extra_child(Some(&sw));
     d.add_responses(&[("ok", "OK")]);
+    d.set_default_response(Some("ok"));
     d
 }
 
@@ -107,6 +116,11 @@ pub struct Ui {
     answer: RefCell<Option<String>>,
     /// The actions that need an open project.
     project_actions: RefCell<Vec<gio::SimpleAction>>,
+    /// It is quitting, or asking whether to.
+    leaving: Cell<bool>,
+    /// What keeps the desktop from ending the user's session without a word, while there is
+    /// something to save.
+    unsaved: Cell<u32>,
 }
 
 /// Every button that shows only an icon gets its tooltip as accessible name (a screen reader
@@ -290,8 +304,41 @@ fn canvas_toolbar() -> gtk::Box {
     bar
 }
 
-const EXAM_BANNER: &str =
-    "Exam mode: powering off, and removing components which have run, are disabled";
+/// Take the keyboard's focus and the pointer off `w` and what it holds, before that goes away.
+/// GTK (4.14) goes on giving the keys to what is no longer in the window, until the next frame,
+/// and if the window becomes the active one before that, the program dies. It dies too (before
+/// 4.18) when the window is laid out with the pointer on a menu that is gone: the pointer comes
+/// back on a menu that has just been closed, with what the screen had said of it before.
+fn leave(w: &gtk::Widget) {
+    if let Some(root) = w.root() {
+        if root.focus().is_some_and(|f| f.is_ancestor(w)) {
+            root.set_focus(None::<&gtk::Widget>);
+        }
+    }
+    // (GTK looks again for what is under the pointer)
+    let sensitive = w.get_sensitive();
+    w.set_sensitive(!sensitive);
+    w.set_sensitive(sensitive);
+}
+
+/// Take a menu away, once it has been closed.
+fn gone_when_closed(menu: &gtk::Popover) {
+    menu.connect_closed(|menu| {
+        let menu = menu.clone();
+        glib::idle_add_local_once(move || {
+            leave(menu.upcast_ref());
+            menu.unparent();
+        });
+    });
+}
+
+fn exam_banner(delete_allowed: bool) -> &'static str {
+    if delete_allowed {
+        "Exam mode: powering off is disabled"
+    } else {
+        "Exam mode: powering off, and removing components which have run, are disabled"
+    }
+}
 
 fn status_page(icon: &str, title: &str, description: &str) -> adw::StatusPage {
     adw::StatusPage::builder()
@@ -423,8 +470,9 @@ impl Ui {
                 .build(),
         ));
 
-        let banner = adw::Banner::new(EXAM_BANNER);
-        banner.set_revealed(marionnet_core::config::options().exam);
+        let options = marionnet_core::config::options();
+        let banner = adw::Banner::new(exam_banner(options.delete_allowed()));
+        banner.set_revealed(options.exam);
 
         // no guest image: nothing but switches, hubs and cables can start
         let no_images = adw::Banner::builder()
@@ -509,6 +557,8 @@ impl Ui {
             refresh_again: Cell::new(false),
             answer: RefCell::default(),
             project_actions: RefCell::default(),
+            leaving: Cell::new(false),
+            unsaved: Cell::new(0),
         });
         ui.install_actions();
         ui.install_canvas();
@@ -560,7 +610,7 @@ impl Ui {
 
     /// Wait (bounded) until every component has a place on the canvas (tests).
     pub fn all_placed(&self) -> bool {
-        !self.placing.get() && self.canvas.model().unplaced().is_empty()
+        !self.placing.get() && !self.canvas.model().to_place()
     }
 
     pub fn toasts_shown(&self) -> Vec<String> {
@@ -615,11 +665,6 @@ impl Ui {
                     );
                 }
             }
-            Event::NodeState { name, .. } if self.inspector.target().as_deref() == Some(&name) => {
-                // its actions and its state line follow (not its editors)
-                self.refresh_inspector_state();
-                self.schedule_refresh();
-            }
             _ => self.schedule_refresh(),
         }
     }
@@ -642,6 +687,16 @@ impl Ui {
                 (Some(f), true, true) => f.display().to_string(),
                 _ => "No project".into(),
             });
+        let to_save = p.active && !p.saved;
+        if to_save && self.unsaved.get() == 0 {
+            self.unsaved.set(self.app.inhibit(
+                Some(&self.window),
+                gtk::ApplicationInhibitFlags::LOGOUT,
+                Some("The project has unsaved changes"),
+            ));
+        } else if !to_save && self.unsaved.get() != 0 {
+            self.app.uninhibit(self.unsaved.take());
+        }
         self.topology
             .set_visible_child_name(if p.active { "project" } else { "empty" });
         for a in self.project_actions.borrow().iter() {
@@ -659,7 +714,6 @@ impl Ui {
         *self.project.borrow_mut() = p;
     }
 
-    /// Refetch what is shown, at most once per main-loop turn (events come in bursts).
     /// Show a view: `topology`, `interfaces`, `defects`, `snapshots`, `documents`.
     pub fn show_view(&self, name: &str) {
         self.views.set_visible_child_name(name);
@@ -690,6 +744,7 @@ impl Ui {
                 if ui.table_shown() {
                     ui.load_tables().await;
                 }
+                ui.read_inspected().await;
                 if !ui.refresh_again.get() {
                     break;
                 }
@@ -700,7 +755,7 @@ impl Ui {
 
     async fn show_scene(self: &Rc<Self>, scene: Scene) {
         let fresh = scene.project != self.scene.borrow().project;
-        let unplaced = self.canvas.set_scene(&scene, fresh);
+        let to_place = self.canvas.set_scene(&scene, fresh);
         if fresh {
             let labels = self.canvas.model().labels;
             for (which, on) in [("show-ports", labels.ports), ("show-addresses", labels.ip)] {
@@ -711,7 +766,7 @@ impl Ui {
         }
         let dot = scene.dot.clone();
         *self.scene.borrow_mut() = scene;
-        if !unplaced.is_empty() && !self.placing.replace(true) {
+        if to_place && !self.placing.replace(true) {
             // Graphviz, off the main thread; a component still unplaced afterwards (the
             // scene changed meanwhile) is placed at the next refresh
             let positions = gio::spawn_blocking(move || marionnet_core::dot::layout(&dot))
@@ -721,7 +776,7 @@ impl Ui {
                 .unwrap_or_default();
             self.canvas.place(&positions, false);
             self.placing.set(false);
-            if !self.canvas.model().unplaced().is_empty() {
+            if self.canvas.model().to_place() {
                 self.schedule_refresh();
             }
         }
@@ -1130,17 +1185,33 @@ impl Ui {
         matches!(self.ask(d).await.as_str(), "ok" | "save" | "discard")
     }
 
-    /// What to do with unsaved changes before leaving the project: `Some(" --save")`,
-    /// `Some(" --no-save")`, `Some("")` (nothing to save), `None` (cancelled).
-    async fn leave_policy(&self) -> Option<&'static str> {
+    /// What to do with unsaved changes before leaving the project: `Some(Some(true))` to save
+    /// them, `Some(Some(false))` to lose them, `Some(None)` (there are none), `None` (cancelled).
+    async fn leave_policy(&self) -> Option<Option<bool>> {
+        let policy = self.ask_to_save().await;
+        let on = |n: &VNode| n.kind.is_vm() && n.state.can_gracefully_shutdown();
+        if policy.is_some() && self.canvas.model().nodes.iter().any(on) {
+            self.toast("The machines are shutting down…");
+        }
+        policy
+    }
+
+    async fn ask_to_save(&self) -> Option<Option<bool>> {
         let p = self.project();
         if !p.active || p.saved {
-            return Some("");
+            return Some(None);
         }
-        let d = adw::AlertDialog::new(
-            Some("Save changes?"),
-            Some("The current project has unsaved changes. Do you want to save them first?"),
-        );
+        // whoever sits an exam is not asked: leaving is saving, as in the original
+        if marionnet_core::config::options().exam {
+            return Some(Some(true));
+        }
+        let mut question =
+            "The current project has unsaved changes. Do you want to save them first?".to_string();
+        let lost = self.link.read_state_now(|st| st.what_discarding_loses());
+        if let Some(lost) = lost.await.flatten() {
+            question = format!("{question}\n\n{lost}");
+        }
+        let d = adw::AlertDialog::new(Some("Save changes?"), Some(&question));
         d.add_responses(&[
             ("cancel", "Cancel"),
             ("discard", "Discard"),
@@ -1151,8 +1222,8 @@ impl Ui {
         d.set_default_response(Some("save"));
         d.set_close_response("cancel");
         match self.ask(d).await.as_str() {
-            "save" => Some(" --save"),
-            "discard" => Some(" --no-save"),
+            "save" => Some(Some(true)),
+            "discard" => Some(Some(false)),
             _ => None,
         }
     }
@@ -1164,11 +1235,24 @@ impl Ui {
             .initial_name(name)
             .build();
         let p = d.save_future(Some(&self.window)).await.ok()?.path()?;
-        Some(if p.extension().is_none() {
-            p.with_extension(ext)
-        } else {
-            p
-        })
+        self.to_be_written(p, ext).await
+    }
+
+    /// The file chosen to write in, under the extension of what is written there. Whoever chose it
+    /// was asked before another one is replaced, but as they typed it: asked here if it is the
+    /// extension that makes it the name of a file that exists.
+    pub async fn to_be_written(&self, chosen: PathBuf, ext: &str) -> Option<PathBuf> {
+        let its = |e: &std::ffi::OsStr| e.eq_ignore_ascii_case(ext);
+        if chosen.extension().is_some_and(its) {
+            return Some(chosen);
+        }
+        let mut name = chosen.file_name()?.to_os_string();
+        name.push(format!(".{ext}"));
+        let file = chosen.with_file_name(&name);
+        let free = !file.exists();
+        let heading = format!("Replace {}?", name.to_string_lossy());
+        let why = "A file of this name exists already. Replacing it loses what it contains.";
+        (free || self.confirm(&heading, why, "Replace").await).then_some(file)
     }
 
     async fn choose_file(&self, save: bool, title: &str) -> Option<PathBuf> {
@@ -1189,11 +1273,11 @@ impl Ui {
             d.open_future(Some(&self.window)).await
         };
         let p = f.ok()?.path()?;
-        Some(if save && p.extension().is_none() {
-            p.with_extension("mar")
+        if save {
+            self.to_be_written(p, "mar").await
         } else {
-            p
-        })
+            Some(p)
+        }
     }
 
     // ---- project ---------------------------------------------------------------------------
@@ -1202,21 +1286,18 @@ impl Ui {
         let Some(policy) = self.leave_policy().await else {
             return;
         };
-        let r = self
-            .link
-            .request(format!("new {}{policy}", path.display()))
-            .await;
-        self.report(&r);
+        let p = path.to_path_buf();
+        self.report(&self.project_call(move |s| s.new_project(&p, policy)).await);
     }
 
     /// Close the current project before leaving it. The window's view of the project may be
     /// a moment behind the core (a script may just have closed it): a `close` refused because
     /// no project is open any more is what was wanted. `false`: the close was refused.
-    async fn close_current(&self, policy: &str) -> bool {
+    async fn close_current(&self, policy: Option<bool>) -> bool {
         if !self.project().active {
             return true;
         }
-        let r = self.link.request(format!("close{policy}")).await;
+        let r = self.project_call(move |s| s.close(policy)).await;
         r["ok"] == true || r["error"] == "no_active_project" || self.report(&r)
     }
 
@@ -1227,8 +1308,110 @@ impl Ui {
         if !self.close_current(policy).await {
             return;
         }
-        let r = self.link.request(format!("open {}", path.display())).await;
-        self.report(&r);
+        let p = path.to_path_buf();
+        let opened = move |s: &Server| {
+            let r = s.open(&p);
+            // of a file that could not be unpacked the core keeps the name: nothing to show
+            let mut st = s.lock();
+            if st.active() && !st.loaded() {
+                st.close();
+            }
+            r
+        };
+        self.report(&self.project_call(opened).await);
+    }
+
+    /// What sessions that ended abruptly left unsaved: to make projects of it, to remove it, or
+    /// to be asked again another time. A project made again is opened, where `open` says so and
+    /// it is the only one.
+    pub async fn offer_recovery(&self, found: Vec<Leftover>, open: bool) {
+        if found.is_empty() {
+            return;
+        }
+        let list = found.iter().map(|l| format!("{} ({})", l.name(), l.when()));
+        let list = list.collect::<Vec<_>>().join("\n");
+        let d = adw::AlertDialog::new(
+            Some("Recover unsaved work?"),
+            Some(&format!(
+                "Marionnet ended abruptly, before this was saved:\n\n{list}\n\nIt can be made a \
+                 new project, with the network and the disks of the machines as they were. The \
+                 project that it comes from stays as you saved it."
+            )),
+        );
+        d.add_responses(&[
+            ("later", "Not Now"),
+            ("discard", "Discard"),
+            ("recover", "Recover"),
+        ]);
+        d.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        d.set_response_appearance("recover", adw::ResponseAppearance::Suggested);
+        d.set_default_response(Some("recover"));
+        d.set_close_response("later");
+        match self.ask(d).await.as_str() {
+            "recover" => self.recover(found, open).await,
+            "discard" => {
+                let sure = format!("{list}\n\nIt will be lost for good.");
+                if self
+                    .confirm("Discard unsaved work?", &sure, "Discard")
+                    .await
+                {
+                    let discard = || found.into_iter().map(Leftover::discard).collect();
+                    let done: Vec<Result<(), String>> = blocking(discard).await;
+                    for e in done.into_iter().filter_map(Result::err) {
+                        self.toast(&e);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    async fn recover(&self, found: Vec<Leftover>, open: bool) {
+        self.toast("Recovering the unsaved work…");
+        let recover = || {
+            let one = |l: Leftover| (l.name(), l.recover());
+            found.into_iter().map(one).collect::<Vec<_>>()
+        };
+        let (mut made, mut not_all) = (vec![], vec![]);
+        for (name, done) in blocking(recover).await {
+            match done {
+                Ok(r) => {
+                    if let (Some(what), Some(dir)) = (r.missing, r.left) {
+                        let file = r.file.display();
+                        let dir = dir.display();
+                        not_all.push(format!(
+                            "{file} has not:\n{what}\n(what is left is in {dir})"
+                        ));
+                    }
+                    made.push(r.file);
+                }
+                Err(e) => not_all.push(format!("{name}: {e}")),
+            }
+        }
+        match &made[..] {
+            [] => {}
+            [file] if open && !self.project().active => {
+                self.open_project(file).await;
+                self.toast(&format!("Recovered: {}", file.display()));
+            }
+            files => {
+                let files: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+                self.toast(&format!("Recovered: {}", files.join(", ")));
+            }
+        }
+        if !not_all.is_empty() {
+            let text = escape(&not_all.join("\n\n"));
+            let _ = self
+                .ask(text_dialog(Some("Not everything was recovered"), &text))
+                .await;
+        }
+    }
+
+    /// An operation on the project, as the verb of its name; the paths go as they are.
+    async fn project_call(&self, f: impl FnOnce(&Server) -> Reply + Send + 'static) -> Value {
+        let gone = || serde_json::json!({"ok": false, "detail": "the core is gone"});
+        let r = self.link.with_server(move |s| f(s).to_value()).await;
+        r.unwrap_or_else(gone)
     }
 
     /// File → Import Kathará Lab: the lab (a folder or a .zip), the project to make of it, then
@@ -1303,6 +1486,7 @@ impl Ui {
             Some(Err(e)) => {
                 let d = adw::AlertDialog::new(Some("The lab was not imported"), Some(&e));
                 d.add_responses(&[("ok", "OK")]);
+                d.set_default_response(Some("ok"));
                 let _ = self.ask(d).await;
             }
             None => self.toast("the core is gone"),
@@ -1310,22 +1494,15 @@ impl Ui {
     }
 
     pub async fn save_as(&self, path: &Path) {
-        let r = self
-            .link
-            .request(format!("save-as {}", path.display()))
-            .await;
-        if self.report(&r) {
+        let p = path.to_path_buf();
+        if self.report(&self.project_call(move |s| s.save_as(&p)).await) {
             self.toast("Project saved");
         }
     }
 
     pub async fn copy_to(&self, path: &Path) {
         let p = path.to_path_buf();
-        let r = self
-            .link
-            .with_server(move |s| s.copy_to(&p).to_value())
-            .await;
-        if r.is_some_and(|r| self.report(&r)) {
+        if self.report(&self.project_call(move |s| s.copy_to(&p)).await) {
             self.toast(&format!("Project copied to {}", path.display()));
         }
     }
@@ -1334,18 +1511,27 @@ impl Ui {
         let Some(policy) = self.leave_policy().await else {
             return;
         };
-        let r = self.link.request(format!("close{policy}")).await;
-        self.report(&r);
+        self.report(&self.project_call(move |s| s.close(policy)).await);
     }
 
     /// Leave: the project is closed (saved or not, as the user says; its components are
     /// powered off), what the close did not give back is released, and the application ends.
-    /// `false`: the user cancelled, or the close was refused (the application goes on).
+    /// `false`: the user cancelled, or the close was refused (the application goes on), or the
+    /// question is there already.
     pub async fn quit(&self) -> bool {
+        if self.leaving.replace(true) {
+            return false;
+        }
+        let left = self.close_and_quit().await;
+        self.leaving.set(left);
+        left
+    }
+
+    async fn close_and_quit(&self) -> bool {
         let Some(policy) = self.leave_policy().await else {
             return false;
         };
-        if policy == " --no-save" {
+        if policy == Some(false) {
             // nothing will be kept: no wait for a clean shutdown
             let _ = self.link.request("poweroff-all").await;
         }

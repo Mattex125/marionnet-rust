@@ -16,13 +16,16 @@ usage() {
 HOST=$1
 PORT=${2:-23}
 TIMEOUT=${3:-30}
-type -t telnet >/dev/null || { echo "marionnet_telnet.sh: telnet is not installed" >&2; exit 127; }
+leave() {  # leave STATUS WORDS: the terminal stays open until they are read
+  echo "marionnet_telnet.sh: ${*:2}" >&2
+  read -r -p "Press Enter to close." _
+  exit "$1"
+}
+type -t telnet >/dev/null || leave 127 "telnet is not installed: marionnet doctor says how"
 deadline=$((SECONDS + TIMEOUT))
 until (exec 3<>"/dev/tcp/$HOST/$PORT") 2>/dev/null; do
   if (( SECONDS >= deadline )); then
-    echo "marionnet_telnet.sh: $HOST:$PORT did not answer within ${TIMEOUT}s" >&2
-    read -r -p "Press Enter to close." _
-    exit 1
+    leave 1 "$HOST:$PORT did not answer within ${TIMEOUT}s"
   fi
   sleep 1
 done

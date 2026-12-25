@@ -24,7 +24,7 @@ case $image in
       set -e
       sed -i "/^#\[multilib\]/,/^#Include/ s/^#//" /etc/pacman.conf
       pacman -Syu --noconfirm --needed base-devel rust gtk4 libadwaita gtksourceview5 \
-        xorg-server-xvfb xorg-xauth python procps-ng >/dev/null
+        xorg-server-xvfb xorg-xauth xorg-xwininfo python procps-ng >/dev/null
       pacman -S --noconfirm shadow >/dev/null
       useradd -m builder
       mkdir /build && cp /src/packaging/arch/marionnet-rs/* /dist/marionnet-rs-$VERSION.tar.gz /build/
@@ -37,7 +37,8 @@ case $image in
     install='
       set -e
       sed -i "/^#\[multilib\]/,/^#Include/ s/^#//" /etc/pacman.conf
-      pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb xorg-xauth python procps-ng >/dev/null
+      pacman -Syu --noconfirm --needed base-devel xorg-server-xvfb xorg-xauth xorg-xwininfo \
+        python procps-ng >/dev/null
       pacman -S --noconfirm shadow >/dev/null
       useradd -m builder
       mkdir /build && cp /src/packaging/arch/marionnet-rs-bin/* /dist/marionnet-rs-$VERSION-$(uname -m)-linux.tar.gz /build/
@@ -54,7 +55,7 @@ case $image in
       export DEBIAN_FRONTEND=noninteractive
       echo "Acquire::Retries \"5\";" > /etc/apt/apt.conf.d/80retries # a download that fails is no news
       apt-get update -q >/dev/null
-      apt-get install -y -q /dist/marionnet-rs_${VERSION}_$(dpkg --print-architecture).deb xvfb xauth python3 procps >/dev/null' ;;
+      apt-get install -y -q /dist/marionnet-rs_${VERSION}_$(dpkg --print-architecture).deb xvfb xauth x11-utils python3 procps >/dev/null' ;;
 esac
 # MRN_CONTAINER_PRELUDE: shell run first in the container (e.g. the proxy's certificate)
 # DOCKER_ARGS: extra arguments (a network, a proxy and its certificate on a restricted host)

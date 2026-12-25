@@ -15,7 +15,6 @@
 //!
 //! [`Network::polarity`]: crate::model::Network::polarity
 
-use crate::inventory::TERMINAL_CHOICES;
 use crate::model::{Kind, Polarity, QUAGGA};
 use std::sync::OnceLock;
 
@@ -61,7 +60,6 @@ pub enum ChoiceSource {
     Kernels,
     /// The variants of the chosen distribution (empty = none).
     Variants,
-    Static(&'static [&'static str]),
 }
 
 /// The type of a field, as an editor needs it.
@@ -215,13 +213,8 @@ fn vm_fields(router: bool) -> Vec<FieldSpec> {
             FieldType::Choice(ChoiceSource::Kernels),
             "System",
         ),
-        f(
-            "terminal",
-            "Terminal",
-            "Type of terminal to use to control the system: X HOST (graphical applications on the host X server) or X NEST (an independent graphic server).",
-            FieldType::Choice(ChoiceSource::Static(&TERMINAL_CHOICES)),
-            "System",
-        ),
+        // (`terminal` changes nothing: the original's dialogs hide it, "to be fully implemented
+        // or removed")
     ];
     if router {
         v.push(f(
