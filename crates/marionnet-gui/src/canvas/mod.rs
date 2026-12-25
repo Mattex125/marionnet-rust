@@ -309,6 +309,26 @@ impl Canvas {
         self.area.queue_draw();
     }
 
+    /// Select a component that was just added, and have it in sight. The scene that shows it
+    /// may be here already, or come in a moment ([`Canvas::set_scene`]).
+    pub fn select_added(&self, name: &str) {
+        let drawn = self.model.borrow().node(name).is_some();
+        if !drawn {
+            // (one read before it was added does not unselect it)
+            self.expect_rename(name, name, true);
+        }
+        self.select(&[name]);
+        if drawn {
+            self.show_selection();
+        }
+    }
+
+    /// Is this component, or cable, in the drawing? What was just added is a moment later.
+    pub fn draws(&self, name: &str) -> bool {
+        let m = self.model.borrow();
+        m.shows(name) || m.cables.iter().any(|c| c.name == name)
+    }
+
     /// Move components by a world offset, as a drag would (reported).
     pub fn move_nodes(&self, names: &[&str], dx: f64, dy: f64) {
         let set: BTreeSet<String> = names.iter().map(|s| s.to_string()).collect();

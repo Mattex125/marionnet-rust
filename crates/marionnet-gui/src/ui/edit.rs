@@ -351,9 +351,7 @@ impl Ui {
             .with_server(move |s| add_job(s, &kind, at, places));
         if let Some((r, name)) = job.await {
             if self.report(&r) {
-                // selected before a scene shows it
-                self.canvas.expect_rename(&name, &name, true);
-                self.canvas.select(&[name.as_str()]);
+                self.canvas.select_added(&name);
             }
         }
     }

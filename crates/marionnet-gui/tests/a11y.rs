@@ -129,17 +129,25 @@ async fn the_keyboard_and_the_dialogs(ui: &Rc<Ui>) -> R {
     let split = find(window, &|w| w.is::<adw::OverlaySplitView>());
     let split = split.and_downcast::<adw::OverlaySplitView>();
     let panel = split.and_then(|s| s.sidebar()).ok_or("no panel")?;
-    let mut stops = BTreeSet::new();
-    for _ in 0..100 {
-        ui.window.child_focus(gtk::DirectionType::TabForward);
-        let Some(f) = focus() else { continue };
-        if f == panel || f.is_ancestor(&panel) {
-            return Err(format!("Tab went to {f:?}, in the panel that is hidden"));
+    let round = || {
+        let mut stops = BTreeSet::new();
+        for _ in 0..100 {
+            ui.window.child_focus(gtk::DirectionType::TabForward);
+            let Some(f) = focus() else { continue };
+            if f == panel || f.is_ancestor(&panel) {
+                return Err(format!("Tab went to {f:?}, in the panel that is hidden"));
+            }
+            stops.insert(f.as_ptr() as usize);
         }
-        stops.insert(f.as_ptr() as usize);
-    }
-    if stops.len() < 10 {
-        return Err(format!("Tab stops at {} places only", stops.len()));
+        Ok(stops.len())
+    };
+    // (the buttons of a project that was just made are off for a moment)
+    let t0 = Instant::now();
+    while round()? < 10 {
+        if t0.elapsed() > Duration::from_secs(10) {
+            return Err(format!("Tab stops at {} places only", round()?));
+        }
+        glib::timeout_future(Duration::from_millis(50)).await;
     }
 
     let act =
