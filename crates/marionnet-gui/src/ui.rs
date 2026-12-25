@@ -1416,7 +1416,7 @@ impl Ui {
         r.unwrap_or_else(gone)
     }
 
-    /// File → Import Kathará Lab: the lab (a folder or a .zip), the project to make of it, then
+    /// Project → Import Kathará Lab: the lab (a folder or a .zip), the project to make of it, then
     /// the import report before the project is shown.
     pub async fn import_kathara(&self) {
         let d = adw::AlertDialog::new(

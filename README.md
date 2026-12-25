@@ -403,8 +403,8 @@ keyboard shortcuts, scripting the lab through its control socket.
 ## Kathará labs
 
 A [Kathará](https://www.kathara.org) lab (a folder with a `lab.conf`, its devices' folders and
-`.startup` scripts) becomes an ordinary Marionnet project. In the window: **File → Import
-Kathará Lab…**, then the folder or the `.zip`, then where to save the project. In a terminal:
+`.startup` scripts) becomes an ordinary Marionnet project. In the window: **Project →
+Import Kathará Lab…**, then the folder or the `.zip`, then where to save the project. In a terminal:
 
 ```bash
 marionnet import-kathara kathara-lab_ospf.zip -o ospf.mar
