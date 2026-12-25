@@ -573,8 +573,7 @@ fn spawn_node_processes(st: &mut State, name: &str) {
     let switch_like = matches!(n.kind, Kind::Switch | Kind::WorldGateway);
     let prefix = format!("{}-{name}-socket-", if hub { "hub" } else { "switch" });
     let socket = sim::reserve_socket_name(&dir, &prefix, &mut st.net.rng);
-    let mgmt = switch_like
-        .then(|| sim::reserve_socket_name(&dir, &format!("{prefix}mgmt-"), &mut st.net.rng));
+    let mgmt = switch_like.then(|| sim::reserve_management_name(&dir, &prefix, &mut st.net.rng));
     let fstp = (n.kind == Kind::Switch).then_some(n.activate_fstp);
     let hn = hublet_sockets.len();
     let args = sim::vde_switch_args(hub, hn, fstp, &socket, mgmt.as_deref());

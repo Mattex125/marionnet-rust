@@ -2031,8 +2031,8 @@ pub fn host_kernel_breaks_old_uml_stubs() -> bool {
 }
 
 /// The longest folder in which a project can be unpacked, in bytes: the address of a Unix socket
-/// has 107, and VDE adds `marionnet-123456789.dir/`, `hublet-12-socket-123456789` and
-/// `/012.345` to it.
+/// has 107, and to it are added `marionnet-123456789.dir/`, `hublet-12-socket-123456789` (cut
+/// when that is not enough: `sim::reserve_socket_name`) and what VDE adds, as `/012.345`.
 const LONGEST_TEMPORARY_DIRECTORY: usize = 48;
 
 /// Why a project cannot be unpacked in this folder, when it cannot.
