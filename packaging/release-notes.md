@@ -103,18 +103,19 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
   column one word wide.
 - *Images.* Where an old Marionnet was installed, a new machine gets the newest kernel it can run
   on, no longer an old one that does not boot; and the kernels, images and variants you keep in
-  `~/.marionnet` are seen. `marionnet images` waited for ever for a site that does not answer: now
-  it gives up, and says so.
+  `~/.marionnet` are seen. Their folder can have any name: with a space in it (or an `à`) no
+  machine started. `marionnet images` waited for ever for a site that does not answer: now it
+  gives up, and says so.
 - Started by root, Marionnet says that it should not be, as the original does.
 
 **An independent test** went through the whole program before this release. What it found, some
 fifty defects, most of them in 0.2.0 too, is corrected. Among them: two Marionnets open at once
-stopped each other's machines; a full temporary folder, or one with a long path, blocked
-everything; an image whose download was interrupted was taken for good; a name typed without
-`.mar` replaced a project without asking; two cables between the same components were drawn as one;
-a renamed cable lost its defects; the lock of an exam could be lifted by who sits it, and closing
-the window threw their work away (an exam is now always saved, without asking); a Kathará lab
-written on Windows, or with links among its files, did not start as in Kathará.
+stopped each other's machines; a full temporary folder, or one with a long path or a space in it,
+blocked everything; an image whose download was interrupted was taken for good; a name typed
+without `.mar` replaced a project without asking; two cables between the same components were drawn
+as one; a renamed cable lost its defects; the lock of an exam could be lifted by who sits it, and
+closing the window threw their work away (an exam is now always saved, without asking); a Kathará
+lab written on Windows, or with links among its files, did not start as in Kathará.
 
 **The projects of others.** A `.mar` file made on purpose could lead Marionnet to other files of
 the computer (by a link in it, or by the name of a document): it is not opened now. Nor does

@@ -481,7 +481,7 @@ labs in Kathará and here, and compares every device.
 | Level | Cases | What is compared |
 |---|---|---|
 | L1 | 30 | the project files, in both directions, and every answer of the control socket |
-| L2 | 53 | the programs that run behind a network and how they are called, also when one of them fails |
+| L2 | 54 | the programs that run behind a network and how they are called, also when one of them fails |
 | L3 | 27 | networks of real machines: routing, VLANs, STP, NAT, IPv6, defects, snapshots, exams |
 | K1, K2 | 7 | the reader of Kathará labs and the import, on every official lab and on thousands of generated ones |
 | K3, K4 | 32 | labs started in Kathará and here: addresses, routes, files, daemons, pings |

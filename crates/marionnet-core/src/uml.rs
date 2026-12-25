@@ -439,6 +439,7 @@ impl Uml {
             (None, Some((r, t, e))) => format!("{},{t},{e}", r.display()),
             (None, None) => terminal.map_or("xterm,-T,-e".into(), |t| t.join(",")),
         };
+        let image = path_for_a_kernel(&g);
         let mut args: Vec<String> = g
             .ifaces
             .iter()
@@ -446,11 +447,7 @@ impl Uml {
             .enumerate()
             .map(|(i, (f, h))| format!("eth{i}=daemon,{},unix,{}/ctl", f.mac, h.display()))
             .collect();
-        args.push(format!(
-            "ubda={},{}",
-            g.cow_file.display(),
-            g.filesystem_file.display()
-        ));
+        args.push(format!("ubda={},{}", g.cow_file.display(), image.display()));
         if !g.container {
             args.push(format!("ubdb={}", swap.display()));
         }
@@ -816,6 +813,21 @@ pub(crate) fn reopen(path: &Path) -> bool {
         }
     }
     mine
+}
+
+/// The image of a guest by a path that its kernel takes: its own or, if the images are in a folder
+/// with a space in its name, say, that of a link to it in the working folder.
+fn path_for_a_kernel(g: &Guest) -> PathBuf {
+    let image = &g.filesystem_file;
+    if crate::model::not_for_the_networks(image).is_none() {
+        return image.clone();
+    }
+    let link = g.working_dir.join(format!("{}-image", g.umid));
+    let _ = std::fs::remove_file(&link);
+    match std::os::unix::fs::symlink(image, &link) {
+        Ok(()) => link,
+        Err(_) => image.clone(),
+    }
 }
 
 /// Has this guest a card that its image would leave down, with an IPv6 address and no IPv4 one?

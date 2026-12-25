@@ -2452,19 +2452,37 @@ fn l1_28(ctx: &mut Ctx) -> R {
 
 // L1-29 — the temporary folder of the settings is not there, belongs to somebody else, is a file:
 // the project is unpacked in the next one ($TMPDIR, then /tmp), and works. The port says which
-// folder it did not use and why, once for each, however many settings name it.
+// folder it did not use and why, once for each, however many settings name it. Nor does it use one
+// where no machine could start, for the name that it has (the original does, and none starts).
 fn l1_29(ctx: &mut Ctx) -> R {
     let absent = "there is no such folder";
-    for (chosen, why, both) in [
+    let refused =
+        |c: &str| format!("there is {c} in its path, which the virtual networks do not take");
+    let names = (ctx.env.scratch).join(format!("names-{}", std::process::id()));
+    let mut chosen: Vec<(String, String, bool)> = [
         ("/nowhere/at-all", absent, false),
         ("/usr", "it is not writable", false),
         ("/etc/passwd", absent, false),
         ("/usr", "it is not writable", true),
-    ] {
+    ]
+    .map(|(folder, why, both)| (folder.into(), why.into(), both))
+    .to_vec();
+    if !matches!(ctx.backend, Backend::Oracle) {
+        for (name, what) in [
+            ("New folder", "a space"),
+            ("Universit\u{e0}", "&quot;\u{e0}&quot;"),
+        ] {
+            let folder = names.join(name);
+            std::fs::create_dir_all(&folder)?;
+            sh(&format!("chmod 1777 '{}'", folder.display()))?;
+            chosen.push((folder.display().to_string(), refused(what), false));
+        }
+    }
+    for (chosen, why, both) in chosen {
         let mut o = LaunchOpts::default();
         for var in ["MARIONNET_TMPDIR", "TMPDIR"] {
             if both || var == "MARIONNET_TMPDIR" {
-                o.extra_env.push((var.into(), chosen.into()));
+                o.extra_env.push((var.into(), chosen.clone()));
             }
         }
         let s = ctx.launch(&o)?;
@@ -2494,6 +2512,7 @@ fn l1_29(ctx: &mut Ctx) -> R {
         }
         s.ok("close")?;
     }
+    let _ = std::fs::remove_dir_all(&names);
     Ok(())
 }
 

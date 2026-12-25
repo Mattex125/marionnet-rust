@@ -2645,6 +2645,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(120),
         run: l2_53,
     },
+    Case {
+        id: "L2-54",
+        level: Level::L2,
+        title: "images in a folder whose name a kernel does not take: the machine has its disk",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l2_54,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3830,4 +3838,56 @@ fn l2_53(ctx: &mut Ctx) -> R {
         }
     }
     Ok(std::fs::remove_dir_all(&without)?)
+}
+
+// L2-54 — the images are in a folder with a space in its name, or with a letter that has one in it
+// for a kernel (the `à`), or a comma. A kernel looks for its disk where its name is cut: it is
+// given a link to the image, which stays out of the project, and goes when that is closed.
+fn l2_54(ctx: &mut Ctx) -> R {
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let at = (ctx.env.scratch).join(format!("named-{}", std::process::id()));
+    for name in ["My images", "Universit\u{e0}", "a,b"] {
+        let folder = at.join(name);
+        let image = folder.join("machine-own-1");
+        let variants = folder.join("machine-own-1_variants");
+        std::fs::create_dir_all(&variants)?;
+        std::fs::write(&image, "an image")?;
+        std::fs::write(variants.join("v1"), "a variant")?;
+        sh(&format!("chmod -R a+rX '{}'", at.display()))?;
+        let mut o = l2_opts();
+        let place = folder.display().to_string();
+        o.extra_env
+            .push(("MARIONNET_FILESYSTEMS_PATH".into(), place));
+        let s = ctx.launch(&o)?;
+        let lab = new_project(&s, "named.mar")?;
+        play(&s, "add machine m1 --distrib=own-1\nset m1 variant v1")?;
+        for _ in 0..2 {
+            let t = mark(&s);
+            start(&s, "m1")?;
+            let calls = since(&s, t);
+            let kernels = spy::of_tool(&calls, "uml");
+            ensure!(kernels.len() == 1, "{name}: {} kernels", kernels.len());
+            let mut disk = kernels[0].argv.iter();
+            let disk = disk.find_map(|a| a.strip_prefix("ubda=")).unwrap_or("");
+            let (changes, whole) = disk.split_once(',').unwrap_or_default();
+            ensure!(!disk.contains([' ', '\u{e0}']), "{name}: {disk:?}");
+            ensure!(!whole.contains(','), "{name}: {disk:?}");
+            let read = |file: &str| std::fs::read_to_string(file).unwrap_or_default();
+            ensure!(read(whole) == "an image", "{name}: {disk:?}");
+            ensure!(read(changes) == "a variant", "{name}: {disk:?}");
+            stop(&s, "m1")?;
+        }
+        save(&s)?;
+        let files = read_mar(&lab)?.listing();
+        ensure!(!files.iter().any(|f| f.contains("image")), "{files:?}");
+        s.ok("close")?;
+        let left = sh(&format!("ls -A '{}'", s.dir.join("tmp").display()))?;
+        ensure!(left.trim().is_empty(), "{name}: left {left}");
+        ensure!(image.is_file(), "{name}: the image is gone");
+        let told = s.ok("notifications")?.json["notifications"].clone();
+        ensure!(told == json!([]), "{name}: {told}");
+    }
+    Ok(std::fs::remove_dir_all(&at)?)
 }

@@ -478,7 +478,12 @@ pub fn unixterm_program() -> String {
 
 /// The program of an xterm wrapper around `unixterm` (ledit, rlfe or rlwrap when installed).
 pub fn unixterm_command(mgmt: &Path) -> String {
-    let base = format!("{} {}", unixterm_program(), mgmt.display());
+    // (an xterm gives it to a shell)
+    let mut socket = mgmt.display().to_string();
+    if socket.contains(|c: char| !c.is_alphanumeric() && !"/._-".contains(c)) {
+        socket = crate::uml::quote(&socket);
+    }
+    let base = format!("{} {socket}", unixterm_program());
     let path = std::env::var("PATH").unwrap_or_default();
     for w in ["ledit", "rlfe", "rlwrap"] {
         if path

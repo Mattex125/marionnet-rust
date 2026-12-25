@@ -78,8 +78,10 @@ MARIONNET_TMPDIR=/var/tmp
 ```
 
 It must be a folder on a disk of this computer, not on a USB stick: the networks need files there
-that the format of the sticks does not have. Marionnet says so, and uses another. A project
-itself can be on a stick: opened, saved, started from there.
+that the format of the sticks does not have. And its path must be short and plain, at most 48
+characters with no space, comma or quote among them (nor an `à`, in which the kernel of a machine
+sees a space). When the folder will not do Marionnet says why, and uses another. A project itself
+can be on a stick, in a folder with any name: opened, saved, started from there.
 
 ## Drawing the network
 
