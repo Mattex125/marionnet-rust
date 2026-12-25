@@ -1,15 +1,17 @@
 #!/bin/bash
-# run-in-container.sh IMAGE VERSION — install the package of dist/ in a fresh container of
-# IMAGE (debian:13, ubuntu:24.04, ubuntu:26.04: the .deb with apt; archlinux: the
+# run-in-container.sh IMAGE VERSION [CHECK] — install the package of dist/ in a fresh container
+# of IMAGE (debian:13, ubuntu:24.04, ubuntu:26.04: the .deb with apt; archlinux: the
 # marionnet-rs-bin PKGBUILD made from the tarball with makepkg; archlinux-source: the
-# marionnet-rs PKGBUILD, built from this checkout), then check-installed.sh. For the processor
-# of this computer (x86-64 or ARM; Arch's own image exists for x86-64 only).
+# marionnet-rs PKGBUILD, built from this checkout), then CHECK, a command run in it (this
+# checkout is /src there; default: check-installed.sh). For the processor of this computer
+# (x86-64 or ARM; Arch's own image exists for x86-64 only).
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
-image=${1:?usage: run-in-container.sh IMAGE VERSION}
-version=${2:?usage: run-in-container.sh IMAGE VERSION}
+image=${1:?usage: run-in-container.sh IMAGE VERSION [CHECK]}
+version=${2:?usage: run-in-container.sh IMAGE VERSION [CHECK]}
 version=${version#v}
+check=${3:-/src/packaging/test/check-installed.sh $version}
 here=$(cd "$(dirname "$0")/../.." && pwd)
 # Arch: its image lost the capabilities of newuidmap, which a computer has and Podman needs; the
 # package that brings it (shadow) is installed again
@@ -64,4 +66,4 @@ esac
 # Podman's own storage cannot be on Docker's
 # shellcheck disable=SC2086
 docker run --rm --privileged -v /home ${DOCKER_ARGS:-} -e VERSION="$version" -v "$here/dist:/dist:ro" -v "$here:/src:ro" "$image" \
-  bash -c "${MRN_CONTAINER_PRELUDE:-true} && $install && /src/packaging/test/check-installed.sh $version"
+  bash -c "${MRN_CONTAINER_PRELUDE:-true} && $install && $check"

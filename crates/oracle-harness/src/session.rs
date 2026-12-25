@@ -450,6 +450,15 @@ impl Session {
         Ok(s)
     }
 
+    /// The folder of the port under test, when its gates are beside it: a package installed it.
+    pub fn own_gates(&self) -> Option<PathBuf> {
+        let (Backend::Rust(program) | Backend::Gui(program)) = &self.backend else {
+            return None;
+        };
+        let folder = program.canonicalize().ok()?.parent()?.to_path_buf();
+        folder.join("marionnet-tap.sh").is_file().then_some(folder)
+    }
+
     pub fn ctl(&self, line: &str) -> Result<Reply, String> {
         let line = &self.for_its_guests(line);
         self.client.request(line).map_err(|e| self.whose(e))

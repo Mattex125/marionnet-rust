@@ -150,9 +150,9 @@ Continuous integration (`.github/workflows/`):
 
 - `ci.yml`, every push to `main` and every pull request (by hand on any other branch, Actions →
   ci → Run workflow): formatting, clippy, unit and property tests, L1 on the Rust backend against
-  the goldens (with an image skeleton instead of the images), on x86-64 and on ARM, and the GUI
-  (its tests and L1 on the `gui` backend, under Xvfb; its tests once more in Debian 13, Ubuntu
-  26.04 and Arch, each with the GTK it has: `ci/window-tests.sh`);
+  the goldens (with an image skeleton instead of the images) and the GUI (its tests and L1 on the
+  `gui` backend, under Xvfb), all on x86-64 and on ARM; the GUI's tests once more in Debian 13,
+  Ubuntu 26.04 and Arch, each with the GTK it has (`ci/window-tests.sh`);
 - `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
   own runners:
   - K1 and K2 on every push and pull request (Kathará's lab reader and the import, against
@@ -164,7 +164,9 @@ Continuous integration (`.github/workflows/`):
     GitHub gives at random, and a warning on the whole run says when none of its three tries got
     one: start it again, for `K4` alone); then, with the
     `.deb` installed on ARM (Ubuntu 24.04 and 26.04) and on a PC, L3, C and K3/K4 with
-    containers for guests. They test
+    containers for guests; and L1, L2 and L3 in Debian 13, Ubuntu 26.04 and Arch, on what the
+    package installs there and with the programs of that distribution (`ci/distribution.sh`;
+    `levels: D` for these alone). They test
     against what this project does not control (the original under load, Docker Hub, the
     runners and their caches), so they do not block a push: a red nightly run is looked into
     (GitHub mails it); they do block a release (below). Run them on demand before merging
@@ -193,6 +195,17 @@ and SDN labs, 1 GB more, or C-13 is skipped):
 ```bash
 sudo ci/setup-containers.sh dist/marionnet-rs_*.deb
 sudo env INSTALLED=yes bash ci/suite.sh rust L3,C 1 -- --guests container
+```
+
+In another distribution (`debian:13`, `ubuntu:26.04`, `archlinux:latest`), in a container of it,
+on the package made from the release build:
+
+```bash
+mkdir -p results
+v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+packaging/deb/build-deb.sh $v && packaging/tarball.sh $v
+DOCKER_ARGS="-v $PWD/results:/src/results -v /opt/oracle/images:/opt/oracle/images:ro -v /opt/oracle/src:/opt/oracle/src:ro --shm-size 4g" \
+  packaging/test/run-in-container.sh debian:13 $v "/src/ci/distribution.sh rust L1,L2,L3"
 ```
 
 Three levels: **L1** (`.mar` format and control-channel contract, no process), **L2**

@@ -24,6 +24,11 @@ its code (`WAIVABLE`, in `crates/oracle-harness/src/contract.rs`): what the rout
 Kathará lab decide, an interface that has only an IPv6 address, and what stays of the machines
 of a Marionnet that was killed ([below](#divergences-declared-so-far)).
 
+These cases, and those of the next section, are played on Ubuntu 24.04, beside the original; and
+once more in Debian 13, Ubuntu 26.04 and Arch, against the same expected results, on the port that
+the package installs there and with the programs that each has: its VDE, its Graphviz, its `sudo`,
+its GTK.
+
 ## Outside the contract: free, when declared
 
 The rest of the suite (L2 apart from the cases above) observes how the work is done rather than
@@ -42,9 +47,9 @@ corner case of the original is reproduced. There the port may improve on the ori
   takes, or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has
   given it a network that is none, refuses every right one; a cable that loses its defects when it
   is renamed; a guest whose clock stays at UTC where the computer has its time zone in
-  `/etc/localtime` only, as on the newest distributions; a machine that ends as soon as it starts where the folder of its memory (`/dev/shm`)
-  is mounted `noexec`; a project whose file could not be read, which still takes components, that
-  can then be neither started nor saved;
+  `/etc/localtime` only, as on the newest distributions; a machine that ends as soon as it starts
+  where the folder of its memory (`/dev/shm`) is mounted `noexec`; a project whose file could not
+  be read, which still takes components, that can then be neither started nor saved;
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
   was. What is not a file (a pipe, a device) is neither opened nor written. A project called

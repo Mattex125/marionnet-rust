@@ -890,10 +890,11 @@ fn l2_16(ctx: &mut Ctx) -> R {
     let mut tools: Vec<String> = calls.iter().map(|c| c.tool.clone()).collect();
     tools.dedup();
     let summary = trace_since(&s, 0, &["dot"]);
+    let mut n = normalizer(&s);
     let probes: Vec<Value> = calls
         .iter()
         .filter(|c| c.tool == "sudo" || c.tool == "which")
-        .map(|c| json!([c.tool, c.argv]))
+        .map(|c| n.json(&json!([c.tool, c.argv])))
         .collect();
     ensure!(
         probes
@@ -1148,7 +1149,7 @@ fn scrub_switch_info(v: &Value) -> Value {
         Value::Array(a) => Value::Array(a.iter().map(scrub_switch_info).collect()),
         Value::String(t) => {
             // the raw lines of the tables repeat the volatile numbers
-            let t = regex::Regex::new(r"pid=[0-9]+")
+            let t = regex::Regex::new(r"(?i)pid=[0-9]+")
                 .unwrap()
                 .replace_all(t, "pid=<pid>");
             let t = regex::Regex::new(r"\bage [0-9]+")
