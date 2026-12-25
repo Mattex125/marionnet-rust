@@ -8,7 +8,8 @@
 //! oracle's own start-up probe, `sudo -n marionnet-tap.sh probe`, which never asks for a
 //! password.
 
-use crate::inventory::{Installations, Inventory};
+use crate::inventory::{cannot_run, CannotRun, Installations, Inventory};
+use crate::uml::quote;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -348,13 +349,19 @@ fn has_amx() -> bool {
 
 /// Why the UML kernel `file` cannot run a guest on this computer.
 pub fn kernel_trouble(file: &Path) -> Option<String> {
+    let doctor = format!("{} doctor says", command_name());
+    if let Some(why) = cannot_run(file) {
+        let file = file.display();
+        return Some(format!(
+            "the system cannot run {file}: {why}; {doctor} what to do"
+        ));
+    }
     let mut head = [0; 5];
     std::fs::File::open(file).ok()?.read_exact(&mut head).ok()?;
     (head == *b"\x7fELF\x02" && has_amx()).then(|| {
         format!(
             "the 64-bit User-Mode Linux kernel does not run on the processor of this computer, a \
-             recent Xeon (AMX); {} doctor says which machines do",
-            command_name()
+             recent Xeon (AMX); {doctor} which machines do"
         )
     })
 }
@@ -388,21 +395,65 @@ fn check_arch(containers: bool) -> Check {
     }
 }
 
-/// The kernels and the disk images of `inv` that are cut short, with what there is of each.
-fn cut_short_images(inv: &Inventory) -> Vec<(PathBuf, String)> {
+/// The kernels of `inv`, and `more` of each kind of guests: files, each once.
+fn files_of(inv: &Inventory, more: impl Fn(&Installations) -> Vec<PathBuf>) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = [&inv.machine, &inv.router]
         .into_iter()
         .flat_map(|i| {
             let kernels = i.kernels.iter().map(|k| i.kernel_realpath(k));
-            let images = i.filesystems.iter().filter(|f| !i.is_container(&f.epithet));
-            kernels.chain(images.filter_map(|f| f.path.canonicalize().ok()))
+            kernels.chain(more(i)).collect::<Vec<_>>()
         })
         .collect();
     files.sort();
     files.dedup();
     files
+}
+
+/// The kernels and the disk images of `inv` that are cut short, with what there is of each.
+fn cut_short_images(inv: &Inventory) -> Vec<(PathBuf, String)> {
+    let images = |i: &Installations| {
+        let images = i.filesystems.iter().filter(|f| !i.is_container(&f.epithet));
+        images.filter_map(|f| f.path.canonicalize().ok()).collect()
+    };
+    files_of(inv, images)
         .into_iter()
         .filter_map(|f| crate::inventory::cut_short(&f).map(|left| (f, left)))
+        .collect()
+}
+
+/// The kernels of `inv` that the system cannot run: copied by hand without their permissions,
+/// or to a folder where nothing runs. (The 32-bit C library has a line of its own.)
+fn check_kernels(inv: &Inventory) -> Vec<Check> {
+    use std::os::unix::fs::MetadataExt;
+    let bad = |file: PathBuf| {
+        let why = cannot_run(&file)?;
+        let fix = match &why {
+            CannotRun::Loader(_, "32-bit") => return None,
+            CannotRun::Loader(..) => None,
+            CannotRun::Mode => {
+                let mine = file
+                    .metadata()
+                    .is_ok_and(|m| m.uid() == unsafe { libc::geteuid() });
+                let sudo = if mine { "" } else { "sudo " };
+                Some(format!(
+                    "{sudo}chmod a+rx {}",
+                    quote(&file.display().to_string())
+                ))
+            }
+            CannotRun::Noexec => {
+                let place = file.parent().and_then(Path::parent).unwrap_or(&file);
+                Some(format!(
+                    "move {} to /usr/local/share (with sudo), or mount its disk without noexec",
+                    place.display()
+                ))
+            }
+        };
+        let what = format!("{}: the system cannot run it: {why}", file.display());
+        Some(Check::bad(Level::Fail, "Guest images", what, fix))
+    };
+    files_of(inv, |_| vec![])
+        .into_iter()
+        .filter_map(bad)
         .collect()
 }
 
@@ -513,6 +564,7 @@ fn check_images(f: Family, inv: &Inventory) -> Vec<Check> {
             ),
         ));
     }
+    out.extend(check_kernels(inv));
     let cut = cut_short_images(inv);
     out.extend(cut.into_iter().map(|(file, left)| {
         let what = format!(
@@ -1078,7 +1130,8 @@ mod tests {
     fn a_64_bit_kernel_is_told_from_the_others() {
         let mine = std::env::current_exe().unwrap();
         assert_eq!(kernel_trouble(&mine).is_some(), has_amx());
-        assert_eq!(kernel_trouble(Path::new("/etc/passwd")), None);
+        let passwd = kernel_trouble(Path::new("/etc/passwd"));
+        assert!(passwd.is_some_and(|why| why.contains("it is not executable")));
         assert_eq!(kernel_trouble(Path::new("/nowhere")), None);
     }
 
@@ -1092,6 +1145,8 @@ mod tests {
             std::fs::write(p, text).unwrap();
         };
         put(kernels.join("linux-9"), "");
+        let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(kernels.join("linux-9"), executable).unwrap();
         put(images.join("machine-old"), "");
         put(
             images.join("machine-old.conf"),

@@ -70,7 +70,10 @@ corner case of the original is reproduced. There the port may improve on the ori
   the project then would lose them for good. A project whose tables cannot be read opens without
   them in both: the port says which, and does not save over the file by itself, as *Start All*
   does. A machine whose saved disk cannot be copied whole, for want of space, starts in the
-  original on what there is of it, with a warning; here it does not start, and says why. A NAT
+  original on what there is of it, with a warning; here it does not start, and says why. When the
+  kernel of a machine ends at once, the original says that it "died unexpectedly", and so does the
+  port, with the reason where it is in the computer: a processor that it does not run on, a C
+  library that is not installed, a file that is not executable or was downloaded by halves. A NAT
   bridge asked for IPv6 on a computer that has none starts with IPv4 only in both, and the port
   says that too. An IPv6 address that the tables take and a guest does not (`2001:db8:1:10/64`,
   a `::` forgotten) leaves its card without one in both: the port says it, on the card and when

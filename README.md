@@ -461,6 +461,9 @@ fixes it on your distribution. The same report is in the window: main menu, **Sy
 - **Machines do not start, routers do**: on a recent Xeon (with AMX) only the 32-bit kernel
   runs guests; `marionnet images fetch --all` adds the Debian wheezy image, which uses it, and
   `marionnet images fetch --containers` the machines that are containers, which run there too.
+- **Routers do not start, machines do**: the routers' kernel is a 32-bit program, and needs the
+  32-bit C library: `lib32-glibc` on Arch Linux (its `[multilib]` repository, which is off until
+  you enable it), `libc6-i386` on Debian and Ubuntu.
 - **No console window on Wayland** (Hyprland, Omarchy, GNOME...): the consoles are xterms,
   which need XWayland.
 - **Another Marionnet starts instead of this one**: another `marionnet` (an original in

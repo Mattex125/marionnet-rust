@@ -2612,6 +2612,14 @@ pub static CASES: &[Case] = &[
         timeout: Duration::from_secs(240),
         run: l2_49,
     },
+    Case {
+        id: "L2-50",
+        level: Level::L2,
+        title: "a kernel that the system cannot run: the machine is stopped, and the reason is said",
+        needs: &[],
+        timeout: Duration::from_secs(120),
+        run: l2_50,
+    },
 ];
 
 // L2-33 — the tables take a "::" forgotten and an address without the length of its network
@@ -3480,5 +3488,78 @@ fn l2_49(ctx: &mut Ctx) -> R {
     ensure!(back && asked()[8..] == ["up", "down"], "{:?}", asked());
     let left = s.ok("ls")?;
     ensure!(left.json["count"] == 0, "{}", left.raw);
+    Ok(())
+}
+
+// L2-50 — a kernel copied by hand without its permissions, or whose C library is not installed
+// (the 32-bit one of the routers' kernel, optional on Arch), ends before it begins: the notice
+// of its end says why, and so does `doctor`.
+fn l2_50(ctx: &mut Ctx) -> R {
+    use std::os::unix::fs::PermissionsExt;
+    if matches!(ctx.backend, Backend::Oracle) {
+        return Ok(());
+    }
+    let s = launch_l2(ctx)?;
+    new_project(&s, "norun.mar")?;
+    play(&s, "add machine m1\nadd router r1")?;
+    let kernels: Vec<PathBuf> = std::fs::read_dir(s.dir.join("kernels"))?
+        .filter_map(|f| Some(f.ok()?.path()))
+        .filter(|f| f.extension().is_none_or(|e| e != "config"))
+        .collect();
+    let whole = std::fs::read(&kernels[0])?;
+    // the same program, which asks for a loader that nobody has
+    let mut orphan = whole.clone();
+    let name = b"/ld-linux";
+    let places = (0..4096).filter(|i| whole[*i..].starts_with(name));
+    let places: Vec<usize> = places.collect();
+    ensure!(places.len() == 1, "the loader is named {places:?}");
+    orphan[places[0]..][..name.len()].copy_from_slice(b"/no-linux");
+    for (what, bytes, mode, words, remedy) in [
+        (
+            "not executable",
+            &whole,
+            0o644,
+            "it is not executable",
+            "chmod a+rx ",
+        ),
+        ("no C library", &orphan, 0o755, "/no-linux", ""),
+    ] {
+        for k in &kernels {
+            std::fs::remove_file(k)?;
+            std::fs::write(k, bytes)?;
+            std::fs::set_permissions(k, std::fs::Permissions::from_mode(mode))?;
+        }
+        for g in ["m1", "r1"] {
+            s.ok("notifications --clear")?;
+            s.ok(&format!("start {g}"))?;
+            let mut told = String::new();
+            wait_until(Duration::from_secs(20), || {
+                if let Ok(r) = s.ctl("notifications") {
+                    let body = r.json["notifications"][0]["body"].as_str();
+                    told = body.unwrap_or_default().to_string();
+                }
+                !told.is_empty()
+            });
+            let why = told.split_once(" The reason: the system cannot run ");
+            ensure!(
+                why.is_some_and(|w| w.1.contains(words)),
+                "{what}, {g}: {told:?}"
+            );
+            wait_state(&s, g, "off", 30)?;
+        }
+        // (`doctor` is of the program with the window)
+        if !matches!(ctx.backend, Backend::Gui(_)) {
+            continue;
+        }
+        let doctor = s.once_more(&["doctor"])?;
+        let said = String::from_utf8_lossy(&doctor.stdout).to_string();
+        for k in &kernels {
+            let line = format!("{}: the system cannot run it: ", k.display());
+            let lines = said.split_once(&line).map_or("", |(_, l)| l);
+            let ok =
+                lines.lines().next().is_some_and(|l| l.contains(words)) && lines.contains(remedy);
+            ensure!(ok, "{what}: {} in {said}", k.display());
+        }
+    }
     Ok(())
 }
