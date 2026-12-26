@@ -328,9 +328,23 @@ struct FieldEditor {
     /// The value the core had when it was last read: with another one here, it is a person who
     /// is writing it.
     read: RefCell<String>,
+    /// The value sent to the core, until it answers.
+    sent: RefCell<Option<String>>,
 }
 
 impl FieldEditor {
+    /// Somebody is writing here: the text is neither what the core has nor what was just sent to
+    /// it.
+    fn being_written(&self) -> bool {
+        let text = match &self.editor {
+            Editor::Entry(r) => r.text(),
+            // (what is typed in it is its value only later)
+            Editor::Spin(r) => r.text(),
+            _ => return false,
+        };
+        text != *self.read.borrow() && self.sent.borrow().as_deref() != Some(text.as_str())
+    }
+
     /// The core has the value `v` now, among these choices.
     fn follow(&self, v: &str, choices: Option<&Vec<String>>) {
         let here = self.editor.value();
@@ -647,6 +661,19 @@ impl Inspector {
         self.describe(group);
     }
 
+    /// A value goes to the core, or the core has answered.
+    fn sends(&self, key: &str, value: &str, on: bool) {
+        let editors = self.editors.borrow();
+        if let Some(e) = editors.iter().find(|e| e.key == key) {
+            let value = Some(value.to_string());
+            if on {
+                *e.sent.borrow_mut() = value;
+            } else if *e.sent.borrow() == value {
+                *e.sent.borrow_mut() = None;
+            }
+        }
+    }
+
     /// An edit went well: the field has this value now.
     fn accepted(&self, key: &str, value: &str) {
         self.errors.borrow_mut().remove(key);
@@ -814,6 +841,13 @@ impl Ui {
         editor.is_some_and(|e| e.editor.row().get_sensitive())
     }
 
+    /// Is somebody writing in the field of the panel that `focus` belongs to? (`None`: to none.)
+    pub(super) fn field_being_written(&self, focus: &gtk::Widget) -> Option<bool> {
+        let editors = self.inspector.editors.borrow();
+        let field = editors.iter().find(|e| focus.is_ancestor(&e.editor.row()));
+        field.map(FieldEditor::being_written)
+    }
+
     pub fn inspector_error(&self, key: &str) -> Option<String> {
         self.inspector.errors.borrow().get(key).cloned()
     }
@@ -973,6 +1007,7 @@ impl Ui {
                 key: f.key.clone(),
                 label: f.label.clone(),
                 read: RefCell::new(editor.value()),
+                sent: RefCell::default(),
                 editor,
                 group,
             });
@@ -993,6 +1028,7 @@ impl Ui {
                 editor: Editor::Switch(sw),
                 group: g,
                 read: RefCell::new(l.value("crossover").to_string()),
+                sent: RefCell::default(),
             });
         }
         fill(&i.properties, &props);
@@ -1060,6 +1096,7 @@ impl Ui {
                         editor: Editor::Entry(r),
                         group: group.clone(),
                         read: RefCell::new(value.clone()),
+                        sent: RefCell::default(),
                     });
                 }
                 content.add(&group.widget);
@@ -1402,6 +1439,7 @@ impl Ui {
             self.show_refusal(&key, e);
             return;
         }
+        self.inspector.sends(&key, &value, true);
         let needs_choice = running
             && (key.starts_with("ifconfig:") || (key.starts_with("defects:") && l.kind != "cable"));
         let restart = if needs_choice {
@@ -1463,10 +1501,17 @@ impl Ui {
             let (n, k, v) = (name.clone(), key.clone(), value.clone());
             self.project_call(move |s| s.set_field(&n, &k, &v)).await
         };
+        // (the panel may show another component by now, or none)
+        let here = self.inspector_ready(&name);
+        if here {
+            self.inspector.sends(&key, &value, false);
+        }
         let ok = reply["ok"] == true;
         let detail = reply["detail"].as_str().unwrap_or("refused").to_string();
         if ok {
-            self.inspector.accepted(&key, &value);
+            if here {
+                self.inspector.accepted(&key, &value);
+            }
             if key == "name" {
                 self.inspector.renamed(&name, &value);
                 if l.kind == "cable" {
@@ -1482,7 +1527,15 @@ impl Ui {
             if key == "name" {
                 self.canvas.expect_rename(&name, &value, false);
             }
-            self.show_refusal(&key, detail);
+            // (whoever has gone on, to add another component with a key perhaps, does not see it
+            // on its field)
+            let in_panel = |w: gtk::Widget| w.is_ancestor(&self.inspector.root);
+            if !here || !GtkWindowExt::focus(&self.window).is_some_and(in_panel) {
+                self.toast(&format!("{name}: {detail}"));
+            }
+            if here {
+                self.show_refusal(&key, detail);
+            }
         }
     }
 

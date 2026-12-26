@@ -644,11 +644,7 @@ impl Ui {
         d.set_default_response(Some("export"));
         d.set_close_response("cancel");
         d.set_focus(Some(&entry));
-        let preset = self.answer.borrow().clone();
-        let answer = match preset {
-            Some(a) => a,
-            None => d.choose_future(Some(&self.window)).await.to_string(),
-        };
+        let answer = self.ask(d).await;
         let name = entry.text().trim().to_string();
         (answer == "export" && !name.is_empty()).then_some(name)
     }

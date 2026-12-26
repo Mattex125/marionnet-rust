@@ -112,7 +112,10 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
 - *The window.* It could die, on a busy computer, just after a menu closed under the pointer (a
   fault of GTK before 4.18), and, on the newest distributions, as it ended because a script had
   told it to. On a Wayland desktop without GNOME's settings (Hyprland, Sway) some texts were a
-  column one word wide.
+  column one word wide. A key held down did its thing again and again: `Enter` on a running switch
+  opened ten terminals, and the key that closes the project asked twenty times whether to save,
+  each question on top of the others. Now it does it once. And once the menu of a component had
+  closed, `Delete` and the arrows did nothing: the keyboard was no longer on the drawing.
 - *Images.* Where an old Marionnet was installed, a new machine gets the newest kernel it can run
   on, no longer an old one that does not boot; and the kernels, images and variants you keep in
   `~/.marionnet` are seen. Their folder can have any name: with a space in it (or an `à`) no

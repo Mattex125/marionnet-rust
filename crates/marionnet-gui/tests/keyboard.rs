@@ -1,6 +1,7 @@
 // The keys that build the network, pressed on a real keyboard: each adds what it says in the
 // Topology view, and none does anything in another view, in a field, a dialog or a menu, or
-// while something is being dragged; the cables, with the keyboard and a real pointer.
+// while something is being dragged; the cables, with the keyboard and a real pointer; what a key
+// that is held does once, like any other.
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -16,8 +17,9 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use marionnet_core::control::Server;
 use marionnet_core::inventory::Inventory;
+use marionnet_core::model::DevState;
 use marionnet_core::project::State;
-use marionnet_gui::app::TOPOLOGY_SHORTCUTS;
+use marionnet_gui::app::{SHORTCUTS, TOPOLOGY_SHORTCUTS};
 use marionnet_gui::canvas::Tool;
 use marionnet_gui::link::CoreLink;
 use marionnet_gui::ui::Ui;
@@ -67,22 +69,11 @@ const THE_WINDOW: &str = "search --sync --onlyvisible --name Marionnet";
 /// Who sits at the keyboard.
 struct Person {
     ui: Rc<Ui>,
-    /// The presses the window has heard of, with their repetitions.
-    presses: Rc<Cell<u32>>,
 }
 
 impl Person {
     async fn sit(ui: Rc<Ui>) -> R<Person> {
-        let presses = Rc::new(Cell::new(0));
-        let ears = gtk::EventControllerKey::new();
-        ears.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let p = presses.clone();
-        ears.connect_key_pressed(move |_, _, _, _| {
-            p.set(p.get() + 1);
-            glib::Propagation::Proceed
-        });
-        ui.window.add_controller(ears);
-        let me = Person { ui, presses };
+        let me = Person { ui };
         until("the window", || me.ui.window.is_mapped()).await?;
         me.does(&format!("{THE_WINDOW} windowfocus")).await?;
         let active = || me.ui.window.is_active();
@@ -119,6 +110,23 @@ impl Person {
     /// Press these keys, one after the other, without a pause.
     async fn keys(&self, keys: &str) -> R {
         self.does(&format!("key --delay 0 {keys}")).await
+    }
+
+    /// Hold a key, with those that go with it, until it is so: the display repeats it.
+    async fn holds(&self, keys: &str, what: &str, so: impl Fn() -> bool) -> R {
+        let all: Vec<&str> = keys.split('+').collect();
+        self.does(&format!("keydown {}", all.join(" keydown ")))
+            .await?;
+        let r = until(what, so).await;
+        self.does(&format!("keyup {}", all.join(" keyup "))).await?;
+        r
+    }
+
+    /// Hold it for so long that it is repeated ten times and more.
+    async fn holds_on(&self, keys: &str) -> R {
+        let t0 = Instant::now();
+        let long = move || t0.elapsed() > Duration::from_millis(1200);
+        self.holds(keys, "a while", long).await
     }
 
     /// The same key, but so soon that the window has not even drawn a frame.
@@ -183,36 +191,111 @@ impl Person {
         Ok(())
     }
 
-    /// Where a component is, in the window.
-    fn place_of(&self, name: &str) -> R<(i32, i32)> {
-        let (m, window) = (self.ui.canvas.model(), &self.ui.window);
-        let n = m.node(name).ok_or_else(|| format!("no {name}"))?;
-        let at = m.to_screen(n.pos);
+    /// A menu is open.
+    fn menu(&self) -> bool {
+        let all = all_under(self.ui.window.upcast_ref());
+        let open = |w: &gtk::Widget| w.is::<gtk::Popover>() && w.is_mapped();
+        all.iter().any(open)
+    }
+
+    /// Open the menu of what is selected, with the keyboard on one of its entries.
+    async fn points_at(&self, name: &str) -> R {
+        self.keys("Menu").await?;
+        until("a menu", || self.menu()).await?;
+        let all = all_under(self.ui.window.upcast_ref()).into_iter();
+        let mut labels = all.filter_map(|w| w.downcast::<gtk::Label>().ok());
+        let entry = labels.find(|l| l.is_mapped() && l.text() == name);
+        let entry = entry.and_then(|l| l.parent()).ok_or("no entry")?;
+        check("the entry does not take the keyboard", entry.grab_focus())
+    }
+
+    /// So many dialogs are open, and the last has the keyboard.
+    async fn sees(&self, dialogs: u32, what: &str) -> R {
+        let w = &self.ui.window;
+        let open = || w.dialogs().n_items();
+        let ready = || {
+            let focus = GtkWindowExt::focus(w);
+            let here = |d: adw::Dialog| focus.is_some_and(|f| f.is_ancestor(&d));
+            open() == dialogs && w.visible_dialog().is_none_or(here)
+        };
+        let waited = until(what, ready).await;
+        waited.map_err(|e| format!("{e} (dialogs: {})", open()))?;
+        // (libadwaita closes no dialog before its first frame)
+        let frames = Rc::new(Cell::new(0));
+        let f = frames.clone();
+        w.add_tick_callback(move |_, _| {
+            f.set(f.get() + 1);
+            glib::ControlFlow::from(f.get() < 2)
+        });
+        until("two frames", || frames.get() == 2).await
+    }
+
+    /// Where a point of a widget is, in the window.
+    fn in_window(&self, w: &impl IsA<gtk::Widget>, at: (f64, f64)) -> R<(i32, i32)> {
+        let window = &self.ui.window;
         let at = gtk::graphene::Point::new(at.0 as f32, at.1 as f32);
-        let at = self.ui.canvas.area.compute_point(window, &at);
-        let (at, off) = (at.ok_or("no drawing")?, window.surface_transform());
+        let at = w.as_ref().compute_point(window, &at).ok_or("not there")?;
+        let off = window.surface_transform();
         let (x, y) = (f64::from(at.x()) + off.0, f64::from(at.y()) + off.1);
         Ok((x.round() as i32, y.round() as i32))
     }
 
-    async fn points_to(&self, name: &str) -> R {
+    /// Where a component is.
+    fn place_of(&self, name: &str) -> R<(i32, i32)> {
+        let m = self.ui.canvas.model();
+        let n = m.node(name).ok_or_else(|| format!("no {name}"))?;
+        self.in_window(&self.ui.canvas.area, m.to_screen(n.pos))
+    }
+
+    /// The pointer goes to something, which may be on its way itself.
+    async fn goes_to(&self, place: impl Fn() -> R<(i32, i32)>) -> R {
         // (what was clicked opens its panel a moment later, and the view goes aside)
         self.ui.canvas.let_go().await;
         for _ in 0..50 {
-            let (x, y) = self.place_of(name)?;
+            let (x, y) = place()?;
             let at = format!("mousemove --window %1 {x} {y}");
             self.does(&format!("{THE_WINDOW} {at}")).await?;
             glib::timeout_future(Duration::from_millis(150)).await;
-            if self.place_of(name)? == (x, y) {
+            if place()? == (x, y) {
                 return Ok(());
             }
         }
-        Err(format!("{name} does not stay still"))
+        Err("it does not stay still".into())
+    }
+
+    async fn points_to(&self, name: &str) -> R {
+        let went = self.goes_to(|| self.place_of(name)).await;
+        went.map_err(|e| format!("{name}: {e}"))
     }
 
     async fn clicks(&self, name: &str) -> R {
         self.points_to(name).await?;
         self.does("click 1").await
+    }
+
+    async fn clicks_on(&self, w: &gtk::Widget) -> R {
+        let middle = || (f64::from(w.width()) / 2.0, f64::from(w.height()) / 2.0);
+        self.goes_to(|| self.in_window(w, middle())).await?;
+        self.does("click 1").await
+    }
+
+    /// The panel of a component, and the field with this title.
+    async fn field(&self, name: &str, title: &str) -> R<adw::PreferencesRow> {
+        self.ui.canvas.select(&[name]);
+        let row = || {
+            let all = all_under(self.ui.window.upcast_ref()).into_iter();
+            let mut rows = all.filter_map(|w| w.downcast::<adw::PreferencesRow>().ok());
+            let row = rows.find(|r| r.is_mapped() && r.title() == title);
+            row.filter(|_| self.ui.inspector_ready(name))
+        };
+        until(&format!("the {title} of {name}"), || row().is_some()).await?;
+        row().ok_or_else(|| format!("no {title}"))
+    }
+
+    /// What the core has in a field of a component.
+    async fn has(&self, name: &str, key: &str) -> String {
+        let r = self.ui.link.request(format!("get {name}")).await;
+        r["fields"][key].as_str().unwrap_or_default().to_string()
     }
 
     /// A new project, empty.
@@ -266,9 +349,11 @@ impl Person {
     }
 }
 
-/// `<Ctrl><Shift>a`, as `xdotool` writes it.
+/// `<Ctrl><Shift>a`, as `xdotool` writes it. (With the newer keyboards it adds an Alt to the
+/// keys of functions, called by their name: this is the number of F5.)
 fn spoken(key: &str) -> String {
-    key.replace("<Ctrl>", "ctrl+").replace("<Shift>", "shift+")
+    let key = key.replace("<Ctrl>", "ctrl+").replace("<Alt>", "alt+");
+    key.replace("<Shift>", "shift+").replace("F5", "71")
 }
 
 /// No two components on each other.
@@ -324,11 +409,9 @@ async fn components(p: &Person, dir: &Path) -> R {
     all_apart(ui)?;
 
     // held: the display repeats it
-    let before = (p.network().await.0.len(), p.presses.get());
-    p.does("keydown ctrl keydown h").await?;
-    until("a key that repeats", || p.presses.get() > before.1 + 8).await?;
-    p.does("keyup h keyup ctrl").await?;
-    let more = p.network().await.0.len() - before.0;
+    let before = p.network().await.0.len();
+    p.holds_on("ctrl+h").await?;
+    let more = p.network().await.0.len() - before;
     check(&format!("a key held adds {more}"), more == 1)?;
     let again = p.adds("ctrl+h").await?.0;
     check(
@@ -426,35 +509,13 @@ async fn elsewhere(p: &Person, dir: &Path) -> R {
         until(&format!("no {what}"), closed).await?;
     }
 
-    // a field of the panel, while it is being written
-    until("the panel", || {
-        all_under(ui.window.upcast_ref())
-            .iter()
-            .any(|w| w.is::<adw::EntryRow>() && w.is_mapped())
-    })
-    .await?;
-    let row = all_under(ui.window.upcast_ref()).into_iter();
-    let row = row.filter_map(|w| w.downcast::<adw::EntryRow>().ok());
-    let row = row
-        .into_iter()
-        .find(|w| w.is_mapped() && w.text() == one[0]);
-    row.ok_or("no field")?.grab_focus();
-    p.copies(&one[0]).await?;
-    p.nothing("in a field").await?;
-    ui.canvas.area.grab_focus();
-
     // a menu keeps its keys (F10 opens it too, but some xdotools add an Alt to it)
     p.button("Main menu")?.grab_focus();
     p.keys("space").await?;
-    let menu = || {
-        all_under(ui.window.upcast_ref())
-            .iter()
-            .any(|w| w.is::<gtk::Popover>() && w.is_mapped())
-    };
-    until("the main menu", menu).await?;
+    until("the main menu", || p.menu()).await?;
     p.nothing("with a menu open").await?;
     p.keys("Escape").await?;
-    until("no menu", || !menu()).await?;
+    until("no menu", || !p.menu()).await?;
 
     // while a component is being dragged
     p.points_to(&one[0]).await?;
@@ -464,6 +525,98 @@ async fn elsewhere(p: &Person, dir: &Path) -> R {
     r?;
     let then = p.adds("ctrl+w").await?.0;
     check("let go, the keys do nothing", then.len() == 1)
+}
+
+/// The fields of the panel: the keys are the text's while something is being written, and
+/// Ctrl+C when a part of it is selected; then, that the keyboard is still there is no matter.
+async fn fields(p: &Person, dir: &Path) -> R {
+    let ui = &p.ui;
+    p.begins(&dir.join("fields.mar")).await?;
+    p.asks("add hub H1").await?;
+    let one = async |keys: &str, place: &str| -> R<String> {
+        let (new, cables) = p.adds(keys).await?;
+        let what = format!("{place}, {keys} adds {new:?} {cables:?}");
+        check(&what, new.len() == 1 && cables.is_empty())?;
+        Ok(new[0].clone())
+    };
+
+    // a text that is only read
+    p.asks("add machine m0").await?;
+    p.field("m0", "Name").await?;
+    let shown = || all_under(ui.window.upcast_ref()).into_iter();
+    let page = |w: &gtk::Widget| {
+        let label = w.downcast_ref::<gtk::Label>();
+        w.is_mapped() && label.is_some_and(|l| l.text() == "Journals")
+    };
+    let page = shown().find(page).ok_or("no journals")?;
+    p.clicks_on(&page).await?;
+    let journal = || shown().find(|w| w.is::<gtk::TextView>() && w.is_mapped());
+    until("a journal", || journal().is_some()).await?;
+    p.clicks_on(&journal().ok_or("no journal")?).await?;
+    let read = GtkWindowExt::focus(&ui.window) == journal();
+    check("the journal has not the keyboard", read)?;
+    one("ctrl+g", "in a journal").await?;
+
+    // the buttons of a number
+    let ports = p.field("H1", "Ports").await?;
+    let more = all_under(ports.upcast_ref()).into_iter();
+    let more = more.into_iter().find(|w| w.has_css_class("up"));
+    p.clicks_on(&more.ok_or("no +")?).await?;
+    one("ctrl+h", "after the + of the ports").await?;
+    let now = p.has("H1", "port_no").await;
+    check(&format!("after the +, {now} ports"), now == "6")?;
+
+    // a field with nothing written in it yet; and one with a text selected
+    let name = p.field("H1", "Name").await?;
+    p.clicks_on(name.upcast_ref()).await?;
+    one("ctrl+w", "in a field").await?;
+    p.field("H1", "Name").await?.grab_focus();
+    p.copies("H1").await?;
+    check("Ctrl+C is a cable too", ui.canvas.tool() == Tool::Off)?;
+    one("ctrl+u", "with a text selected").await?;
+
+    // what is being written, and the button that gives it
+    ui.link.request("set H1 label first").await;
+    let label = p.field("H1", "Label").await?;
+    p.clicks_on(label.upcast_ref()).await?;
+    p.does("type --delay 0 more").await?;
+    p.nothing("in a field that is being written").await?;
+    p.does("type --delay 0 second").await?;
+    p.keys("Tab").await?;
+    let at = GtkWindowExt::focus(&ui.window);
+    let at = at.is_some_and(|w| w.is::<gtk::Button>() && w.is_ancestor(&label));
+    check("no button gives what is written", at)?;
+    p.nothing("on the button of what is being written").await?;
+    let now = p.has("H1", "label").await;
+    check(&format!("half a text is its label: {now}"), now == "first")?;
+    // given, it is no more being written, even if the core has not heard of it yet
+    p.keys("shift+Tab End").await?;
+    one("Return ctrl+r", "after a text is given").await?;
+    let now = p.has("H1", "label").await;
+    check(&format!("the text given: {now}"), now.ends_with("second"))?;
+
+    // what is refused is still being written, and whoever has gone on is told
+    let heard = ui.toasts_shown().len();
+    let said = || ui.toasts_shown().split_off(heard);
+    for (keys, told) in [("Return", false), ("Return ctrl+d", true)] {
+        p.field("H1", "Name").await?.grab_focus();
+        p.keys("ctrl+a").await?;
+        p.does("type --delay 0 S1").await?;
+        if told {
+            one(keys, "after a name is given").await?;
+        } else {
+            p.keys(keys).await?;
+            let why = ui.inspector_error("name");
+            check("the name of another is taken", why.is_some())?;
+            p.nothing("in a field that is refused").await?;
+        }
+        let this = |t: &String| t.starts_with("H1: ");
+        let is_told = said().iter().any(this);
+        check(&format!("{keys}, then: {:?}", said()), is_told == told)?;
+        ui.canvas.area.grab_focus();
+        ui.canvas.select(&[]);
+    }
+    Ok(())
 }
 
 /// Ctrl+C: a cable between the two that are selected, or from the selected one to the next
@@ -554,6 +707,16 @@ async fn cables(p: &Person, dir: &Path) -> R {
     ui.set_answer(None);
     check("it begins at what is gone", nowhere())?;
     p.keys("Escape").await?;
+    // from one that gets another name meanwhile
+    ui.canvas.select(&["S1"]);
+    p.keys("ctrl+c").await?;
+    ui.rename("S1", "centre").await;
+    let renamed = || ui.canvas.model().node("centre").is_some();
+    until("the new name", renamed).await?;
+    let from = ui.canvas.wire_from();
+    let still = from.as_deref() == Some("centre");
+    check(&format!("renamed, it begins at {from:?}"), still)?;
+    p.keys("Escape").await?;
 
     // the tool that stays: two clicks here too
     p.asks("add machine m6").await?;
@@ -567,6 +730,162 @@ async fn cables(p: &Person, dir: &Path) -> R {
     tool("it is for one cable", Tool::Cables)?;
     p.keys("Escape").await?;
     tool("Escape does not leave it", Tool::Off)
+}
+
+/// A key that is held goes on for who writes, moves or zooms; anything else it does once. And
+/// behind a dialog the keys of the window do nothing.
+async fn held(p: &Person, dir: &Path) -> R {
+    let ui = &p.ui;
+    p.begins(&dir.join("held.mar")).await?;
+    p.adds("ctrl+h ctrl+w").await?;
+    let dialogs = || ui.window.dialogs().n_items();
+    for key in ["<Ctrl><Shift>w", "<Shift>F5", "<Ctrl>comma", "F2"] {
+        // (twice: what is let go in the dialog is let go)
+        for time in ["", " again"] {
+            p.holds_on(&spoken(key)).await?;
+            p.sees(1, &format!("one dialog, {key} held{time}")).await?;
+            if key == "F2" {
+                let field = GtkWindowExt::focus(&ui.window).and_downcast::<gtk::Text>();
+                let field = field.ok_or("no field")?;
+                let long = || field.text().ends_with("     ");
+                p.holds("space", "a space that goes on", long).await?;
+            }
+            p.keys("Escape").await?;
+            p.sees(0, &format!("the end of the dialog of {key}"))
+                .await?;
+        }
+    }
+    let heard = ui.toasts_shown().len();
+    p.holds_on("ctrl+s").await?;
+    let said = || ui.toasts_shown().split_off(heard);
+    until("the project saved", || !said().is_empty()).await?;
+    ui.link.read_state(|_| ()).await;
+    check(
+        &format!("Ctrl+S, held: {:?}", said()),
+        said() == ["Project saved"],
+    )?;
+    // (now there would be nothing to ask about)
+    p.adds("ctrl+u").await?;
+
+    // a dialog is open: the keys of the window wait
+    p.keys("ctrl+shift+w").await?;
+    p.sees(1, "the question").await?;
+    let question = ui.window.visible_dialog();
+    let now = || {
+        let (m, saved) = (ui.canvas.model(), ui.project().saved);
+        let off = m.nodes.iter().all(|n| n.state == DevState::Off);
+        let shown = (ui.canvas.area.is_mapped(), m.zoom, m.pan);
+        let windows = gtk::Window::list_toplevels().len();
+        let same = ui.window.visible_dialog() == question;
+        (saved, off, shown, windows, dialogs(), same)
+    };
+    let before = now();
+    for (action, keys, _, _) in SHORTCUTS {
+        p.keys(&spoken(keys[0])).await?;
+        let what = format!("with a question open, {} is {action}", keys[0]);
+        check(
+            &format!("{what}: {before:?} then {:?}", now()),
+            now() == before,
+        )?;
+    }
+    // who asks to quit from elsewhere (the desktop, a signal) asks the same, in its place…
+    let quit = || {
+        let app = ui.window.application();
+        app.inspect(|a| a.activate_action("quit", None));
+    };
+    quit();
+    let another = || ui.window.visible_dialog() != question;
+    until("the question of who quits", another).await?;
+    p.sees(1, "one question").await?;
+    p.keys("Escape").await?;
+    p.sees(0, "the end of the question").await?;
+    // …or over another dialog
+    p.keys("ctrl+comma").await?;
+    p.sees(1, "the preferences").await?;
+    quit();
+    p.sees(2, "the question, over the preferences").await?;
+    p.keys("Escape").await?;
+    p.sees(1, "the preferences alone").await?;
+    p.keys("Escape").await?;
+    p.sees(0, "the end of the preferences").await?;
+
+    // twice, before the core can say if there is something to save
+    let (pressed, busy) = std::sync::mpsc::channel::<()>();
+    let link = ui.link.clone();
+    glib::spawn_future_local(async move {
+        link.with_state(move |_| busy.recv().is_ok()).await;
+    });
+    p.hands("key --delay 0 ctrl+shift+w ctrl+shift+w").await?;
+    check("asked before the core answers", dialogs() == 0)?;
+    drop(pressed);
+    p.sees(1, "the question asked twice").await?;
+    p.keys("Escape").await?;
+    p.sees(0, "the end of the question asked twice").await?;
+    check("closed, though nobody says so", ui.project().active)?;
+
+    // a menu takes the keyboard, and gives it back when it is closed; the key that opened it was
+    // let go there: pressed again, it is not one that is held
+    ui.canvas.select(&["S1"]);
+    ui.canvas.area.grab_focus();
+    for time in ["first", "second"] {
+        p.holds("Menu", &format!("the menu, the {time} time"), || p.menu())
+            .await?;
+        p.keys("Escape").await?;
+        until("the end of the menu", || !p.menu()).await?;
+    }
+    // what an entry opens is not answered by the same key, which is still held: a field…
+    p.points_at("Rename…").await?;
+    p.holds_on("Return").await?;
+    p.sees(1, "the new name").await?;
+    p.keys("Escape").await?;
+    p.sees(0, "the end of the new name").await?;
+    // …a question
+    p.points_at("Delete").await?;
+    p.holds_on("Return").await?;
+    p.sees(1, "the question about the switch").await?;
+    // …but by the one that is pressed then
+    let all = all_under(ui.window.upcast_ref()).into_iter();
+    let mut buttons = all.filter_map(|w| w.downcast::<gtk::Button>().ok());
+    let cancel = buttons.find(|b| b.label().is_some_and(|l| l == "Cancel"));
+    cancel.ok_or("no answer")?.grab_focus();
+    p.keys("Return").await?;
+    p.sees(0, "the answer").await?;
+
+    // what has the keyboard: a component, whose terminal it opens (here it is only counted)
+    let opened = Rc::new(Cell::new(0));
+    let o = opened.clone();
+    ui.canvas.on_activate(move |_| o.set(o.get() + 1));
+    p.holds_on("Return").await?;
+    let n = opened.get();
+    check(&format!("Enter, held, opens {n} terminals"), n == 1)?;
+    // what moves goes on
+    let at = || ui.canvas.model().node("S1").map_or(0.0, |n| n.pos.0);
+    let before = at();
+    p.holds("Right", "an arrow that goes on", || at() > before + 50.0)
+        .await?;
+    let zoom = || ui.canvas.model().zoom;
+    let before = zoom();
+    p.holds("ctrl+minus", "a zoom that goes on", || {
+        zoom() < before * 0.6
+    })
+    .await?;
+    // a button of the dock (GTK presses it a moment later)
+    p.button("Add a hub")?.grab_focus();
+    let there = ui.canvas.model().nodes.len();
+    let hubs = || ui.canvas.model().nodes.len() - there;
+    p.holds_on("Return").await?;
+    until("the hub", || hubs() > 0).await?;
+    check(&format!("Enter, held, adds {} hubs", hubs()), hubs() == 1)?;
+    // what was let go in another window is not held any more
+    let windows = || gtk::Window::toplevels().n_items();
+    for time in ["first", "second"] {
+        let list = format!("the list of the keys, the {time} time");
+        p.holds("ctrl+question", &list, || windows() > 1).await?;
+        glib::timeout_future(Duration::from_millis(300)).await;
+        p.keys("Escape").await?;
+        until("the end of the list", || windows() == 1).await?;
+    }
+    Ok(())
 }
 
 /// Ctrl+W adds a switch: what closes the project is another key.
@@ -768,10 +1087,20 @@ fn main() {
                 components(&p, &d).await?;
                 arranging(&p, &d).await?;
                 elsewhere(&p, &d).await?;
+                fields(&p, &d).await?;
                 cables(&p, &d).await?;
-                closing(&p, &d).await
+                closing(&p, &d).await?;
+                held(&p, &d).await
             }
             .await;
+            if let Err(e) = &r {
+                eprintln!("keyboard: FAILED: {e}");
+                // (what is still being asked would not let it end)
+                for _ in 0..3 {
+                    ui.window.visible_dialog().inspect(|d| d.force_close());
+                }
+                ui.link.read_state(|_| ()).await;
+            }
             *out.borrow_mut() = Some(r);
             ui.set_answer(Some("discard"));
             if let Some(app) = ui.window.application() {
@@ -788,10 +1117,7 @@ fn main() {
     let outcome = outcome.borrow().clone();
     match outcome {
         Some(Ok(())) if i32::from(code) == 0 => eprintln!("keyboard: ok"),
-        Some(Err(e)) => {
-            eprintln!("keyboard: FAILED: {e}");
-            std::process::exit(1);
-        }
+        Some(Err(_)) => std::process::exit(1),
         other => {
             eprintln!("keyboard: FAILED: outcome {other:?}, exit code {code:?}");
             std::process::exit(1);

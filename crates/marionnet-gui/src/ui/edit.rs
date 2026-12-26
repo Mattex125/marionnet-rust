@@ -22,8 +22,6 @@ use marionnet_core::control::Server;
 use marionnet_core::model::Network;
 use marionnet_core::registry::{self, Category};
 use serde_json::Value;
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
 use std::rc::Rc;
 
 /// What to do for a cable that begins nowhere yet.
@@ -401,72 +399,6 @@ impl Ui {
                 ui.context_menu(target, at);
             }
         });
-        self.install_topology_keys();
-    }
-
-    /// The keys of the page of the drawing ([`app::TOPOLOGY_SHORTCUTS`]), wherever the keyboard is
-    /// in the window. They come before whoever has it: the lists of the panel have a Ctrl+Shift+A
-    /// of their own.
-    fn install_topology_keys(self: &Rc<Self>) {
-        // a key that is held repeats, what it did does not: there would be no end of components
-        let repeats = Rc::new(Cell::new(false));
-        let down = Rc::new(RefCell::new(BTreeSet::new()));
-        let watch = gtk::EventControllerKey::new();
-        watch.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let (r, d) = (repeats.clone(), down.clone());
-        watch.connect_key_pressed(move |_, _, code, _| {
-            r.set(!d.borrow_mut().insert(code));
-            glib::Propagation::Proceed
-        });
-        let d = down.clone();
-        watch.connect_key_released(move |_, _, code, _| {
-            d.borrow_mut().remove(&code);
-        });
-        self.window.add_controller(watch);
-        // (one that is let go elsewhere is not heard)
-        self.window
-            .connect_is_active_notify(move |_| down.borrow_mut().clear());
-
-        let all = gtk::ShortcutController::new();
-        all.set_scope(gtk::ShortcutScope::Global);
-        all.set_propagation_phase(gtk::PropagationPhase::Capture);
-        for (action, keys, _, _) in app::TOPOLOGY_SHORTCUTS {
-            let (ui, repeats) = (Rc::downgrade(self), repeats.clone());
-            let act = gtk::CallbackAction::new(move |_, _| match ui.upgrade() {
-                Some(ui) if ui.takes_topology_keys() => {
-                    if !repeats.get() {
-                        ui.act_by_key(action);
-                    }
-                    glib::Propagation::Stop
-                }
-                _ => glib::Propagation::Proceed,
-            });
-            let key = gtk::ShortcutTrigger::parse_string(&keys.join("|"));
-            all.add_shortcut(gtk::Shortcut::new(key, Some(act)));
-        }
-        self.split.add_controller(all);
-    }
-
-    /// Is a key for the drawing? Not in the other views (whose page the newer libadwaita puts in
-    /// the place of this one little by little), nor what is typed in a text or copied from it, nor
-    /// while a dialog is open or something is being dragged. (A menu keeps its keys by itself.)
-    fn takes_topology_keys(&self) -> bool {
-        let text = |w: gtk::Widget| {
-            w.is::<gtk::Editable>() || w.is::<gtk::TextView>() || w.is::<gtk::Label>()
-        };
-        !self.table_shown()
-            && !GtkWindowExt::focus(&self.window).is_some_and(text)
-            && self.window.visible_dialog().is_none()
-            && !self.canvas.held()
-    }
-
-    /// The keys that follow are for what this one adds: the arrows, F2, Delete, and Escape for a
-    /// cable.
-    fn act_by_key(&self, action: &str) {
-        self.canvas.area.grab_focus();
-        if let Ok((name, target)) = gio::Action::parse_detailed_name(action) {
-            let _ = WidgetExt::activate_action(&self.window, &name, target.as_ref());
-        }
     }
 
     /// Take the cable tool, or leave it: the button of the dock shows it.
@@ -644,11 +576,7 @@ impl Ui {
         d.set_default_response(Some("rename"));
         d.set_close_response("cancel");
         d.set_focus(Some(&entry));
-        let preset = self.answer.borrow().clone();
-        let answer = match preset {
-            Some(a) => a,
-            None => d.choose_future(Some(&self.window)).await.to_string(),
-        };
+        let answer = self.ask(d).await;
         let new = entry.text().trim().to_string();
         if answer == "rename" && !new.is_empty() && new != old {
             self.rename(&old, &new).await;

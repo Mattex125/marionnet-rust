@@ -11,6 +11,7 @@
 
 mod edit;
 mod inspector;
+mod keys;
 mod presets;
 pub use inspector::validate;
 mod sim;
@@ -329,9 +330,18 @@ fn leave(w: &gtk::Widget) {
     w.set_sensitive(sensitive);
 }
 
-/// Take a menu away, once it has been closed.
+/// Take a menu away, once it has been closed. The keyboard, if the menu has it, goes back to
+/// what the menu was opened on: GTK would do it with the next frame, and give it to the first
+/// button of the window when the menu is already gone.
 fn gone_when_closed(menu: &gtk::Popover) {
     menu.connect_closed(|menu| {
+        let focus = menu.root().and_then(|r| r.focus());
+        if focus.is_some_and(|f| f.is_ancestor(menu)) {
+            let mut to = menu.parent();
+            while let Some(w) = to.filter(|w| !w.grab_focus()) {
+                to = w.parent();
+            }
+        }
         let menu = menu.clone();
         glib::idle_add_local_once(move || {
             leave(menu.upcast_ref());
@@ -567,6 +577,7 @@ impl Ui {
         ui.install_actions();
         ui.install_canvas();
         ui.install_editing();
+        ui.install_keys();
         ui.install_simulation();
         ui.install_inspector();
         ui.install_tables();
@@ -1016,7 +1027,7 @@ impl Ui {
             let d = text_dialog(Some("Before you save this project"), &text);
             let ui = self.clone();
             glib::spawn_future_local(async move {
-                let _ = ui.ask(d).await;
+                let _ = ui.tell(d).await;
             });
             return;
         }
@@ -1201,7 +1212,24 @@ impl Ui {
 
     // ---- questions ------------------------------------------------------------------------
 
+    /// Ask, and wait for the answer. The same question, when it is there already, is not put on
+    /// top of itself: this one takes its place (the other answers as when it is closed); but one
+    /// that is not even drawn yet cannot be closed, and stays: this one is not asked.
     async fn ask(&self, dialog: adw::AlertDialog) -> String {
+        let there = || self.window.visible_dialog();
+        let same = there().and_downcast::<adw::AlertDialog>();
+        let same = same.filter(|d| d.heading() == dialog.heading());
+        if let (Some(same), None) = (same, &*self.answer.borrow()) {
+            same.close();
+            if there() == Some(same.upcast()) {
+                return dialog.close_response().to_string();
+            }
+        }
+        self.tell(dialog).await
+    }
+
+    /// Show a dialog, and wait for the button that closes it.
+    async fn tell(&self, dialog: adw::AlertDialog) -> String {
         if let Some(a) = self.answer.borrow().clone() {
             return a;
         }
@@ -1430,7 +1458,7 @@ impl Ui {
         if !not_all.is_empty() {
             let text = escape(&not_all.join("\n\n"));
             let _ = self
-                .ask(text_dialog(Some("Not everything was recovered"), &text))
+                .tell(text_dialog(Some("Not everything was recovered"), &text))
                 .await;
         }
     }
@@ -1508,14 +1536,14 @@ impl Ui {
                 let text = format!("{text}Project: {}", out.display());
                 let text = glib::markup_escape_text(&text);
                 let _ = self
-                    .ask(text_dialog(Some("Kathará lab imported"), &text))
+                    .tell(text_dialog(Some("Kathará lab imported"), &text))
                     .await;
             }
             Some(Err(e)) => {
                 let d = adw::AlertDialog::new(Some("The lab was not imported"), Some(&e));
                 d.add_responses(&[("ok", "OK")]);
                 d.set_default_response(Some("ok"));
-                let _ = self.ask(d).await;
+                let _ = self.tell(d).await;
             }
             None => self.toast("the core is gone"),
         }

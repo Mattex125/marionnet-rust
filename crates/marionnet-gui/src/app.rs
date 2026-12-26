@@ -68,8 +68,8 @@ pub const SHORTCUTS: &[(&str, &[&str], &str, &str)] = &[
 ];
 
 /// The keys that change the network, or its drawing (the same fields). They act in the Topology
-/// view only, wherever the keyboard is there but in a text or in a dialog, where some of them
-/// mean something else (`ui/edit.rs`). Those that add a component are a letter of its name.
+/// view only, wherever the keyboard is there, but not while a text is being written, nor behind a
+/// dialog (`ui/keys.rs`). Those that add a component are a letter of its name.
 pub const TOPOLOGY_SHORTCUTS: &[(&str, &[&str], &str, &str)] = &[
     (
         "win.add-node::machine",

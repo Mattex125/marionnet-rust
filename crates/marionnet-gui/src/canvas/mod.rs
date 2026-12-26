@@ -281,11 +281,16 @@ impl Canvas {
     /// Returns whether there is something for Graphviz to place.
     pub fn set_scene(&self, scene: &Scene, fresh: bool) -> bool {
         let before = self.model.borrow().selection.clone();
+        let mut from = self.wire_from.take();
         let added = {
             let mut m = self.model.borrow_mut();
             let chosen = m.selection.iter();
             let new: Vec<String> = chosen.filter(|n| !m.shows(n)).cloned().collect();
+            // (the component where a cable begins may have another name now)
+            let renamed = m.renamed.iter().find(|(_, o)| from.as_ref() == Some(*o));
+            let renamed = renamed.map(|(new, _)| new.clone());
             m.apply(scene, fresh);
+            from = renamed.filter(|n| m.node(n).is_some()).or(from);
             new.iter().any(|n| m.node(n).is_some())
         };
         // a drag under way: what is being moved stays where the pointer has it
@@ -295,7 +300,6 @@ impl Canvas {
             }
         }
         // no cable begins where there is nothing any more
-        let from = self.wire_from.take();
         *self.wire_from.borrow_mut() = from.filter(|n| !fresh && self.model.borrow().expects(n));
         if fresh {
             let view = scene.layout.as_ref().and_then(|l| l.view);
