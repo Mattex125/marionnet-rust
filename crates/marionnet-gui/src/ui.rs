@@ -725,6 +725,9 @@ impl Ui {
         for a in self.project_actions.borrow().iter() {
             a.set_enabled(p.active);
         }
+        if !p.active {
+            self.take_tool(crate::canvas::Tool::Off, None);
+        }
         if p.active {
             if let Some(a) = self
                 .window

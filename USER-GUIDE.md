@@ -86,10 +86,22 @@ can be on a stick, in a folder with any name: opened, saved, started from there.
 ## Drawing the network
 
 - **Add** a component from the dock on the left: click (it appears in view) or drag it onto the
-  canvas. It gets the name Marionnet would give it (`m1`, `R1`, `S1`…).
-- **Cables**: choose **Cable** in the dock (or `Ctrl+K`), then drag from a component to another.
-  When a component has several free ports you are asked which ones. Straight or crossover is
-  chosen for you, from what the two ends are, so the cable always works.
+  canvas. It gets the name Marionnet would give it (`m1`, `R1`, `S1`…). Or press its key, which the
+  dock shows:
+
+  | Key | Adds | | Key | Adds |
+  |---|---|---|---|---|
+  | `Ctrl+H` | a machine (a **h**ost) | | `Ctrl+D` | a clou**d** |
+  | `Ctrl+R` | a **r**outer | | `Ctrl+G` | a world **g**ateway |
+  | `Ctrl+W` | a s**w**itch | | `Ctrl+T` | a NA**T** bridge |
+  | `Ctrl+U` | a h**u**b | | `Ctrl+L` | a **L**AN bridge |
+
+- **Cables**: `Ctrl+C` makes one. If two components are selected, it connects them; if one is, click
+  the other; if none is, click the two. The ports are chosen for you, the first free ones. For many
+  cables, or to choose the ports yourself, take **Cable** in the dock (or `Ctrl+K`): click a
+  component and then the other, or drag from one to the other; you are asked for the ports when
+  there is a choice, and `Escape` leaves it. Straight or crossover is always chosen for you, from
+  what the two ends are, so the cable works.
 - **Select** with a click (`Ctrl` adds or removes), or draw a rectangle on the background.
   **Move** by dragging; components align on each other and on a grid (hold `Alt` to move
   freely); the arrow keys move the selection too.
@@ -270,3 +282,8 @@ be thrown away by mistake. With `--exam-allow-delete` too, what has run can be r
 **Preferences** (`Ctrl+,`) holds the style (light, dark, or as the system) and, until you quit, the
 debug mode, whether to keep every snapshot when saving, and where the next project is unpacked
 while open. **Keyboard Shortcuts** (`Ctrl+?`) lists every key.
+
+Those that [draw the network](#drawing-the-network) act in the **Topology** view only, and not while
+you write in a field or a question is open: there `Ctrl+C` copies the text, as everywhere. A key
+held down adds one component, not many. The project is closed with `Ctrl+Shift+W` (`Ctrl+W`, in the
+original Marionnet).

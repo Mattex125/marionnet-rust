@@ -10,7 +10,7 @@
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail
-tests=(smoke canvas editing inspector tables presets a11y)
+tests=(smoke canvas editing inspector tables presets a11y keyboard)
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 case ${1:-} in
@@ -34,11 +34,11 @@ case ${1:-} in
   inside)
     if command -v pacman >/dev/null; then
       RETRY_SECONDS=600 ci/retry.sh 3 pacman -Syu --noconfirm --needed gtk4 libadwaita gtksourceview5 graphviz vde2 \
-        xorg-server-xvfb xorg-xauth cantarell-fonts ttf-dejavu >/dev/null
+        xorg-server-xvfb xorg-xauth xdotool cantarell-fonts ttf-dejavu >/dev/null
       pacman -Q gtk4 libadwaita
     else
       ci/apt-install.sh --no-install-recommends libgtk-4-1 libadwaita-1-0 libgtksourceview-5-0 \
-        graphviz vde2 xvfb xauth fonts-cantarell fonts-dejavu-core >/dev/null
+        graphviz vde2 xvfb xauth xdotool fonts-cantarell fonts-dejavu-core >/dev/null
       dpkg-query -W libgtk-4-1 libadwaita-1-0
     fi
     export GDK_BACKEND=x11 GSK_RENDERER=cairo NO_AT_BRIDGE=1 GTK_A11Y=none MRN_IMAGES=/share

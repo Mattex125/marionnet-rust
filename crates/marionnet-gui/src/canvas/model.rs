@@ -376,6 +376,12 @@ impl Model {
         self.node(name).or_else(|| self.node(old)).is_some()
     }
 
+    /// Is there a component of this name, or will a scene show it in a moment (just added, or
+    /// being renamed)?
+    pub fn expects(&self, name: &str) -> bool {
+        self.node(name).is_some() || self.renamed.contains_key(name)
+    }
+
     /// The ports of a component that no cable uses (`wiring::free_ports`).
     pub fn free_ports(&self, name: &str) -> Vec<String> {
         let Some(n) = self.node(name) else {

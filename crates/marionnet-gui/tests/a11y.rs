@@ -260,7 +260,10 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
                 || !app.accels_for_action(&full).is_empty()
                 || marionnet_gui::app::SHORTCUTS
                     .iter()
-                    .any(|(a, _, _, _)| a.starts_with(&format!("{full}::")));
+                    .any(|(a, _, _, _)| a.starts_with(&format!("{full}::")))
+                || marionnet_gui::app::TOPOLOGY_SHORTCUTS
+                    .iter()
+                    .any(|(a, _, _, _)| *a == full);
             if !accel && !reachable.contains(&full) {
                 missing.push(full);
             }

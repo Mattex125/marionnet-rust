@@ -32,7 +32,7 @@ pub const SHORTCUTS: &[(&str, &[&str], &str, &str)] = &[
     ("win.save-as", &["<Ctrl><Shift>s"], "Save as", "Project"),
     (
         "win.close-project",
-        &["<Ctrl>w"],
+        &["<Ctrl><Shift>w"],
         "Close the project",
         "Project",
     ),
@@ -44,7 +44,6 @@ pub const SHORTCUTS: &[(&str, &[&str], &str, &str)] = &[
     ("win.view::documents", &["<Alt>5"], "Documents", "Views"),
     ("win.start-all", &["F5"], "Start all", "Simulation"),
     ("win.stop-all", &["<Shift>F5"], "Stop all", "Simulation"),
-    ("win.cable-tool", &["<Ctrl>k"], "Cable tool", "Canvas"),
     ("win.zoom-fit", &["<Ctrl>0"], "Show everything", "Canvas"),
     (
         "win.zoom-in",
@@ -54,12 +53,6 @@ pub const SHORTCUTS: &[(&str, &[&str], &str, &str)] = &[
     ),
     ("win.zoom-out", &["<Ctrl>minus"], "Zoom out", "Canvas"),
     ("win.zoom-reset", &["<Ctrl>1"], "Zoom to 100 %", "Canvas"),
-    (
-        "win.arrange",
-        &["<Ctrl><Shift>a"],
-        "Arrange with Graphviz",
-        "Canvas",
-    ),
     (
         "app.preferences",
         &["<Ctrl>comma"],
@@ -73,6 +66,85 @@ pub const SHORTCUTS: &[(&str, &[&str], &str, &str)] = &[
         "Application",
     ),
 ];
+
+/// The keys that change the network, or its drawing (the same fields). They act in the Topology
+/// view only, wherever the keyboard is there but in a text or in a dialog, where some of them
+/// mean something else (`ui/edit.rs`). Those that add a component are a letter of its name.
+pub const TOPOLOGY_SHORTCUTS: &[(&str, &[&str], &str, &str)] = &[
+    (
+        "win.add-node::machine",
+        &["<Ctrl>h"],
+        "Add a machine (a host)",
+        "Building the Network",
+    ),
+    (
+        "win.add-node::router",
+        &["<Ctrl>r"],
+        "Add a router",
+        "Building the Network",
+    ),
+    (
+        "win.add-node::switch",
+        &["<Ctrl>w"],
+        "Add a switch",
+        "Building the Network",
+    ),
+    (
+        "win.add-node::hub",
+        &["<Ctrl>u"],
+        "Add a hub",
+        "Building the Network",
+    ),
+    (
+        "win.add-node::cloud",
+        &["<Ctrl>d"],
+        "Add a cloud",
+        "Building the Network",
+    ),
+    (
+        "win.add-node::world_gateway",
+        &["<Ctrl>g"],
+        "Add a world gateway",
+        "Building the Network",
+    ),
+    (
+        "win.add-node::nat_bridge",
+        &["<Ctrl>t"],
+        "Add a NAT bridge",
+        "Building the Network",
+    ),
+    (
+        "win.add-node::world_bridge",
+        &["<Ctrl>l"],
+        "Add a LAN bridge",
+        "Building the Network",
+    ),
+    (
+        "win.cable",
+        &["<Ctrl>c"],
+        "Connect the two selected, or the selected one and the next clicked",
+        "Building the Network",
+    ),
+    (
+        "win.cable-tool",
+        &["<Ctrl>k"],
+        "Draw many cables, and choose their ports",
+        "Building the Network",
+    ),
+    (
+        "win.arrange",
+        &["<Ctrl><Shift>a"],
+        "Arrange with Graphviz",
+        "Canvas",
+    ),
+];
+
+/// The key of an action (`<Ctrl>h`), if it has one.
+pub fn key_of(action: &str) -> Option<&'static str> {
+    let all = TOPOLOGY_SHORTCUTS.iter().chain(SHORTCUTS);
+    let (_, keys, _, _) = all.into_iter().find(|s| s.0 == action)?;
+    keys.first().copied()
+}
 
 /// The keys the canvas handles itself, when it has the focus: keys, what they do, the action
 /// they send if any (the Shortcuts window lists them).
@@ -88,7 +160,7 @@ pub const CANVAS_KEYS: &[(&str, &str, &str)] = &[
     ("<Ctrl>a", "Select everything", ""),
     (
         "Escape",
-        "Select nothing, leave the cable tool",
+        "Select nothing, give up the cable",
         "win.cable-tool",
     ),
     (
@@ -112,7 +184,7 @@ pub fn shortcuts_window() -> gtk::ShortcutsWindow {
         groups.push((title, g.clone()));
         g
     };
-    for (_, keys, what, g) in SHORTCUTS {
+    for (_, keys, what, g) in TOPOLOGY_SHORTCUTS.iter().chain(SHORTCUTS) {
         let sc = gtk::ShortcutsShortcut::builder()
             .accelerator(keys.join(" "))
             .title(*what)
@@ -623,6 +695,27 @@ mod tests {
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Each kind of component has its key, in its name (a machine is a host), and no key does two
+    /// things.
+    #[test]
+    fn the_keys() {
+        for d in marionnet_core::registry::all() {
+            let key = key_of(&format!("win.add-node::{}", d.key));
+            let letter = key.and_then(|k| k.strip_prefix("<Ctrl>"));
+            let name = match d.key {
+                "machine" => "host".into(),
+                _ => d.title.to_lowercase(),
+            };
+            assert!(letter.is_some_and(|l| name.contains(l)), "{key:?}: {name}");
+        }
+        let window = TOPOLOGY_SHORTCUTS.iter().chain(SHORTCUTS);
+        let window = window.flat_map(|(_, keys, _, _)| *keys).copied();
+        let canvas = CANVAS_KEYS.iter().flat_map(|(keys, _, _)| keys.split(' '));
+        let all: Vec<&str> = window.chain(canvas).collect();
+        let once: std::collections::BTreeSet<&str> = all.iter().copied().collect();
+        assert_eq!(all.len(), once.len(), "{all:?}");
     }
 
     #[test]

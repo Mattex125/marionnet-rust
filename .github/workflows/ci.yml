@@ -103,8 +103,8 @@ jobs:
           path: results/
 
   # The GUI under Xvfb: its tests (window, actions, events, canvas, editing, inspector, tables,
-  # presets, keyboard access), then L1 through the control socket the GUI session serves, with
-  # the same goldens.
+  # presets, keyboard access, the keys that build the network), then L1 through the control
+  # socket the GUI session serves, with the same goldens.
   gui:
     needs: lint-and-test
     strategy:
@@ -119,8 +119,8 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
-      - name: GTK 4, libadwaita, Xvfb, Graphviz, VDE
-        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb fonts-cantarell graphviz vde2
+      - name: GTK 4, libadwaita, Xvfb, xdotool, Graphviz, VDE
+        run: sudo ci/apt-install.sh --no-install-recommends libgtk-4-dev libadwaita-1-dev libgtksourceview-5-dev xvfb xdotool fonts-cantarell graphviz vde2
       - name: Build
         run: cargo build --release
       - name: Image skeleton (names and configuration files of the published images)
@@ -140,6 +140,7 @@ jobs:
           xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test tables
           xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test presets
           xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test a11y
+          xvfb-run -a ci/cargo-test.sh --release -p marionnet-gui --test keyboard
       - name: L1 on the GUI backend, twice
         run: |
           sudo env "PATH=$PATH" bash ci/suite.sh gui L1 2

@@ -12,9 +12,9 @@
 //! the wheel pans, Ctrl+wheel and pinch zoom at the pointer. Keys: Ctrl+A, Escape, arrows
 //! (Shift: ×10), Ctrl+0 (fit), Ctrl+1 (100 %), Ctrl+plus/minus, Delete, F2.
 //!
-//! Editing: in cable mode a drag from a component to another asks for a cable; a kind
-//! dropped from the dock asks for a component; a secondary click asks for a context menu.
-//! The window does the asking (to the core) through the callbacks.
+//! Editing: with the cable tool a drag from a component to another asks for a cable, and so do
+//! two clicks, one on each; a kind dropped from the dock asks for a component; a secondary click
+//! asks for a context menu. The window does the asking (to the core) through the callbacks.
 
 pub mod draw;
 pub mod model;
@@ -59,7 +59,20 @@ enum Drag {
         from: String,
         start: (f64, f64),
         to: (f64, f64),
+        /// It has been away from where it began: no click.
+        away: bool,
     },
+}
+
+/// The cable tool: the primary button draws cables, instead of selecting and moving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tool {
+    #[default]
+    Off,
+    /// Until it is left.
+    Cables,
+    /// For one cable.
+    OneCable,
 }
 
 /// What a secondary click is on.
@@ -107,8 +120,11 @@ pub struct Canvas {
     /// Bumped at each view change: only the last one is reported, once the gesture settles.
     view_generation: Rc<Cell<u64>>,
     pointer: Cell<(f64, f64)>,
+    pointer_here: Cell<bool>,
     pinch_start: Cell<f64>,
-    wire_mode: Cell<bool>,
+    tool: Cell<Tool>,
+    /// The component where a cable begins that follows the pointer, until another is clicked.
+    wire_from: RefCell<Option<String>>,
 }
 
 impl Canvas {
@@ -138,8 +154,10 @@ impl Canvas {
             dragged: Cell::new(None),
             view_generation: Rc::default(),
             pointer: Cell::new((0.0, 0.0)),
+            pointer_here: Cell::new(false),
             pinch_start: Cell::new(1.0),
-            wire_mode: Cell::new(false),
+            tool: Cell::default(),
+            wire_from: RefCell::default(),
         });
         c.install();
         c
@@ -195,15 +213,34 @@ impl Canvas {
         self.callbacks.borrow_mut().context = Some(Box::new(f));
     }
 
-    /// The cable tool: drags draw cables instead of moving components.
-    pub fn set_wire_mode(&self, on: bool) {
-        self.wire_mode.set(on);
-        self.area
-            .set_cursor_from_name(Some(if on { "crosshair" } else { "default" }));
+    /// Take or leave the cable tool; `from`: the component where a cable begins at once. What was
+    /// being drawn with it is given up.
+    pub fn set_tool(&self, tool: Tool, from: Option<&str>) {
+        self.tool.set(tool);
+        let drawing = matches!(*self.drag.borrow(), Drag::Wire { .. });
+        if drawing {
+            *self.drag.borrow_mut() = Drag::None;
+        }
+        self.begin_wire(from);
+        let cursor = match tool {
+            Tool::Off => "default",
+            _ => "crosshair",
+        };
+        self.area.set_cursor_from_name(Some(cursor));
     }
 
-    pub fn wire_mode(&self) -> bool {
-        self.wire_mode.get()
+    pub fn tool(&self) -> Tool {
+        self.tool.get()
+    }
+
+    /// The component where a cable begins that waits for a second click.
+    pub fn wire_from(&self) -> Option<String> {
+        self.wire_from.borrow().clone()
+    }
+
+    /// Something is being dragged: the primary button is held on the drawing, or the middle one.
+    pub fn held(&self) -> bool {
+        !matches!(*self.drag.borrow(), Drag::None)
     }
 
     /// Where each component is.
@@ -257,6 +294,9 @@ impl Canvas {
                 self.model.borrow_mut().move_from(starts, *delta);
             }
         }
+        // no cable begins where there is nothing any more
+        let from = self.wire_from.take();
+        *self.wire_from.borrow_mut() = from.filter(|n| !fresh && self.model.borrow().expects(n));
         if fresh {
             let view = scene.layout.as_ref().and_then(|l| l.view);
             *self.pending_view.borrow_mut() = Some(view);
@@ -312,15 +352,27 @@ impl Canvas {
     /// Select a component that was just added, and have it in sight. The scene that shows it
     /// may be here already, or come in a moment ([`Canvas::set_scene`]).
     pub fn select_added(&self, name: &str) {
-        let drawn = self.model.borrow().node(name).is_some();
-        if !drawn {
-            // (one read before it was added does not unselect it)
-            self.expect_rename(name, name, true);
-        }
+        let drawn = self.expect_added(name);
         self.select(&[name]);
         if drawn {
             self.show_selection();
         }
+    }
+
+    /// The same for a cable (its ends are in sight, or were).
+    pub fn select_added_cable(&self, name: &str) {
+        self.expect_added(name);
+        self.select_cable(Some(name));
+    }
+
+    /// Is what was just added drawn already? If not, a scene that was read before it was added
+    /// does not unselect it.
+    fn expect_added(&self, name: &str) -> bool {
+        let drawn = self.draws(name);
+        if !drawn {
+            self.expect_rename(name, name, true);
+        }
+        drawn
     }
 
     /// Is this component, or cable, in the drawing? What was just added is a moment later.
@@ -439,7 +491,7 @@ impl Canvas {
     /// The area has another width: the properties open beside it, or close. What is selected
     /// stays in sight: the view goes aside as much as it takes, and comes back with the room.
     fn resized(&self) {
-        if !matches!(*self.drag.borrow(), Drag::None) {
+        if self.held() {
             return; // once it is let go: what is dragged stays under the pointer
         }
         let (width, _) = self.size();
@@ -496,11 +548,10 @@ impl Canvas {
         let twice = self.area.settings().gtk_double_click_time().max(0);
         let twice = Duration::from_millis(twice.unsigned_abs().into());
         loop {
-            let held = !matches!(*self.drag.borrow(), Drag::None);
             let since = self.pressed.get().1.map(|t| t.elapsed());
             let wait = match since.and_then(|t| twice.checked_sub(t)) {
                 Some(rest) => rest,
-                None if held => Duration::from_millis(50),
+                None if self.held() => Duration::from_millis(50),
                 None => return,
             };
             glib::timeout_future(wait.max(Duration::from_millis(1))).await;
@@ -512,6 +563,49 @@ impl Canvas {
         let still = matches!(*self.drag.borrow(), Drag::None | Drag::Pan { .. });
         if let Some((dx, dy, aligned)) = self.dragged.get().filter(|_| !still) {
             self.drag_to(dx, dy, aligned);
+        }
+    }
+
+    /// A cable begins at this component, or none does any more.
+    fn begin_wire(&self, from: Option<&str>) {
+        *self.wire_from.borrow_mut() = from.map(String::from);
+        self.area.queue_draw();
+    }
+
+    /// The cable being drawn, in the world: the one under the button, or the one that follows the
+    /// pointer until a second component is clicked.
+    pub fn wire(&self) -> Option<((f64, f64), (f64, f64))> {
+        let drawn = self.overlay.borrow().wire;
+        if drawn.is_some() || !self.pointer_here.get() {
+            return drawn;
+        }
+        let m = self.model.borrow();
+        let from = self
+            .wire_from
+            .borrow()
+            .as_ref()
+            .and_then(|n| m.node(n))?
+            .pos;
+        Some((from, m.to_world(self.pointer.get())))
+    }
+
+    /// The pointer is here on the drawing, or it has left it (and the tests').
+    pub fn point(&self, at: Option<(f64, f64)>) {
+        if let Some(at) = at {
+            self.pointer.set(at);
+        }
+        self.pointer_here.set(at.is_some());
+        if self.wire_from.borrow().is_some() {
+            self.area.queue_draw();
+        }
+    }
+
+    /// Ask for a cable from a component to another; it was drawn to this point of the world.
+    fn ask_cable(&self, from: String, to: String, at: (f64, f64)) {
+        self.begin_wire(None);
+        let at = self.model.borrow().to_screen(at);
+        if let Some(f) = &self.callbacks.borrow().connect {
+            f(from, to, at);
         }
     }
 
@@ -541,7 +635,9 @@ impl Canvas {
             if let Some(c) = weak.upgrade() {
                 let p = c.palette();
                 let (w, h) = (f64::from(w), f64::from(h));
-                draw::draw(cr, &c.model.borrow(), &p, &c.overlay.borrow(), w, h);
+                let mut over = c.overlay.borrow().clone();
+                over.wire = c.wire();
+                draw::draw(cr, &c.model.borrow(), &p, &over, w, h);
                 if area.has_visible_focus() {
                     draw::focus_ring(cr, &p, w, h);
                 }
@@ -564,12 +660,24 @@ impl Canvas {
             }
         });
 
-        // pointer position (zoom at the pointer)
+        // pointer position (zoom at the pointer, a cable that follows it)
         let motion = gtk::EventControllerMotion::new();
         let weak = Rc::downgrade(self);
         motion.connect_motion(move |_, x, y| {
             if let Some(c) = weak.upgrade() {
-                c.pointer.set((x, y));
+                c.point(Some((x, y)));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        motion.connect_enter(move |_, x, y| {
+            if let Some(c) = weak.upgrade() {
+                c.point(Some((x, y)));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        motion.connect_leave(move |_| {
+            if let Some(c) = weak.upgrade() {
+                c.point(None);
             }
         });
         self.area.add_controller(motion);
@@ -690,7 +798,7 @@ impl Canvas {
         let weak = Rc::downgrade(self);
         twice.connect_pressed(move |_, n, x, y| {
             let Some(c) = weak.upgrade() else { return };
-            if n != 2 || c.wire_mode.get() {
+            if n != 2 || c.tool.get() != Tool::Off {
                 return;
             }
             let w = c.model.borrow().to_world((x, y));
@@ -760,10 +868,16 @@ impl Canvas {
         let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
         let w = self.model.borrow().to_world(at);
         let hit = self.model.borrow().node_at(w).map(String::from);
-        if self.wire_mode.get() {
+        if self.tool.get() != Tool::Off {
             if let Some(from) = hit {
-                let (start, to) = (w, w);
-                *self.drag.borrow_mut() = Drag::Wire { from, start, to };
+                let (start, to, away) = (w, w, false);
+                let wire = Drag::Wire {
+                    from,
+                    start,
+                    to,
+                    away,
+                };
+                *self.drag.borrow_mut() = wire;
             }
             return;
         }
@@ -852,10 +966,18 @@ impl Canvas {
                 self.model.borrow_mut().selection = base.union(&inside).cloned().collect();
                 self.overlay.borrow_mut().rubber = Some((*start, here));
             }
-            Drag::Wire { from, start, to } => {
+            Drag::Wire {
+                from,
+                start,
+                to,
+                away,
+            } => {
                 *to = here;
-                let centre = self.model.borrow().node(from).map(|n| n.pos);
-                self.overlay.borrow_mut().wire = Some((centre.unwrap_or(*start), *to));
+                let m = self.model.borrow();
+                *away = *away || m.node_at(here) != Some(from);
+                let centre = m.node(from).map(|n| n.pos);
+                let line = (centre.unwrap_or(*start), *to);
+                self.overlay.borrow_mut().wire = away.then_some(line);
             }
             Drag::Pan { start } => {
                 self.model.borrow_mut().pan = (start.0 + dx, start.1 + dy);
@@ -877,13 +999,17 @@ impl Canvas {
             o.wire = None;
         }
         match d {
-            Drag::Wire { from, to, .. } => {
-                let target = self.model.borrow().node_at(to).map(String::from);
-                if let Some(b) = target.filter(|b| *b != from) {
-                    let at = self.model.borrow().to_screen(to);
-                    if let Some(f) = &self.callbacks.borrow().connect {
-                        f(from, b, at);
-                    }
+            Drag::Wire { from, to, away, .. } => {
+                let over = self.model.borrow().node_at(to).map(String::from);
+                let begun = self.wire_from();
+                match over {
+                    Some(b) if b != from => self.ask_cable(from, b, to),
+                    // clicked: a cable that has begun ends here, or one begins
+                    Some(_) if !away => match begun.filter(|a| *a != from) {
+                        Some(a) => self.ask_cable(a, from, to),
+                        None => self.begin_wire(Some(&from)),
+                    },
+                    _ => {}
                 }
             }
             Drag::Move { moved: true, .. } => {
@@ -958,7 +1084,7 @@ impl Canvas {
             }
             gdk::Key::Escape => {
                 self.select(&[]);
-                if self.wire_mode.get() {
+                if self.tool.get() != Tool::Off {
                     let _ = WidgetExt::activate_action(&self.area, "win.cable-tool", None);
                 }
             }

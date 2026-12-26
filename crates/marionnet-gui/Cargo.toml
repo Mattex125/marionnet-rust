@@ -72,5 +72,9 @@ name = "a11y"
 harness = false
 
 [[test]]
+name = "keyboard"
+harness = false
+
+[[test]]
 name = "screenshots"
 harness = false

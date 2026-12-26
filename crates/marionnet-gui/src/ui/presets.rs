@@ -8,6 +8,7 @@
 //! name: a new component in view), `win.template-add-at` ("<template> <x> <y>"),
 //! `win.template-delete` (a template name).
 
+use super::edit::Spot;
 use super::Ui;
 use crate::canvas::Positions;
 use crate::templates::{self, Template};
@@ -23,10 +24,10 @@ use std::rc::Rc;
 fn add_from_job(
     s: &Server,
     t: &Template,
-    at: (f64, f64),
+    spot: Spot,
     places: Positions,
 ) -> (Value, String, Vec<String>) {
-    let (r, name) = super::edit::add_job(s, &t.kind, at, places);
+    let (r, name) = super::edit::add_job(s, &t.kind, spot, places);
     let refused = if r["ok"] == true {
         templates::apply(s, t, &name)
     } else {
@@ -69,8 +70,8 @@ impl Ui {
             glib::spawn_future_local(async move { ui.save_template(&node, &name).await });
         });
         add("template-add", string, |ui, name| {
-            let at = ui.free_spot_near(ui.canvas.center());
-            glib::spawn_future_local(async move { ui.add_from_template(&name, at).await });
+            let spot = Spot::Near(ui.canvas.center());
+            glib::spawn_future_local(async move { ui.add_from_template(&name, spot).await });
         });
         add("template-add-at", string, |ui, p| {
             let w: Vec<&str> = p.rsplitn(3, ' ').collect();
@@ -79,7 +80,8 @@ impl Ui {
                 return;
             };
             let name = name.to_string();
-            glib::spawn_future_local(async move { ui.add_from_template(&name, (x, y)).await });
+            let spot = Spot::At((x, y));
+            glib::spawn_future_local(async move { ui.add_from_template(&name, spot).await });
         });
         add("template-delete", string, |ui, name| {
             match templates::delete(&name) {
@@ -195,7 +197,7 @@ impl Ui {
         self.show_templates();
     }
 
-    pub async fn add_from_template(&self, name: &str, at: (f64, f64)) {
+    pub async fn add_from_template(&self, name: &str, spot: Spot) {
         let Some(t) = templates::list().into_iter().find(|t| t.name == name) else {
             self.toast(&format!("No template named {name}"));
             return;
@@ -203,7 +205,7 @@ impl Ui {
         let places = self.canvas.places();
         let (r, node, refused) = self
             .link
-            .with_server(move |s| add_from_job(s, &t, at, places))
+            .with_server(move |s| add_from_job(s, &t, spot, places))
             .await
             .unwrap_or_else(|| (json!({"ok": false}), String::new(), vec![]));
         if self.report(&r) {

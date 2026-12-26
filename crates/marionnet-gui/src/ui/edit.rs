@@ -10,17 +10,24 @@
 //! Actions (with a parameter, for tests and menus): `win.add-node` (kind, at the centre),
 //! `win.add-node-at` ("kind x y"), `win.connect-at` ("a[:port] b[:port]"), `win.rename`
 //! (asks), `win.rename-at` ("old new"), `win.delete` (the selection, asks),
-//! `win.delete-at` (a name), `win.cable-tool` (a toggle).
+//! `win.delete-at` (a name), `win.cable-tool` (a toggle: cables, until it is left, whose ports
+//! are asked), `win.cable` (one cable, and nothing is asked).
 
 use super::Ui;
-use crate::canvas::{draw, model, Positions, Target};
+use crate::app;
+use crate::canvas::{draw, model, Positions, Target, Tool};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use marionnet_core::control::Server;
 use marionnet_core::model::Network;
 use marionnet_core::registry::{self, Category};
 use serde_json::Value;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::rc::Rc;
+
+/// What to do for a cable that begins nowhere yet.
+const CLICK_TWO: &str = "Click the two components to connect";
 
 /// The oracle's `suggestedName`: the prefix and the first number no component uses.
 pub fn suggest(net: &Network, prefix: &str) -> String {
@@ -37,11 +44,43 @@ fn keep(s: &Server, places: &Positions) {
     marionnet_core::api::set_positions(&mut s.lock(), places);
 }
 
+/// Where a new component goes.
+#[derive(Debug, Clone, Copy)]
+pub enum Spot {
+    At((f64, f64)),
+    /// The nearest place that no other component takes.
+    Near((f64, f64)),
+}
+
+/// Near `p`, a place that none of these takes.
+fn free_spot(p: (f64, f64), taken: &[(f64, f64)]) -> (f64, f64) {
+    let taken = |q: (f64, f64)| {
+        let near = |n: &(f64, f64)| {
+            (n.0 - q.0).abs() < 2.5 * model::HALF && (n.1 - q.1).abs() < 3.0 * model::HALF
+        };
+        taken.iter().any(near)
+    };
+    let step = 2.0 * model::GRID * 5.0;
+    for ring in 0..20 {
+        for k in 0..=(ring * 8).max(1) {
+            let a = std::f64::consts::TAU * f64::from(k) / f64::from((ring * 8).max(1));
+            let q = (
+                p.0 + f64::from(ring) * step * a.cos(),
+                p.1 + f64::from(ring) * step * a.sin(),
+            );
+            if !taken(q) {
+                return q;
+            }
+        }
+    }
+    p
+}
+
 /// `add`, then the new component's position, in one job: the reply, and the name.
 pub(super) fn add_job(
     s: &Server,
     kind: &str,
-    at: (f64, f64),
+    spot: Spot,
     mut places: Positions,
 ) -> (Value, String) {
     let Some(d) = registry::by_key(kind) else {
@@ -50,7 +89,19 @@ pub(super) fn add_job(
             String::new(),
         );
     };
-    let name = suggest(&s.lock().net, d.name_prefix);
+    let (name, at) = {
+        let g = s.lock();
+        let at = match spot {
+            Spot::At(p) => p,
+            Spot::Near(p) => {
+                // (what was added a moment ago may not be drawn yet, but its place is known)
+                let known = g.net.layout.iter().flat_map(|l| l.nodes.values().copied());
+                let drawn = places.iter().map(|p| (p.1, p.2));
+                free_spot(p, &drawn.chain(known).collect::<Vec<_>>())
+            }
+        };
+        (suggest(&g.net, d.name_prefix), at)
+    };
     let (r, _) = s.dispatch(&format!("add {kind} {name}"));
     if r.is_ok() {
         places.push((name.clone(), model::snap_grid(at.0), model::snap_grid(at.1)));
@@ -60,14 +111,15 @@ pub(super) fn add_job(
 }
 
 /// `connect` with the kind of cable the endpoints want (`wiring::recommended_crossover`),
-/// the oracle's name for it, and the first free port of an endpoint whose port is not given.
+/// the oracle's name for it, and the first free port of an endpoint whose port is not given:
+/// the reply, and the name.
 fn connect_job(
     s: &Server,
     (a, pa): (&str, Option<String>),
     (b, pb): (&str, Option<String>),
     places: &Positions,
-) -> Value {
-    let line = {
+) -> (Value, String) {
+    let (line, name) = {
         let g = s.lock();
         let net = &g.net;
         let free = |n: &str| {
@@ -77,21 +129,29 @@ fn connect_job(
         };
         let (pa, pb) = (pa.or_else(|| free(a)), pb.or_else(|| free(b)));
         let (Some(pa), Some(pb)) = (pa.clone(), pb.clone()) else {
-            let full = if pa.is_none() { a } else { b };
-            return serde_json::json!({"ok": false, "detail": format!("{full} has no free port")});
+            let full = no_free_port(if pa.is_none() { a } else { b });
+            return (
+                serde_json::json!({"ok": false, "detail": full}),
+                String::new(),
+            );
         };
         let crossover = marionnet_core::wiring::recommended_crossover(net, a, b);
         let name = suggest(net, if crossover { "c" } else { "d" });
-        format!(
+        let line = format!(
             "connect {name} {a}:{pa} {b}:{pb}{}",
             if crossover { " --crossover" } else { "" }
-        )
+        );
+        (line, name)
     };
     let (r, _) = s.dispatch(&line);
     if r.is_ok() {
         keep(s, places);
     }
-    r.to_value()
+    (r.to_value(), name)
+}
+
+fn no_free_port(name: &str) -> String {
+    format!("{name} has no free port")
 }
 
 /// Rename a component (`rename`), or a cable, which the channel refuses to rename.
@@ -140,6 +200,19 @@ fn kind_icon(kind: marionnet_core::model::Kind) -> gtk::DrawingArea {
     a
 }
 
+/// The key of an action, at the end of its row of the dock.
+fn key_hint(action: &str) -> gtk::Label {
+    let key = app::key_of(action).and_then(gtk::accelerator_parse);
+    let key = key.map(|(key, modifiers)| gtk::accelerator_get_label(key, modifiers));
+    gtk::Label::builder()
+        .label(key.unwrap_or_default())
+        .xalign(1.0)
+        .hexpand(true)
+        .margin_start(6)
+        .css_classes(["caption", "dim-label"])
+        .build()
+}
+
 /// The dock: the kinds of the registry, by category. A click adds one in the middle of the
 /// view, a drag puts it where it is dropped.
 pub fn dock() -> (gtk::ScrolledWindow, gtk::Box) {
@@ -169,6 +242,7 @@ pub fn dock() -> (gtk::ScrolledWindow, gtk::Box) {
             let row = gtk::Box::builder().spacing(8).build();
             row.append(&kind_icon(d.kind));
             row.append(&gtk::Label::builder().label(d.title).xalign(0.0).build());
+            row.append(&key_hint(&format!("win.add-node::{}", d.key)));
             let b = gtk::Button::builder()
                 .child(&row)
                 .action_name("win.add-node")
@@ -193,7 +267,9 @@ pub fn dock() -> (gtk::ScrolledWindow, gtk::Box) {
     col.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let cable = gtk::ToggleButton::builder()
         .action_name("win.cable-tool")
-        .tooltip_text("Cable tool: drag from a component to another (Escape to leave)")
+        .tooltip_text(
+            "Draw cables: click a component, then another, or drag between them (Escape to leave)",
+        )
         .css_classes(["flat"])
         .build();
     let row = gtk::Box::builder().spacing(8).build();
@@ -206,6 +282,7 @@ pub fn dock() -> (gtk::ScrolledWindow, gtk::Box) {
             .build(),
     );
     row.append(&gtk::Label::new(Some("Cable")));
+    row.append(&key_hint("win.cable"));
     cable.set_child(Some(&row));
     col.append(&cable);
     let templates = gtk::Box::builder()
@@ -239,8 +316,8 @@ impl Ui {
             self.project_actions.borrow_mut().push(a);
         };
         action("add-node", string, |ui, kind| {
-            let at = ui.free_spot_near(ui.canvas.center());
-            glib::spawn_future_local(async move { ui.add_node(&kind, at).await });
+            let spot = Spot::Near(ui.canvas.center());
+            glib::spawn_future_local(async move { ui.add_node(&kind, spot).await });
         });
         action("add-node-at", string, |ui, p| {
             let w: Vec<&str> = p.split_whitespace().collect();
@@ -251,7 +328,10 @@ impl Ui {
             ) else {
                 return;
             };
-            glib::spawn_future_local(async move { ui.add_node(&kind, (x, y)).await });
+            glib::spawn_future_local(async move { ui.add_node(&kind, Spot::At((x, y))).await });
+        });
+        action("cable", None, |ui, _| {
+            glib::spawn_future_local(async move { ui.cable().await });
         });
         action("connect-at", string, |ui, p| {
             let end = |s: Option<&str>| {
@@ -286,11 +366,13 @@ impl Ui {
         });
         let tool = gio::SimpleAction::new_stateful("cable-tool", None, &false.to_variant());
         let ui = Rc::downgrade(self);
-        tool.connect_activate(move |a, _| {
-            let on = !a.state().and_then(|v| v.get::<bool>()).unwrap_or(false);
-            a.set_state(&on.to_variant());
+        tool.connect_activate(move |_, _| {
             if let Some(ui) = ui.upgrade() {
-                ui.canvas.set_wire_mode(on);
+                let tool = match ui.canvas.tool() {
+                    Tool::Off => Tool::Cables,
+                    _ => Tool::Off,
+                };
+                ui.take_tool(tool, None);
             }
         });
         self.window.add_action(&tool);
@@ -300,12 +382,16 @@ impl Ui {
         let ui = Rc::downgrade(self);
         self.canvas.on_drop(move |kind, at| {
             if let Some(ui) = ui.upgrade() {
-                glib::spawn_future_local(async move { ui.add_node(&kind, at).await });
+                glib::spawn_future_local(async move { ui.add_node(&kind, Spot::At(at)).await });
             }
         });
         let ui = Rc::downgrade(self);
         self.canvas.on_connect(move |a, b, at| {
-            if let Some(ui) = ui.upgrade() {
+            let Some(ui) = ui.upgrade() else { return };
+            if ui.canvas.tool() == Tool::OneCable {
+                ui.take_tool(Tool::Off, None);
+                glib::spawn_future_local(async move { ui.connect(&a, None, &b, None).await });
+            } else {
                 ui.pick_ports(a, b, at);
             }
         });
@@ -315,40 +401,123 @@ impl Ui {
                 ui.context_menu(target, at);
             }
         });
+        self.install_topology_keys();
     }
 
-    /// Near `p`, a place no component takes.
-    pub(super) fn free_spot_near(&self, p: (f64, f64)) -> (f64, f64) {
+    /// The keys of the page of the drawing ([`app::TOPOLOGY_SHORTCUTS`]). GTK gives them to it
+    /// wherever the keyboard is in the window, if whoever has it does not want them, and only as
+    /// long as the page is there to be seen.
+    fn install_topology_keys(self: &Rc<Self>) {
+        // a key that is held repeats, what it did does not: there would be no end of components
+        let repeats = Rc::new(Cell::new(false));
+        let down = Rc::new(RefCell::new(BTreeSet::new()));
+        let watch = gtk::EventControllerKey::new();
+        watch.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (r, d) = (repeats.clone(), down.clone());
+        watch.connect_key_pressed(move |_, _, code, _| {
+            r.set(!d.borrow_mut().insert(code));
+            glib::Propagation::Proceed
+        });
+        let d = down.clone();
+        watch.connect_key_released(move |_, _, code, _| {
+            d.borrow_mut().remove(&code);
+        });
+        self.window.add_controller(watch);
+        // (one that is let go elsewhere is not heard)
+        self.window
+            .connect_is_active_notify(move |_| down.borrow_mut().clear());
+
+        let all = gtk::ShortcutController::new();
+        all.set_scope(gtk::ShortcutScope::Global);
+        for (action, keys, _, _) in app::TOPOLOGY_SHORTCUTS {
+            let (ui, repeats) = (Rc::downgrade(self), repeats.clone());
+            let act = gtk::CallbackAction::new(move |_, _| match ui.upgrade() {
+                Some(ui) if ui.takes_topology_keys() => {
+                    if !repeats.get() {
+                        ui.act_by_key(action);
+                    }
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            });
+            let key = gtk::ShortcutTrigger::parse_string(&keys.join("|"));
+            all.add_shortcut(gtk::Shortcut::new(key, Some(act)));
+        }
+        self.split.add_controller(all);
+    }
+
+    /// Is a key for the drawing? Not what is typed in a text, nor while a dialog is open or
+    /// something is being dragged. (A menu keeps its keys by itself; so does a dialog, but not at
+    /// once.)
+    fn takes_topology_keys(&self) -> bool {
+        let text = |w: gtk::Widget| w.is::<gtk::Editable>() || w.is::<gtk::TextView>();
+        !GtkWindowExt::focus(&self.window).is_some_and(text)
+            && self.window.visible_dialog().is_none()
+            && !self.canvas.held()
+    }
+
+    /// The keys that follow are for what this one adds: the arrows, F2, Delete, and Escape for a
+    /// cable.
+    fn act_by_key(&self, action: &str) {
+        self.canvas.area.grab_focus();
+        if let Ok((name, target)) = gio::Action::parse_detailed_name(action) {
+            let _ = WidgetExt::activate_action(&self.window, &name, target.as_ref());
+        }
+    }
+
+    /// Take the cable tool, or leave it: the button of the dock shows it.
+    pub(super) fn take_tool(&self, tool: Tool, from: Option<&str>) {
+        let on = tool != Tool::Off;
+        let action = self.window.lookup_action("cable-tool");
+        if let Some(a) = action.and_downcast::<gio::SimpleAction>() {
+            a.set_state(&on.to_variant());
+        }
+        self.canvas.set_tool(tool, from);
+        if on {
+            self.canvas.area.grab_focus(); // (Escape leaves it)
+        }
+        // (it may be waiting for its turn on the screen)
+        let said = self.last_toast.borrow().clone();
+        if let Some(t) = said.filter(|t| t.title().as_deref() == Some(CLICK_TWO)) {
+            t.dismiss();
+        }
+    }
+
+    /// One cable, whose kind and ports are chosen here: between the two components selected, else
+    /// from the one selected to the next clicked, else between the next two clicked. Asked again
+    /// before that, it is given up.
+    async fn cable(&self) {
+        // what was asked before is there, and selected, if this is about it
+        self.link.with_server(|_| ()).await;
+        if self.canvas.tool() == Tool::OneCable {
+            self.take_tool(Tool::Off, None);
+            return;
+        }
         let m = self.canvas.model();
-        let taken = |q: (f64, f64)| {
-            m.nodes.iter().any(|n| {
-                n.placed
-                    && (n.pos.0 - q.0).abs() < 2.5 * model::HALF
-                    && (n.pos.1 - q.1).abs() < 3.0 * model::HALF
-            })
-        };
-        let step = 2.0 * model::GRID * 5.0;
-        for ring in 0..20 {
-            for k in 0..=(ring * 8).max(1) {
-                let a = std::f64::consts::TAU * f64::from(k) / f64::from((ring * 8).max(1));
-                let q = (
-                    p.0 + f64::from(ring) * step * a.cos(),
-                    p.1 + f64::from(ring) * step * a.sin(),
-                );
-                if !taken(q) {
-                    return q;
+        let ends: Vec<&str> = m.selection.iter().map(String::as_str).collect();
+        match ends[..] {
+            [a, b] => {
+                if let Some(name) = self.connect(a, None, b, None).await {
+                    self.canvas.select_added_cable(&name);
                 }
             }
+            [a] if m.node(a).is_some() && m.free_ports(a).is_empty() => {
+                self.toast(&no_free_port(a));
+            }
+            [a] => self.take_tool(Tool::OneCable, Some(a)),
+            _ => {
+                self.take_tool(Tool::OneCable, None);
+                self.toast(CLICK_TWO);
+            }
         }
-        p
     }
 
-    pub async fn add_node(&self, kind: &str, at: (f64, f64)) {
+    pub async fn add_node(&self, kind: &str, spot: Spot) {
         let kind = kind.to_string();
         let places = self.canvas.places();
         let job = self
             .link
-            .with_server(move |s| add_job(s, &kind, at, places));
+            .with_server(move |s| add_job(s, &kind, spot, places));
         if let Some((r, name)) = job.await {
             if self.report(&r) {
                 self.canvas.select_added(&name);
@@ -356,16 +525,21 @@ impl Ui {
         }
     }
 
-    pub async fn connect(&self, a: &str, pa: Option<String>, b: &str, pb: Option<String>) {
+    /// The name of the new cable, if there is one.
+    pub async fn connect(
+        &self,
+        a: &str,
+        pa: Option<String>,
+        b: &str,
+        pb: Option<String>,
+    ) -> Option<String> {
         let (a, b) = (a.to_string(), b.to_string());
         let places = self.canvas.places();
-        if let Some(r) = self
+        let job = self
             .link
-            .with_server(move |s| connect_job(s, (&a, pa), (&b, pb), &places))
-            .await
-        {
-            self.report(&r);
-        }
+            .with_server(move |s| connect_job(s, (&a, pa), (&b, pb), &places));
+        let (r, name) = job.await?;
+        self.report(&r).then_some(name)
     }
 
     /// After a cable drawn from `a` to `b`: the ports to use, asked only when there is a
@@ -375,7 +549,7 @@ impl Ui {
         let (fa, fb) = (m.free_ports(&a), m.free_ports(&b));
         for (n, f) in [(&a, &fa), (&b, &fb)] {
             if f.is_empty() {
-                self.toast(&format!("{n} has no free port"));
+                self.toast(&no_free_port(n));
                 return;
             }
         }
@@ -566,6 +740,8 @@ impl Ui {
                         Some("win.add-node-at"),
                         Some(&format!("{} {} {}", d.key, w.0, w.1).to_variant()),
                     );
+                    let key = app::key_of(&format!("win.add-node::{}", d.key));
+                    item.set_attribute_value("accel", key.map(|k| k.to_variant()).as_ref());
                     add.append_item(&item);
                 }
                 menu.append_section(Some("Add"), &add);
