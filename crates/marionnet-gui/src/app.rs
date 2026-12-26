@@ -697,8 +697,8 @@ mod tests {
         a.iter().map(|s| s.to_string()).collect()
     }
 
-    /// Each kind of component has its key, in its name (a machine is a host), and no key does two
-    /// things.
+    /// Each kind of component has its key, in its name (a machine is a host), no key does two
+    /// things, and the guide has those of the drawing.
     #[test]
     fn the_keys() {
         for d in marionnet_core::registry::all() {
@@ -716,6 +716,13 @@ mod tests {
         let all: Vec<&str> = window.chain(canvas).collect();
         let once: std::collections::BTreeSet<&str> = all.iter().copied().collect();
         assert_eq!(all.len(), once.len(), "{all:?}");
+        let guide = include_str!("../../../USER-GUIDE.md");
+        for (action, keys, _, _) in TOPOLOGY_SHORTCUTS {
+            let key = keys[0].replace(">", "+").replace('<', "");
+            let (modifiers, letter) = key.rsplit_once('+').unwrap();
+            let key = format!("`{modifiers}+{}`", letter.to_uppercase());
+            assert!(guide.contains(&key), "{action}: no {key} in the guide");
+        }
     }
 
     #[test]
