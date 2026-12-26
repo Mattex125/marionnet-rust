@@ -1144,7 +1144,7 @@ impl Ui {
         });
         add("save", None, true, |ui, _| {
             glib::spawn_future_local(async move {
-                ui.cells_given().await;
+                ui.texts_given().await;
                 let r = ui.link.request("save").await;
                 if ui.report(&r) {
                     ui.toast("Project saved");
@@ -1192,7 +1192,7 @@ impl Ui {
         });
         add("start-all", None, true, |ui, _| {
             glib::spawn_future_local(async move {
-                ui.cells_given().await;
+                ui.texts_given().await;
                 let r = ui.link.request("start-all").await;
                 ui.report(&r);
             });
@@ -1275,7 +1275,7 @@ impl Ui {
     }
 
     async fn ask_to_save(&self) -> Option<Option<bool>> {
-        self.cells_given().await;
+        self.texts_given().await;
         // as the core has it: what is shown comes a moment later. And when it has nothing to
         // save now, what was asked just before may still be on its way
         let to_save = |st: &State| (st.active() && !st.saved()).then(|| st.what_discarding_loses());
@@ -1576,7 +1576,7 @@ impl Ui {
     }
 
     pub async fn save_as(&self, path: &Path) {
-        self.cells_given().await;
+        self.texts_given().await;
         let p = path.to_path_buf();
         if self.report(&self.project_call(move |s| s.save_as(&p)).await) {
             self.toast("Project saved");
@@ -1584,7 +1584,7 @@ impl Ui {
     }
 
     pub async fn copy_to(&self, path: &Path) {
-        self.cells_given().await;
+        self.texts_given().await;
         let p = path.to_path_buf();
         if self.report(&self.project_call(move |s| s.copy_to(&p)).await) {
             self.toast(&format!("Project copied to {}", path.display()));

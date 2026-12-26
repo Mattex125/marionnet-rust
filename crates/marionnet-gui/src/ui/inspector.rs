@@ -17,7 +17,7 @@
 use super::Ui;
 use crate::ui::sim::NODE_ACTIONS;
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gdk, glib};
 use marionnet_core::control::Server;
 use marionnet_core::registry::{self, ChoiceSource, FieldSpec, FieldType};
 use serde_json::{json, Value};
@@ -261,7 +261,13 @@ impl Editor {
                     r.set_position(-1);
                 }
             }
-            Editor::Spin(r) => r.set_value(v.parse().unwrap_or(0.0)),
+            Editor::Spin(r) => {
+                r.set_value(v.parse().unwrap_or(0.0));
+                // (what is typed stays there, when the value was this already)
+                if r.text() != v {
+                    r.set_text(v);
+                }
+            }
             Editor::Switch(r) => r.set_active(v == "true"),
             Editor::Combo(r, opts) => {
                 let at = opts.borrow().iter().position(|o| o == v);
@@ -637,7 +643,9 @@ impl Inspector {
     pub(super) fn renamed(&self, old: &str, new: &str) {
         if let Some(l) = self.loaded.borrow_mut().as_mut().filter(|l| l.name == old) {
             l.name = new.to_string();
-            *self.target.borrow_mut() = Some(new.to_string());
+        }
+        if let Some(target) = self.target.borrow_mut().as_mut().filter(|t| *t == old) {
+            *target = new.to_string();
         }
     }
 
@@ -896,7 +904,10 @@ impl Ui {
             c.borrow_mut().0 = true;
         }
         self.inspector.loading.set(false);
-        self.apply_edit(key.to_string(), value.to_string()).await;
+        let loaded = self.inspector.loaded.borrow().clone();
+        if let Some(l) = loaded {
+            self.apply_edit(l, key.to_string(), value.to_string()).await;
+        }
     }
 
     /// Draw the activity strip of the inspected component (from the canvas's model: its
@@ -1142,13 +1153,11 @@ impl Ui {
                 r.set_value(value.parse().unwrap_or(min as f64));
                 let ui = Rc::downgrade(self);
                 r.connect_value_notify(move |r| {
-                    let Some(ui) = ui.upgrade() else { return };
-                    if ui.inspector.loading.get() {
-                        return;
+                    if let Some(ui) = ui.upgrade() {
+                        ui.edit_field(&key, format!("{}", r.value() as i64));
                     }
-                    let (k, v) = (key.clone(), format!("{}", r.value() as i64));
-                    glib::spawn_future_local(async move { ui.apply_edit(k, v).await });
                 });
+                self.mind_the_field(&r);
                 Editor::Spin(r)
             }
             FieldType::Choice(_) => {
@@ -1165,14 +1174,10 @@ impl Ui {
                 let opts = Rc::new(RefCell::new(opts));
                 let o2 = opts.clone();
                 r.connect_selected_notify(move |r| {
-                    let Some(ui) = ui.upgrade() else { return };
-                    if ui.inspector.loading.get() {
-                        return;
-                    }
                     let v = o2.borrow().get(r.selected() as usize).cloned();
-                    let v = v.unwrap_or_default();
-                    let k = key.clone();
-                    glib::spawn_future_local(async move { ui.apply_edit(k, v).await });
+                    if let Some(ui) = ui.upgrade() {
+                        ui.edit_field(&key, v.unwrap_or_default());
+                    }
                 });
                 Editor::Combo(r, opts)
             }
@@ -1213,22 +1218,96 @@ impl Ui {
     fn connect_entry(self: &Rc<Self>, r: &adw::EntryRow, key: String) {
         let ui = Rc::downgrade(self);
         r.connect_apply(move |r| {
-            let Some(ui) = ui.upgrade() else { return };
-            let (k, v) = (key.clone(), r.text().to_string());
-            glib::spawn_future_local(async move { ui.apply_edit(k, v).await });
+            if let Some(ui) = ui.upgrade() {
+                ui.edit_field(&key, r.text().to_string());
+            }
         });
+        self.mind_the_field(r);
     }
 
     fn connect_switch(self: &Rc<Self>, r: &adw::SwitchRow, key: String) {
         let ui = Rc::downgrade(self);
         r.connect_active_notify(move |r| {
-            let Some(ui) = ui.upgrade() else { return };
-            if ui.inspector.loading.get() {
-                return;
+            if let Some(ui) = ui.upgrade() {
+                ui.edit_field(&key, r.is_active().to_string());
             }
-            let (k, v) = (key.clone(), r.is_active().to_string());
-            glib::spawn_future_local(async move { ui.apply_edit(k, v).await });
         });
+    }
+
+    /// What is written in a field is given when the field is left, as with Enter (a number does
+    /// so by itself); Escape puts back what was there.
+    fn mind_the_field(self: &Rc<Self>, row: &impl IsA<gtk::Widget>) {
+        let focus = gtk::EventControllerFocus::new();
+        let ui = Rc::downgrade(self);
+        focus.connect_leave(move |c| {
+            let (Some(ui), Some(row)) = (ui.upgrade(), c.widget()) else {
+                return;
+            };
+            // (one who goes to another window comes back to it)
+            let here = |w: gtk::Widget| w.is_ancestor(&row);
+            if !GtkWindowExt::focus(&ui.window).is_some_and(here) {
+                ui.give_field(&row);
+            }
+        });
+        row.add_controller(focus);
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let ui = Rc::downgrade(self);
+        keys.connect_key_pressed(move |c, key, _, _| {
+            let back = match (key, ui.upgrade(), c.widget()) {
+                (gdk::Key::Escape, Some(ui), Some(row)) => ui.put_back(&row),
+                _ => false,
+            };
+            glib::Propagation::from(back)
+        });
+        row.add_controller(keys);
+    }
+
+    /// The field of this row, if somebody is writing in it: its key, its editor, and what was
+    /// there.
+    fn written_in(&self, row: &gtk::Widget) -> Option<(String, Editor, String)> {
+        let editors = self.inspector.editors.borrow();
+        let mut written = editors.iter().filter(|e| e.being_written());
+        let e = written.find(|e| e.editor.row() == *row)?;
+        let before = e.read.borrow().clone();
+        Some((e.key.clone(), e.editor.clone(), before))
+    }
+
+    /// Give what is written in the field of a row, as Enter does.
+    pub(super) fn give_field(&self, row: &gtk::Widget) {
+        match self.written_in(row) {
+            Some((_, Editor::Entry(r), _)) => {
+                // (the button that gives it goes away)
+                r.set_show_apply_button(false);
+                r.set_show_apply_button(true);
+                r.emit_by_name::<()>("apply", &[]);
+            }
+            Some((_, Editor::Spin(r), _)) => r.update(),
+            _ => {}
+        }
+    }
+
+    /// Put back what was in the field of a row. `false`: nobody is writing in it.
+    fn put_back(&self, row: &gtk::Widget) -> bool {
+        let Some((key, editor, before)) = self.written_in(row) else {
+            return false;
+        };
+        self.inspector.loading.set(true);
+        editor.show(&before);
+        self.inspector.loading.set(false);
+        self.inspector.accepted(&key, &before);
+        true
+    }
+
+    /// A person gives a value to a field: of what the panel shows now, for in a moment it may
+    /// show another component, or none.
+    fn edit_field(self: &Rc<Self>, key: &str, value: String) {
+        let i = &self.inspector;
+        let Some(l) = i.loaded.borrow().clone().filter(|_| !i.loading.get()) else {
+            return;
+        };
+        let (ui, key) = (self.clone(), key.to_string());
+        self.edits(async move { ui.apply_edit(l, key, value).await });
     }
 
     /// Read the journal chosen, while its page is the one shown. One the guest has not written
@@ -1394,7 +1473,10 @@ impl Ui {
                 .to_string();
             *cell.borrow_mut() = (enabled.is_active(), text.clone());
             ui.inspector.script_enabled.set(Some(enabled.is_active()));
-            ui.apply_edit(key, text).await;
+            let loaded = ui.inspector.loaded.borrow().clone();
+            if let Some(l) = loaded {
+                ui.apply_edit(l, key, text).await;
+            }
         });
     }
 
@@ -1425,10 +1507,7 @@ impl Ui {
     }
 
     /// The verb an edit is.
-    async fn apply_edit(self: &Rc<Self>, key: String, value: String) {
-        let Some(l) = self.inspector.loaded.borrow().clone() else {
-            return;
-        };
+    async fn apply_edit(self: &Rc<Self>, l: Loaded, key: String, value: String) {
         let name = l.name.clone();
         let running = l.state == "on" || l.state == "sleeping";
         let spec = l.specs.iter().find(|f| f.key == key).cloned();
@@ -1436,10 +1515,12 @@ impl Ui {
             .as_ref()
             .and_then(|f| validate(&l.kind, &key, f.ty, &value))
         {
-            self.show_refusal(&key, e);
+            self.refused(&name, &key, e);
             return;
         }
-        self.inspector.sends(&key, &value, true);
+        if self.inspector_ready(&name) {
+            self.inspector.sends(&key, &value, true);
+        }
         let needs_choice = running
             && (key.starts_with("ifconfig:") || (key.starts_with("defects:") && l.kind != "cable"));
         let restart = if needs_choice {
@@ -1501,25 +1582,24 @@ impl Ui {
             let (n, k, v) = (name.clone(), key.clone(), value.clone());
             self.project_call(move |s| s.set_field(&n, &k, &v)).await
         };
-        // (the panel may show another component by now, or none)
-        let here = self.inspector_ready(&name);
-        if here {
+        // (the panel may show another component by now, or none, or be going to)
+        let shown = self.inspector_ready(&name);
+        let chosen = self.inspector.target().as_ref() == Some(&name);
+        if shown {
             self.inspector.sends(&key, &value, false);
         }
-        let ok = reply["ok"] == true;
-        let detail = reply["detail"].as_str().unwrap_or("refused").to_string();
-        if ok {
-            if here {
+        if reply["ok"] == true {
+            if shown {
                 self.inspector.accepted(&key, &value);
             }
             if key == "name" {
                 self.inspector.renamed(&name, &value);
-                if l.kind == "cable" {
+                if chosen && l.kind == "cable" {
                     self.canvas.select_cable(Some(&value));
-                } else {
+                } else if chosen {
                     self.canvas.select(&[value.as_str()]);
                 }
-            } else if key == "crossover" {
+            } else if key == "crossover" && chosen {
                 self.canvas.select_cable(Some(&name));
             }
             self.read_inspected().await;
@@ -1527,15 +1607,21 @@ impl Ui {
             if key == "name" {
                 self.canvas.expect_rename(&name, &value, false);
             }
-            // (whoever has gone on, to add another component with a key perhaps, does not see it
-            // on its field)
-            let in_panel = |w: gtk::Widget| w.is_ancestor(&self.inspector.root);
-            if !here || !GtkWindowExt::focus(&self.window).is_some_and(in_panel) {
-                self.toast(&format!("{name}: {detail}"));
-            }
-            if here {
-                self.show_refusal(&key, detail);
-            }
+            let detail = reply["detail"].as_str().unwrap_or("refused");
+            self.refused(&name, &key, detail.to_string());
+        }
+    }
+
+    /// A value was refused: it is said on its field, and to whoever has gone on, to add another
+    /// component perhaps, who does not look there.
+    fn refused(&self, name: &str, key: &str, detail: String) {
+        let shown = self.inspector_ready(name);
+        let in_panel = |w: gtk::Widget| w.is_ancestor(&self.inspector.root);
+        if !shown || !GtkWindowExt::focus(&self.window).is_some_and(in_panel) {
+            self.toast(&format!("{name}: {detail}"));
+        }
+        if shown {
+            self.show_refusal(key, detail);
         }
     }
 

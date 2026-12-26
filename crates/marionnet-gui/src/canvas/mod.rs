@@ -64,6 +64,22 @@ enum Drag {
     },
 }
 
+impl Drag {
+    /// What is being dragged has the names that there are now.
+    fn rename(&mut self, now: impl Fn(String) -> String) {
+        use std::mem::take;
+        match self {
+            Drag::Move { starts, .. } => {
+                let all = take(starts).into_iter();
+                *starts = all.map(|(n, at)| (now(n), at)).collect();
+            }
+            Drag::Rubber { base, .. } => *base = take(base).into_iter().map(now).collect(),
+            Drag::Wire { from, .. } => *from = now(take(from)),
+            Drag::None | Drag::Pan { .. } => {}
+        }
+    }
+}
+
 /// The cable tool: the primary button draws cables, instead of selecting and moving.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
@@ -281,18 +297,21 @@ impl Canvas {
     /// Returns whether there is something for Graphviz to place.
     pub fn set_scene(&self, scene: &Scene, fresh: bool) -> bool {
         let before = self.model.borrow().selection.clone();
-        let mut from = self.wire_from.take();
+        let mut names = BTreeMap::new();
         let added = {
             let mut m = self.model.borrow_mut();
             let chosen = m.selection.iter();
             let new: Vec<String> = chosen.filter(|n| !m.shows(n)).cloned().collect();
-            // (the component where a cable begins may have another name now)
-            let renamed = m.renamed.iter().find(|(_, o)| from.as_ref() == Some(*o));
-            let renamed = renamed.map(|(new, _)| new.clone());
+            let there = |n: &str| scene.nodes.iter().any(|m| m.name == n);
+            let renamed = m.renamed.iter().filter(|(new, _)| there(new));
+            names.extend(renamed.map(|(new, old)| (old.clone(), new.clone())));
             m.apply(scene, fresh);
-            from = renamed.filter(|n| m.node(n).is_some()).or(from);
             new.iter().any(|n| m.node(n).is_some())
         };
+        // where a cable begins, and what is being dragged, may have another name now
+        let now = |name: String| names.get(&name).cloned().unwrap_or(name);
+        let from = self.wire_from.take().map(now);
+        self.drag.borrow_mut().rename(now);
         // a drag under way: what is being moved stays where the pointer has it
         if let Drag::Move { starts, delta, .. } = &*self.drag.borrow() {
             if !fresh {

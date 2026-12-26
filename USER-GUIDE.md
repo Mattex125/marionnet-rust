@@ -187,8 +187,9 @@ Selecting one component or one cable opens the panel on the right:
 - **Journals** of a machine or router (boot, startup script, console, commands…), and
   **Actions**.
 
-What you write in a field is given with `Enter`, or with the check mark beside it. A value the
-network refuses is shown in red on its field, with the reason.
+What you write in a field is given when you leave it, with `Enter`, with the check mark beside it
+or by going elsewhere; `Escape` puts back what was there. A value the network refuses is shown in
+red on its field, with the reason.
 
 ## The tables
 
@@ -286,9 +287,9 @@ debug mode, whether to keep every snapshot when saving, and where the next proje
 while open. **Keyboard Shortcuts** (`Ctrl+?`) lists every key.
 
 Those that [draw the network](#drawing-the-network) act in the **Topology** view only, and not while
-you are writing in a field: they act again once `Enter` has given what you wrote. `Ctrl+C` on a
-selected text copies it, as everywhere. No shortcut acts while a question is open, and a key held
-down does its thing once: it adds one component, not many. (The arrows and the zoom go on.)
+you are writing in a field: they act again after `Enter`, or `Escape`. `Ctrl+C` on a selected text
+copies it, as everywhere. No shortcut acts while a question is open, and a key held down does its
+thing once: it adds one component, not many. (The arrows and the zoom go on.)
 
 The original Marionnet has other letters, which it does not show: there `Ctrl+M` is a machine,
 `Ctrl+H` a hub, and `Ctrl+W` closes the project, as `Ctrl+Shift+W` does here.

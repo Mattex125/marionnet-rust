@@ -62,7 +62,8 @@ pub struct Tables {
     /// The latest read of the tables: an older one still on its way, when it lands, shows
     /// nothing (it may have been read with another filter).
     generation: std::cell::Cell<u64>,
-    /// The edits of the cells that are on their way to the core: it ends when they all have.
+    /// The edits, of the cells and of the panel, that are on their way to the core: it ends when
+    /// they all have.
     edits: std::cell::RefCell<Option<glib::JoinHandle<()>>>,
 }
 
@@ -613,8 +614,8 @@ impl Ui {
         });
     }
 
-    /// The edit of a cell goes to the core.
-    fn edits(&self, edit: impl std::future::Future<Output = ()> + 'static) {
+    /// An edit of a person goes to the core.
+    pub(super) fn edits(&self, edit: impl std::future::Future<Output = ()> + 'static) {
         let others = self.tables.edits.take();
         let all = glib::spawn_future_local(async move {
             edit.await;
@@ -625,9 +626,12 @@ impl Ui {
         self.tables.edits.replace(Some(all));
     }
 
-    /// What is being written in a cell is given, and the core has it, with whatever there was to
-    /// ask about it: it is a part of what is saved, left or started.
-    pub(super) async fn cells_given(&self) {
+    /// What is being written, in a cell or in a field of the panel, is given, and the core has
+    /// it, with whatever there was to ask about it: it is a part of what is saved, left or started.
+    pub(super) async fn texts_given(&self) {
+        let field = GtkWindowExt::focus(&self.window);
+        let field = field.and_then(|w| w.ancestor(adw::PreferencesRow::static_type()));
+        field.inspect(|row| self.give_field(row));
         let t = &self.tables;
         for table in [&t.interfaces, &t.defects, &t.history, &t.documents] {
             table.give();

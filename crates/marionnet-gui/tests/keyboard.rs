@@ -596,9 +596,9 @@ async fn fields(p: &Person, dir: &Path) -> R {
     check(&format!("the text given: {now}"), now.ends_with("second"))?;
 
     // what is refused is still being written, and whoever has gone on is told
-    let heard = ui.toasts_shown().len();
-    let said = || ui.toasts_shown().split_off(heard);
     for (keys, told) in [("Return", false), ("Return ctrl+d", true)] {
+        let heard = ui.toasts_shown().len();
+        let said = || ui.toasts_shown().split_off(heard);
         p.field("H1", "Name").await?.grab_focus();
         p.keys("ctrl+a").await?;
         p.does("type --delay 0 S1").await?;
@@ -609,6 +609,9 @@ async fn fields(p: &Person, dir: &Path) -> R {
             let why = ui.inspector_error("name");
             check("the name of another is taken", why.is_some())?;
             p.nothing("in a field that is refused").await?;
+            p.keys("Escape").await?;
+            let why = ui.inspector_error("name");
+            check("put back, it is still refused", why.is_none())?;
         }
         let this = |t: &String| t.starts_with("H1: ");
         let is_told = said().iter().any(this);
@@ -617,6 +620,113 @@ async fn fields(p: &Person, dir: &Path) -> R {
         ui.canvas.select(&[]);
     }
     Ok(())
+}
+
+/// A field that is left gives what is written in it, wherever one goes; Escape puts back what was
+/// there.
+async fn left(p: &Person, dir: &Path) -> R {
+    let ui = &p.ui;
+    p.begins(&dir.join("left.mar")).await?;
+    p.adds("ctrl+w").await?;
+    p.adds("ctrl+u").await?;
+    let empty = async || -> R {
+        let corner = || p.in_window(&ui.canvas.area, (12.0, 12.0));
+        p.goes_to(corner).await?;
+        p.does("click 1").await
+    };
+    let writes = async |name: &str, title: &str, text: &str| -> R {
+        let row = p.field(name, title).await?;
+        p.clicks_on(row.upcast_ref()).await?;
+        p.keys("ctrl+a").await?;
+        p.does(&format!("type --delay 0 {text}")).await
+    };
+    let has = async |name: &str, key: &str, value: &str, after: &str| -> R {
+        let now = p.has(name, key).await;
+        check(
+            &format!("{after}, the {key} of {name}: {now}"),
+            now == value,
+        )
+    };
+
+    // to a place where there is nothing: the panel closes
+    writes("S1", "Label", "uplink").await?;
+    empty().await?;
+    check("S1 is still chosen", ui.canvas.model().selection.is_empty())?;
+    has("S1", "label", "uplink", "a click on nothing").await?;
+    let ports = async |name: &str, n: &str| -> R {
+        let row = p.field(name, "Ports").await?;
+        let all = all_under(row.upcast_ref()).into_iter();
+        let number = all.into_iter().find(|w| w.is::<gtk::Text>());
+        p.clicks_on(&number.ok_or("no number")?).await?;
+        p.keys("ctrl+a").await?;
+        p.does(&format!("type --delay 0 {n}")).await
+    };
+    ports("S1", "8").await?;
+    empty().await?;
+    has("S1", "port_no", "8", "a click on nothing").await?;
+
+    // to another component, which is the one chosen then, though this one gets its name now
+    writes("S1", "Name", "centre").await?;
+    p.clicks("H1").await?;
+    has("centre", "name", "centre", "a click on H1").await?;
+    until("the panel of H1", || ui.inspector_ready("H1")).await?;
+    let chosen = ui.canvas.model().selection;
+    check(&format!("chosen: {chosen:?}"), chosen.iter().eq(["H1"]))?;
+    // to the same one, to move it
+    writes("centre", "Name", "core1").await?;
+    p.points_to("centre").await?;
+    let at = |name: &str| ui.canvas.model().node(name).map(|n| n.pos);
+    let from = at("centre").ok_or("no centre")?;
+    let steps = "mousemove_relative -- 0 40 mousemove_relative -- 0 40";
+    p.does(&format!("mousedown 1 {steps}")).await?;
+    has("core1", "name", "core1", "taken with the pointer").await?;
+    p.does(&format!("{steps} mouseup 1")).await?;
+    ui.canvas.let_go().await;
+    let to = at("core1").ok_or("no core1")?;
+    let moved = to.0 == from.0 && to.1 > from.1 + 100.0;
+    check(&format!("from {from:?} it goes to {to:?}"), moved)?;
+
+    // Escape puts back what was there, and the keys are the drawing's again
+    writes("H1", "Label", "no").await?;
+    p.keys("Escape").await?;
+    let new = p.adds("ctrl+g").await?.0;
+    check(&format!("after Escape, ctrl+g adds {new:?}"), new == ["G1"])?;
+    has("H1", "label", "", "Escape").await?;
+    ports("core1", "12").await?;
+    p.keys("Escape").await?;
+    empty().await?;
+    has("core1", "port_no", "8", "Escape").await?;
+
+    // what is being written is saved
+    writes("H1", "Label", "saved").await?;
+    p.keys("ctrl+s").await?;
+    until("the project saved", || ui.project().saved).await?;
+    has("H1", "label", "saved", "Ctrl+S").await?;
+    // to another window, from which one comes back: it is still being written
+    p.does("type --delay 0 _half").await?;
+    let windows = || gtk::Window::toplevels().n_items();
+    p.keys("ctrl+question").await?;
+    until("the list of the keys", || windows() > 1).await?;
+    glib::timeout_future(Duration::from_millis(300)).await;
+    has("H1", "label", "saved", "another window").await?;
+    p.keys("Escape").await?;
+    until("the end of the list", || windows() == 1).await?;
+    p.does(&format!("{THE_WINDOW} windowfocus")).await?;
+    until("the window again", || ui.window.is_active()).await?;
+    p.does("type --delay 0 _whole").await?;
+    empty().await?;
+    has("H1", "label", "saved_half_whole", "the window again").await?;
+
+    // what is not taken is said
+    let heard = ui.toasts_shown().len();
+    writes("H1", "Name", "core1").await?;
+    empty().await?;
+    let said = ui.toasts_shown().split_off(heard);
+    let this = |t: &String| t.starts_with("H1: ") && t.contains("core1");
+    check(
+        &format!("a name that is taken: {said:?}"),
+        said.iter().any(this),
+    )
 }
 
 /// The cells of the tables: what is written in one is given when it is left, however that is, and
@@ -1258,6 +1368,7 @@ fn main() {
                 arranging(&p, &d).await?;
                 elsewhere(&p, &d).await?;
                 fields(&p, &d).await?;
+                left(&p, &d).await?;
                 cells(&p, &d).await?;
                 cables(&p, &d).await?;
                 closing(&p, &d).await?;
