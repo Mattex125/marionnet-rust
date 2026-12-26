@@ -14,11 +14,11 @@ use marionnet_core::control::Server;
 use marionnet_core::inventory::Inventory;
 use marionnet_core::project::State;
 use marionnet_gui::link::CoreLink;
-use marionnet_gui::table::Row;
+use marionnet_gui::table::{Row, Table};
 use marionnet_gui::ui::Ui;
 use serde_json::{json, Value};
-use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -349,6 +349,102 @@ fn cell(table: &gtk::ColumnView, text: &str) -> Result<gtk::EditableLabel, Strin
     find(table.upcast_ref(), text).ok_or_else(|| format!("no cell shows {text:?}"))
 }
 
+/// The rows of a table come and go: what is shown is what is given, those that stay are left where
+/// they are, with the one that is chosen, and those that go together go at once (the view is made
+/// again each time: one by one, a component with its ports took two seconds).
+fn rows_come_and_go() -> R {
+    let table = Table::new(&["Name", "Value"]);
+    let model = table.view.model().ok_or("no rows")?;
+    let changes = Rc::new(Cell::new(0));
+    let c = changes.clone();
+    model.connect_items_changed(move |_, _, _, _| c.set(c.get() + 1));
+    let row = |id: u32, value: u32| Row {
+        cells: vec![id.to_string(), value.to_string()],
+        id: id.to_string(),
+        key: vec![id.to_string()],
+        ..Row::default()
+    };
+    let shows = |rows: &[Row], what: &str| -> Result<u32, String> {
+        changes.set(0);
+        table.set_rows(rows.to_vec());
+        match table.rows() == rows {
+            true => Ok(changes.get()),
+            false => Err(format!("{what}: {rows:?} is shown as {:?}", table.rows())),
+        }
+    };
+    let all: Vec<Row> = (0..60).map(|id| row(id, 0)).collect();
+    let but = |gone: &dyn Fn(usize) -> bool| -> Vec<Row> {
+        let kept = (0..60).filter(|i| !gone(*i));
+        kept.map(|i| all[i].clone()).collect()
+    };
+    let some = but(&|i| (10..35).contains(&i));
+    let two = but(&|i| !(20..40).contains(&i));
+    for (rows, what, times) in [
+        (&all, "sixty rows", 1),
+        (&some, "one component less", 1),
+        (&all, "it is there again", 1),
+        (&two, "two less", 2),
+        (&all, "both again", 2),
+        (&vec![], "none", 1),
+    ] {
+        let n = shows(rows, what)?;
+        if n != times {
+            return Err(format!("{what}: the view was made again {n} times"));
+        }
+    }
+
+    // anything after anything else
+    let mut seed = 1u32;
+    let mut any = move |n: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % n
+    };
+    let objects = |rows: &[Row]| -> BTreeMap<String, glib::Object> {
+        let at = |i: usize| model.item(i as u32);
+        let all = rows.iter().enumerate();
+        all.filter_map(|(i, r)| Some((r.id.clone(), at(i)?)))
+            .collect()
+    };
+    let mut before: (Vec<Row>, bool) = (vec![], false);
+    for step in 0..3000 {
+        let mut rows: Vec<Row> = vec![];
+        for id in 0..14 {
+            if any(3) > 0 {
+                rows.push(row(id, any(4)));
+            }
+        }
+        let mixed = any(4) == 0 && rows.len() > 1;
+        if mixed {
+            let n = rows.len() as u32;
+            rows.swap(any(n) as usize, any(n) as usize);
+        }
+        let were = objects(&before.0);
+        let chosen = table.selected().map(|r| r.id);
+        shows(&rows, &format!("step {step}"))?;
+        if !mixed && !before.1 {
+            for (id, now) in objects(&rows) {
+                if were.get(&id).is_some_and(|was| *was != now) {
+                    return Err(format!("step {step}: the row {id} is another one"));
+                }
+            }
+            let stays = chosen.filter(|id| rows.iter().any(|r| r.id == *id));
+            let now = table.selected().map(|r| r.id);
+            if stays.is_some() && now != stays {
+                return Err(format!(
+                    "step {step}: {stays:?} was chosen, and now {now:?}"
+                ));
+            }
+        }
+        if !rows.is_empty() {
+            let i = any(rows.len() as u32) as usize;
+            table.select_key(&rows[i].key);
+        }
+        before = (rows, mixed);
+    }
+    eprintln!("tables: the rows come and go");
+    Ok(())
+}
+
 /// What a script changes arrives in a table without moving the person who is at it: the row
 /// chosen stays the chosen one, a cell being written is left alone (the change arrives when it
 /// is left), and the keyboard never stays on a row that is gone.
@@ -576,7 +672,10 @@ fn main() {
     let app = marionnet_gui::app::application(CoreLink::new(server), None, move |ui| {
         let (out, d) = (out.clone(), d.clone());
         glib::spawn_future_local(async move {
-            let mut r = cells_and_menus(ui.clone(), d.clone()).await;
+            let mut r = rows_come_and_go();
+            if r.is_ok() {
+                r = cells_and_menus(ui.clone(), d.clone()).await;
+            }
             if r.is_ok() {
                 r = a_person_at_a_table(ui.clone(), d.clone()).await;
             }

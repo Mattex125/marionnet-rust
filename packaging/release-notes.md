@@ -115,7 +115,10 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
   column one word wide. A key held down did its thing again and again: `Enter` on a running switch
   opened ten terminals, and the key that closes the project asked twenty times whether to save,
   each question on top of the others. Now it does it once. And once the menu of a component had
-  closed, `Delete` and the arrows did nothing: the keyboard was no longer on the drawing.
+  closed, `Delete` and the arrows did nothing: the keyboard was no longer on the drawing. With a
+  few machines and switches, a component taken away stopped the window for two seconds as soon as
+  a table was shown: now it is not noticed. A journal scrolls under what chooses it, with no empty
+  pages at its end.
 - *What you write.* In the tables an address, a click on the next cell, another address: the second
   was often lost, because the cell you had left took the keyboard back. In the panel a number was
   lost with a click on the drawing, and a text with anything but `Enter`. Now what you write is

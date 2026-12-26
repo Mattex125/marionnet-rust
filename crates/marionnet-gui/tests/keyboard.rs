@@ -64,16 +64,33 @@ fn all_under(w: &gtk::Widget) -> Vec<gtk::Widget> {
     all
 }
 
+/// Where the keyboard is, and what is open: for whoever reads of a failure.
+fn where_it_is(ui: &Ui) -> String {
+    let focus = GtkWindowExt::focus(&ui.window);
+    let up = std::iter::successors(focus, |w| w.parent()).take(9);
+    let up: Vec<String> = up
+        .map(|w| {
+            let seen = if w.is_mapped() { "" } else { " (not in sight)" };
+            format!("{}{seen}", w.type_())
+        })
+        .collect();
+    let (active, dialogs) = (ui.window.is_active(), ui.window.dialogs().n_items());
+    format!("the keyboard is on {up:?}; the window is active: {active}, dialogs: {dialogs}")
+}
+
 const THE_WINDOW: &str = "search --sync --onlyvisible --name Marionnet";
 
 /// Who sits at the keyboard.
 struct Person {
     ui: Rc<Ui>,
+    /// When the last click was.
+    clicked: Cell<Instant>,
 }
 
 impl Person {
     async fn sit(ui: Rc<Ui>) -> R<Person> {
-        let me = Person { ui };
+        let clicked = Cell::new(Instant::now());
+        let me = Person { ui, clicked };
         until("the window", || me.ui.window.is_mapped()).await?;
         me.does(&format!("{THE_WINDOW} windowfocus")).await?;
         let active = || me.ui.window.is_active();
@@ -268,15 +285,50 @@ impl Person {
         went.map_err(|e| format!("{name}: {e}"))
     }
 
+    /// A click, that is not the second of two whatever the first was on: it would be another
+    /// thing. (GTK gives it to what the pointer has moved on last, whatever is there by now: a
+    /// hand is never still.)
+    async fn clicks_here(&self) -> R {
+        let twice = self.ui.window.settings().gtk_double_click_time().max(0);
+        let twice = Duration::from_millis(twice.unsigned_abs().into()) * 5 / 4;
+        let since = self.clicked.get().elapsed();
+        glib::timeout_future(twice.saturating_sub(since)).await;
+        let moves = "mousemove_relative -- 1 0 mousemove_relative -- -1 0";
+        self.does(&format!("{moves} click 1")).await?;
+        self.clicked.set(Instant::now());
+        Ok(())
+    }
+
     async fn clicks(&self, name: &str) -> R {
         self.points_to(name).await?;
-        self.does("click 1").await
+        self.clicks_here().await
     }
 
     async fn clicks_on(&self, w: &gtk::Widget) -> R {
+        let window = self.ui.window.upcast_ref::<gtk::Widget>();
         let middle = || (f64::from(w.width()) / 2.0, f64::from(w.height()) / 2.0);
+        // (on a busy computer what opens stops on its way: it is there when the pointer finds it)
+        let there = || {
+            let at = gtk::graphene::Point::new(middle().0 as f32, middle().1 as f32);
+            let at = w.compute_point(window, &at);
+            let under = at.and_then(|at| {
+                let (x, y) = (f64::from(at.x()), f64::from(at.y()));
+                window.pick(x, y, gtk::PickFlags::DEFAULT)
+            });
+            under.is_some_and(|u| u == *w || u.is_ancestor(w))
+        };
+        until(&format!("a {} in sight", w.type_()), there).await?;
         self.goes_to(|| self.in_window(w, middle())).await?;
-        self.does("click 1").await
+        until(&format!("a {} under the pointer", w.type_()), there).await?;
+        self.clicks_here().await
+    }
+
+    /// The same, to write there.
+    async fn clicks_into(&self, w: &gtk::Widget) -> R {
+        self.clicks_on(w).await?;
+        let focus = || GtkWindowExt::focus(&self.ui.window);
+        let there = || focus().is_some_and(|f| f == *w || f.is_ancestor(w));
+        until(&format!("the keyboard on the {}", w.type_()), there).await
     }
 
     /// The panel of a component, and the field with this title.
@@ -552,9 +604,7 @@ async fn fields(p: &Person, dir: &Path) -> R {
     p.clicks_on(&page).await?;
     let journal = || shown().find(|w| w.is::<gtk::TextView>() && w.is_mapped());
     until("a journal", || journal().is_some()).await?;
-    p.clicks_on(&journal().ok_or("no journal")?).await?;
-    let read = GtkWindowExt::focus(&ui.window) == journal();
-    check("the journal has not the keyboard", read)?;
+    p.clicks_into(&journal().ok_or("no journal")?).await?;
     one("ctrl+g", "in a journal").await?;
 
     // the buttons of a number
@@ -568,7 +618,7 @@ async fn fields(p: &Person, dir: &Path) -> R {
 
     // a field with nothing written in it yet; and one with a text selected
     let name = p.field("H1", "Name").await?;
-    p.clicks_on(name.upcast_ref()).await?;
+    p.clicks_into(name.upcast_ref()).await?;
     one("ctrl+w", "in a field").await?;
     p.field("H1", "Name").await?.grab_focus();
     p.copies("H1").await?;
@@ -578,7 +628,7 @@ async fn fields(p: &Person, dir: &Path) -> R {
     // what is being written, and the button that gives it
     ui.link.request("set H1 label first").await;
     let label = p.field("H1", "Label").await?;
-    p.clicks_on(label.upcast_ref()).await?;
+    p.clicks_into(label.upcast_ref()).await?;
     p.does("type --delay 0 more").await?;
     p.nothing("in a field that is being written").await?;
     p.does("type --delay 0 second").await?;
@@ -632,11 +682,13 @@ async fn left(p: &Person, dir: &Path) -> R {
     let empty = async || -> R {
         let corner = || p.in_window(&ui.canvas.area, (12.0, 12.0));
         p.goes_to(corner).await?;
-        p.does("click 1").await
+        p.clicks_here().await?;
+        let drawing = || GtkWindowExt::focus(&ui.window) == Some(ui.canvas.area.clone().upcast());
+        until("the keyboard on the drawing", drawing).await
     };
     let writes = async |name: &str, title: &str, text: &str| -> R {
         let row = p.field(name, title).await?;
-        p.clicks_on(row.upcast_ref()).await?;
+        p.clicks_into(row.upcast_ref()).await?;
         p.keys("ctrl+a").await?;
         p.does(&format!("type --delay 0 {text}")).await
     };
@@ -657,7 +709,7 @@ async fn left(p: &Person, dir: &Path) -> R {
         let row = p.field(name, "Ports").await?;
         let all = all_under(row.upcast_ref()).into_iter();
         let number = all.into_iter().find(|w| w.is::<gtk::Text>());
-        p.clicks_on(&number.ok_or("no number")?).await?;
+        p.clicks_into(&number.ok_or("no number")?).await?;
         p.keys("ctrl+a").await?;
         p.does(&format!("type --delay 0 {n}")).await
     };
@@ -763,7 +815,8 @@ async fn cells(p: &Person, dir: &Path) -> R {
     until("the interfaces of m1", || cell(address).is_some()).await?;
     let clicks = async |col| -> R {
         let cell = cell(col).ok_or("no cell")?;
-        p.clicks_on(cell.upcast_ref()).await
+        p.clicks_on(cell.upcast_ref()).await?;
+        until("a cell that is being written", || cell.is_editing()).await
     };
     let has = async |after: &str, all: [&str; 3]| -> R {
         let r = ui.link.request("ifconfig m1").await;
@@ -802,9 +855,13 @@ async fn cells(p: &Person, dir: &Path) -> R {
 
     // Enter, held, goes to write in the cell; Escape leaves it as it was
     check("the cell has not the keyboard", on(address))?;
+    let times = Rc::new(Cell::new(0));
+    let (t, this) = (times.clone(), cell(address).ok_or("no address")?);
+    let hears = this.connect_editing_notify(move |_| t.set(t.get() + 1));
     p.holds_on("Return").await?;
-    let written = || cell(address).is_some_and(|c| c.is_editing());
-    check("Enter, held, does not go to write", written())?;
+    this.disconnect(hears);
+    let once = this.is_editing() && times.get() == 1;
+    check(&format!("Enter, held: {} times", times.get()), once)?;
     p.does("type --delay 0 no").await?;
     p.keys("Escape").await?;
     has("Escape", ["1400", "10.0.0.2/24", "10.0.0.254"]).await?;
@@ -898,7 +955,9 @@ async fn cells(p: &Person, dir: &Path) -> R {
         let asked = ui.window.visible_dialog();
         let asked = asked.and_downcast::<adw::AlertDialog>();
         let asked = asked.and_then(|d| d.heading()).unwrap_or_default();
-        check(&format!("{question} is {asked}"), asked == question)?;
+        let text = cell(mtu).map(|c| (c.text(), c.is_editing()));
+        let what = format!("{question} is {asked}, the cell {text:?}");
+        check(&what, asked == question)?;
         p.keys("Escape").await?;
     }
     p.sees(0, "the end of the questions").await?;
@@ -953,7 +1012,7 @@ async fn cables(p: &Person, dir: &Path) -> R {
         p.points_to(machine).await?;
         let line = ui.canvas.wire().is_some();
         check("no line follows the pointer", line)?;
-        p.does("click 1").await?;
+        p.clicks_here().await?;
         until(&format!("the cable to {machine}"), || ends(cable).is_some()).await?;
         joins(cable, "S1", machine)?;
         tool("after its cable the tool stays", Tool::Off)?;
@@ -1099,10 +1158,16 @@ async fn held(p: &Person, dir: &Path) -> R {
 
     // twice, before the core can say if there is something to save
     let (pressed, busy) = std::sync::mpsc::channel::<()>();
+    let (begins, is_busy) = async_channel::bounded(1);
     let link = ui.link.clone();
     glib::spawn_future_local(async move {
-        link.with_state(move |_| busy.recv().is_ok()).await;
+        let job = move |_: &mut State| {
+            let _ = begins.send_blocking(());
+            busy.recv().is_ok()
+        };
+        link.with_state(job).await;
     });
+    is_busy.recv().await.map_err(|e| e.to_string())?;
     p.hands("key --delay 0 ctrl+shift+w ctrl+shift+w").await?;
     check("asked before the core answers", dialogs() == 0)?;
     drop(pressed);
@@ -1278,7 +1343,7 @@ impl Film<'_> {
 
     async fn clicks(&self, name: &str, said: &str) -> R {
         self.goes_to(self.p.place_of(name)?, said).await?;
-        self.p.does("click 1").await
+        self.p.clicks_here().await
     }
 }
 
@@ -1398,6 +1463,7 @@ fn main() {
             .await;
             if let Err(e) = &r {
                 eprintln!("keyboard: FAILED: {e}");
+                eprintln!("keyboard: {}", where_it_is(&ui));
                 // (what is still being asked would not let it end)
                 for _ in 0..3 {
                     ui.window.visible_dialog().inspect(|d| d.force_close());

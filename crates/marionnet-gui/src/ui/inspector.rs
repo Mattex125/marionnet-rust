@@ -634,7 +634,7 @@ impl Inspector {
             "network-cellular-signal-good-symbolic",
         );
         i.stack.add_titled_with_icon(
-            &gtk::ScrolledWindow::builder().child(&i.journals).build(),
+            &i.journals,
             Some("journals"),
             "Journals",
             "text-x-generic-symbolic",
@@ -750,7 +750,13 @@ impl Ui {
         row.append(which);
         row.append(&again);
         self.inspector.journals.append(&row);
-        self.inspector.journals.append(view);
+        // (it scrolls by itself, under what chooses it; in a page that does it for all, a text
+        // that comes before the panel has its width is thousands of lines high, and stays so)
+        let page = gtk::ScrolledWindow::builder()
+            .child(view)
+            .vexpand(true)
+            .build();
+        self.inspector.journals.append(&page);
         let ui = Rc::downgrade(self);
         let read = move || {
             if let Some(ui) = ui.upgrade() {

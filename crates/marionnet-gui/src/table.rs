@@ -18,6 +18,7 @@
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -34,8 +35,9 @@ pub struct Row {
 type EditFn = Box<dyn Fn(&Row, usize, String)>;
 type MenuFn = Box<dyn Fn(&Row, f64, f64)>;
 type MissedFn = Box<dyn Fn()>;
-/// The cells that show a row at this moment, with their column.
-type Shown = Rc<RefCell<Vec<(glib::WeakRef<gtk::ListItem>, usize)>>>;
+/// The cells that show a row at this moment, with their column. (By address: there are a thousand
+/// of them, and they all go and come back when a row is taken away.)
+type Shown = Rc<RefCell<HashMap<usize, (glib::WeakRef<gtk::ListItem>, usize)>>>;
 
 pub struct Table {
     pub root: gtk::ScrolledWindow,
@@ -74,7 +76,7 @@ fn fill(item: &gtk::ListItem, col: usize) {
 
 /// The cell that is being edited, if any.
 fn edited(shown: &Shown) -> Option<gtk::EditableLabel> {
-    shown.borrow().iter().find_map(|(item, _)| {
+    shown.borrow().values().find_map(|(item, _)| {
         let cell = item.upgrade().and_then(|item| item.child());
         let cell = cell.and_downcast::<gtk::EditableLabel>();
         cell.filter(|cell| cell.is_editing())
@@ -187,13 +189,13 @@ impl Table {
             factory.connect_bind(move |_, item| {
                 if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
                     fill(item, col);
-                    cells.borrow_mut().push((item.downgrade(), col));
+                    let at = item.as_ptr() as usize;
+                    cells.borrow_mut().insert(at, (item.downgrade(), col));
                 }
             });
             let cells = shown.clone();
             factory.connect_unbind(move |_, item| {
-                let mut cells = cells.borrow_mut();
-                cells.retain(|(i, _)| i.upgrade().is_some_and(|i| i != *item));
+                cells.borrow_mut().remove(&(item.as_ptr() as usize));
             });
             let c = gtk::ColumnViewColumn::builder()
                 .title(*title)
@@ -236,7 +238,8 @@ impl Table {
 
     /// Show `rows`.
     pub fn set_rows(&self, rows: Vec<Row>) {
-        if self.rows() == rows {
+        let old = self.rows();
+        if old == rows {
             return;
         }
         if edited(&self.shown).is_some() {
@@ -244,32 +247,53 @@ impl Table {
             return;
         }
         let selected = self.selected().map(|r| r.id);
-        // those that are gone
-        for i in (0..self.store.n_items()).rev() {
-            let gone = row_of(self.store.item(i)).is_none_or(|o| rows.iter().all(|r| r.id != o.id));
-            if gone {
-                self.remove(i);
+        // those that are gone, all that are together at once: the view is made again each time
+        let wanted: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        let stays = |r: &Row| wanted.contains(r.id.as_str());
+        let mut end = old.len();
+        while end > 0 {
+            let start = old[..end].iter().rposition(stays).map_or(0, |i| i + 1);
+            if start < end {
+                self.remove(start as u32, (end - start) as u32);
             }
+            end = start.saturating_sub(1);
         }
         // the others in their places, and the new ones
-        let id_at = |i: u32| row_of(self.store.item(i)).map(|r| r.id);
-        for (i, row) in (0..).zip(&rows) {
-            if id_at(i).as_ref() != Some(&row.id) {
-                let moved =
-                    (i + 1..self.store.n_items()).find(|j| id_at(*j).as_ref() == Some(&row.id));
-                if let Some(j) = moved {
-                    self.remove(j);
-                }
-                self.store
-                    .insert(i, &glib::BoxedAnyObject::new(row.clone()));
-            } else if let Some(o) = self.store.item(i).and_downcast::<glib::BoxedAnyObject>() {
-                o.replace(row.clone());
+        let known: HashSet<&str> = old.iter().map(|r| r.id.as_str()).collect();
+        let object = |r: &Row| glib::BoxedAnyObject::new(r.clone());
+        let id_at = |i: usize| row_of(self.store.item(i as u32)).map(|r| r.id);
+        let mut i = 0;
+        while let Some(row) = rows.get(i) {
+            let new = rows[i..].iter();
+            let new = new.take_while(|r| !known.contains(r.id.as_str()));
+            let new: Vec<glib::BoxedAnyObject> = new.map(object).collect();
+            if !new.is_empty() {
+                self.store.splice(i as u32, 0, &new);
+                i += new.len();
+                continue;
             }
+            if id_at(i).as_ref() == Some(&row.id) {
+                let there = self.store.item(i as u32);
+                if let Some(o) = there.and_downcast::<glib::BoxedAnyObject>() {
+                    o.replace(row.clone());
+                }
+            } else {
+                let after = i + 1..self.store.n_items() as usize;
+                if let Some(j) = after
+                    .into_iter()
+                    .find(|j| id_at(*j).as_ref() == Some(&row.id))
+                {
+                    self.remove(j as u32, 1);
+                }
+                self.store.insert(i as u32, &object(row));
+            }
+            i += 1;
         }
-        for i in (rows.len() as u32..self.store.n_items()).rev() {
-            self.remove(i);
+        let more = self.store.n_items().saturating_sub(i as u32);
+        if more > 0 {
+            self.remove(i as u32, more);
         }
-        for (item, col) in &*self.shown.borrow() {
+        for (item, col) in self.shown.borrow().values() {
             if let Some(item) = item.upgrade() {
                 fill(&item, *col);
             }
@@ -281,15 +305,16 @@ impl Table {
         }
     }
 
-    /// Take a row away; the keyboard's focus, if the row has it, goes to its neighbour.
-    fn remove(&self, i: u32) {
+    /// Take `n` rows away; the keyboard's focus, if one of them has it, goes to their neighbour.
+    fn remove(&self, i: u32, n: u32) {
         let root = self.view.root();
         let focus = root.as_ref().and_then(|r| r.focus());
         let has_it = focus.is_some_and(|f| {
             f != self.view
                 && f.is_ancestor(&self.view)
-                && self.shown.borrow().iter().any(|(item, _)| {
-                    let item = item.upgrade().filter(|item| item.position() == i);
+                && self.shown.borrow().values().any(|(item, _)| {
+                    let item = item.upgrade();
+                    let item = item.filter(|item| (i..i + n).contains(&item.position()));
                     let cell = item.and_then(|item| item.child());
                     cell.is_some_and(|c| c == f || c.is_ancestor(&f) || f.is_ancestor(&c))
                 })
@@ -297,7 +322,7 @@ impl Table {
         if let (true, Some(root)) = (has_it, root) {
             root.set_focus(None::<&gtk::Widget>);
         }
-        self.store.remove(i);
+        self.store.splice(i, n, &[] as &[glib::BoxedAnyObject]);
         let left = self.store.n_items();
         if has_it && left > 0 {
             let to = i.min(left - 1);
@@ -330,7 +355,7 @@ impl Table {
 
     /// The cell of a row and a column, if it is in sight (tests).
     pub fn cell(&self, id: &str, col: usize) -> Option<gtk::EditableLabel> {
-        self.shown.borrow().iter().find_map(|(item, c)| {
+        self.shown.borrow().values().find_map(|(item, c)| {
             let item = item.upgrade().filter(|_| *c == col)?;
             let this = row_of(item.item()).is_some_and(|r| r.id == id);
             item.child().filter(|_| this).and_downcast()
