@@ -6,7 +6,8 @@
 
 //! Own `main` (`harness = false`, GTK on one thread). The keys are `xdotool`'s: they would go to
 //! whatever window has the keyboard, so the test has a display of its own, an `Xvfb` that ends
-//! with it. Without the two programs it is skipped (on GitHub it fails).
+//! with it. Like the other tests of the window it is skipped where there is no display; without
+//! one of the two programs too, but on GitHub that is a failure.
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -544,26 +545,29 @@ fn own_display() -> R<String> {
     }
 }
 
-fn skipped(why: &str) {
-    eprintln!("keyboard: skipped ({why})");
-    std::process::exit(i32::from(std::env::var_os("CI").is_some()));
-}
-
 fn main() {
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        eprintln!("keyboard: skipped (no display; run under xvfb-run)");
+        return;
+    }
     let images = std::env::var("MRN_IMAGES")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("/opt/oracle/images/share/marionnet"));
     if !images.join("filesystems").is_dir() {
-        return skipped("no images; set MRN_IMAGES, e.g. to the image skeleton");
+        eprintln!("keyboard: skipped (no images; set MRN_IMAGES, e.g. to the image skeleton)");
+        return;
     }
     let hands = Command::new("xdotool").arg("version").output();
-    let display = match hands {
+    let own = match hands {
         Ok(_) => own_display(),
         Err(e) => Err(format!("xdotool: {e}")),
     };
-    match display {
+    match own {
         Ok(d) => std::env::set_var("DISPLAY", d),
-        Err(e) => return skipped(&e),
+        Err(e) => {
+            eprintln!("keyboard: skipped ({e})");
+            std::process::exit(i32::from(std::env::var_os("CI").is_some()));
+        }
     }
     std::env::set_var("GDK_BACKEND", "x11");
     std::env::remove_var("WAYLAND_DISPLAY");
