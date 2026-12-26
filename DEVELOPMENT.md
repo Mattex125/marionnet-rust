@@ -176,8 +176,8 @@ Continuous integration (`.github/workflows/`):
     runners and their caches), so they do not block a push: a red nightly run is looked into
     (GitHub mails it); they do block a release (below). Run them on demand before merging
     anything that touches the core, the harness or the CI scripts;
-  - weekly, the same against the original's latest commit, to see a change on its side (it
-    reports, never blocks);
+  - weekly, when the original is no longer at the pinned commit, its latest one against the
+    goldens (L1, L2, L3), to see a change on its side (it warns, never blocks);
 - `packages.yml`: the packages, installed and checked in fresh containers (see Releasing).
 
 Every job calls a script of `ci/`. A red job of `compat.yml` says on the page of its run which

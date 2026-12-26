@@ -191,7 +191,7 @@ What differs from a User-Mode Linux guest is in the
 
 The reference is the original at commit `a13af26` (`git.launchpad.net/marionnet`, version
 1.0.485). It is built by [`oracle/setup-native.sh`](oracle/setup-native.sh), in the CI as
-on a developer's machine. A weekly CI run also plays the contract cases against the original's
+on a developer's machine. When the original moves, a weekly CI run plays the contract cases on its
 latest commit, so that a change on its side is seen; moving the reference is a deliberate
 commit.
 
