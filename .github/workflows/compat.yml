@@ -60,7 +60,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: compat-${{ github.ref }}-${{ github.event_name }}
+  # (with its schedule: on Sundays the weekly run begins while the nightly one goes on)
+  group: compat-${{ github.ref }}-${{ github.event_name }}-${{ github.event.schedule }}
   cancel-in-progress: true
 
 env:
