@@ -1,7 +1,7 @@
 // The keys that build the network, pressed on a real keyboard: each adds what it says in the
 // Topology view, and none does anything in another view, in a field, a dialog or a menu, or
 // while something is being dragged; the cables, with the keyboard and a real pointer; what a key
-// that is held does once, like any other.
+// that is held does once, like any other; and the cells of the tables, one after the other.
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -619,6 +619,163 @@ async fn fields(p: &Person, dir: &Path) -> R {
     Ok(())
 }
 
+/// The cells of the tables: what is written in one is given when it is left, however that is, and
+/// the keyboard stays where it has gone: in the next cell, in a dialog, in another view.
+async fn cells(p: &Person, dir: &Path) -> R {
+    let ui = &p.ui;
+    p.begins(&dir.join("cells.mar")).await?;
+    p.asks("add machine m1").await?;
+    p.keys("alt+2").await?;
+    let table = ui.tables.interfaces.clone();
+    let (mtu, address, gateway) = (2, 3, 4);
+    let cell = |col| table.cell("m1 eth0", col).filter(|c| c.is_mapped());
+    until("the interfaces of m1", || cell(address).is_some()).await?;
+    let clicks = async |col| -> R {
+        let cell = cell(col).ok_or("no cell")?;
+        p.clicks_on(cell.upcast_ref()).await
+    };
+    let has = async |after: &str, all: [&str; 3]| -> R {
+        let r = ui.link.request("ifconfig m1").await;
+        let port = &r["rows"][0]["children"][0]["fields"];
+        let now = ["MTU", "IPv4 address", "IPv4 gateway"].map(|c| &port[c]);
+        check(&format!("{after}: {now:?}"), now == all)
+    };
+    // (GTK remembers a cell that was left a tenth of a second later)
+    let later = || glib::timeout_future(Duration::from_millis(300));
+    let focus = || GtkWindowExt::focus(&ui.window);
+    let on = |col| cell(col).is_some_and(|c| focus() == Some(c.upcast()));
+
+    // one after the other, slowly, and faster than anybody
+    clicks(address).await?;
+    p.does("type --delay 0 10.0.0.1/24").await?;
+    clicks(gateway).await?;
+    p.does("type --delay 0 10.0.").await?;
+    later().await;
+    p.does("type --delay 0 0.254").await?;
+    p.keys("Return").await?;
+    has("two cells", ["1500", "10.0.0.1/24", "10.0.0.254"]).await?;
+    clicks(mtu).await?;
+    let next = cell(address).ok_or("no address")?;
+    let middle = (
+        f64::from(next.width()) / 2.0,
+        f64::from(next.height()) / 2.0,
+    );
+    let (x, y) = p.in_window(&next, middle)?;
+    let write = "type --args 1 --delay 0";
+    let click = format!("mousemove --window %1 {x} {y} click 1");
+    p.does(&format!(
+        "{THE_WINDOW} {write} 1400 {click} {write} 10.0.0.2/24 key Return"
+    ))
+    .await?;
+    has("two cells at once", ["1400", "10.0.0.2/24", "10.0.0.254"]).await?;
+
+    // Enter, held, goes to write in the cell; Escape leaves it as it was
+    check("the cell has not the keyboard", on(address))?;
+    p.holds_on("Return").await?;
+    let written = || cell(address).is_some_and(|c| c.is_editing());
+    check("Enter, held, does not go to write", written())?;
+    p.does("type --delay 0 no").await?;
+    p.keys("Escape").await?;
+    has("Escape", ["1400", "10.0.0.2/24", "10.0.0.254"]).await?;
+
+    // the keyboard goes on, in a cell and in a dialog
+    clicks(mtu).await?;
+    p.does("type --delay 0 1300").await?;
+    p.keys("Tab").await?;
+    later().await;
+    check("Tab does not go on", !on(mtu) && focus().is_some())?;
+    has("Tab", ["1300", "10.0.0.2/24", "10.0.0.254"]).await?;
+    clicks(address).await?;
+    p.does("type --delay 0 10.0.0.3/24").await?;
+    let asks = WidgetExt::activate_action(&ui.window, "app.preferences", None);
+    asks.map_err(|e| e.to_string())?;
+    p.sees(1, "the preferences, from a cell").await?;
+    later().await;
+    p.sees(1, "the preferences, a moment later").await?;
+    has("a dialog", ["1300", "10.0.0.3/24", "10.0.0.254"]).await?;
+    p.keys("Escape").await?;
+    p.sees(0, "the end of the preferences").await?;
+    // (seen again, a cell is not being written any more)
+    let is_as_it_was = async |col, text: &str| -> R {
+        until(&format!("the cell of {text} again"), || on(col)).await?;
+        p.does("type --delay 0 99").await?;
+        let now = cell(col).map(|c| c.text());
+        let same = now.as_deref() == Some(text);
+        check(&format!("the cell of {text} has {now:?}"), same)
+    };
+    is_as_it_was(address, "10.0.0.3/24").await?;
+
+    // the keys of the drawing, just come back from a cell
+    clicks(gateway).await?;
+    p.does("type --delay 0 10.0.0.1").await?;
+    ui.show_view("topology");
+    later().await;
+    let seen = |w: gtk::Widget| w.is_mapped();
+    check("the keyboard is out of sight", focus().is_some_and(seen))?;
+    let new = p.adds("ctrl+h").await?.0;
+    check(&format!("from a cell, ctrl+h adds {new:?}"), new.len() == 1)?;
+    has("another view", ["1300", "10.0.0.3/24", "10.0.0.1"]).await?;
+    ui.show_view("interfaces");
+    is_as_it_was(gateway, "10.0.0.1").await?;
+
+    // a field of the panel had the keyboard, and does not take it any more
+    ui.show_view("topology");
+    let field = p.field("m1", "Name").await?;
+    field.grab_focus();
+    p.keys("alt+2").await?;
+    clicks(address).await?;
+    field.set_sensitive(false);
+    p.keys("alt+1").await?;
+    let drawing = || focus() == Some(ui.canvas.area.clone().upcast());
+    check(
+        &format!("back, the keyboard is on {:?}", focus()),
+        drawing(),
+    )?;
+    field.set_sensitive(true);
+
+    // what is being written is saved, and is not lost with the window
+    p.keys("alt+2").await?;
+    clicks(mtu).await?;
+    p.does("type --delay 0 1200").await?;
+    p.keys("ctrl+s").await?;
+    until("the project saved", || ui.project().saved).await?;
+    has("Ctrl+S", ["1200", "10.0.0.3/24", "10.0.0.1"]).await?;
+    clicks(mtu).await?;
+    p.does("type --delay 0 1100").await?;
+    ui.window.close();
+    p.sees(1, "the question about what was just written")
+        .await?;
+    p.keys("Escape").await?;
+    p.sees(0, "the end of the question").await?;
+    has("the window closed", ["1100", "10.0.0.3/24", "10.0.0.1"]).await?;
+    // the change of a machine that runs is asked about first
+    let runs = async |state| -> R {
+        let change = move |st: &mut State| {
+            st.net.nodes[0].state = state;
+            st.changed();
+        };
+        ui.link.with_state(change).await.ok_or("no core")?;
+        let shown = || ui.canvas.model().node("m1").map(|n| n.state) == Some(state);
+        until("the state of m1", shown).await
+    };
+    runs(DevState::On).await?;
+    clicks(mtu).await?;
+    p.does("type --delay 0 1000").await?;
+    ui.window.close();
+    for question in ["Restart m1?", "Save changes?"] {
+        p.sees(1, question).await?;
+        let asked = ui.window.visible_dialog();
+        let asked = asked.and_downcast::<adw::AlertDialog>();
+        let asked = asked.and_then(|d| d.heading()).unwrap_or_default();
+        check(&format!("{question} is {asked}"), asked == question)?;
+        p.keys("Escape").await?;
+    }
+    p.sees(0, "the end of the questions").await?;
+    has("a machine runs", ["1000", "10.0.0.3/24", "10.0.0.1"]).await?;
+    runs(DevState::Off).await?;
+    p.keys("alt+1").await
+}
+
 /// Ctrl+C: a cable between the two that are selected, or from the selected one to the next
 /// clicked, or between two that are clicked; nothing is asked. And the tool that stays.
 async fn cables(p: &Person, dir: &Path) -> R {
@@ -895,6 +1052,19 @@ async fn closing(p: &Person, dir: &Path) -> R {
     let new = p.adds("ctrl+w").await?.0;
     check("no switch", new == ["S1"])?;
     check("Ctrl+W closes the project", ui.project().active)?;
+    // what was asked just before is not lost, though the core has nothing to save yet
+    p.keys("ctrl+s").await?;
+    until("the project saved", || ui.project().saved).await?;
+    let (pressed, busy) = std::sync::mpsc::channel::<()>();
+    let link = ui.link.clone();
+    glib::spawn_future_local(async move {
+        link.with_server(move |_| busy.recv().is_ok()).await;
+    });
+    p.hands("key --delay 0 ctrl+h ctrl+shift+w").await?;
+    drop(pressed);
+    p.sees(1, "the question about what was just added").await?;
+    p.keys("Escape").await?;
+    p.sees(0, "the end of the question").await?;
     p.keys("Escape ctrl+c").await?;
     let on = ui.canvas.tool() == Tool::OneCable;
     check("no cable begins", on)?;
@@ -1088,6 +1258,7 @@ fn main() {
                 arranging(&p, &d).await?;
                 elsewhere(&p, &d).await?;
                 fields(&p, &d).await?;
+                cells(&p, &d).await?;
                 cables(&p, &d).await?;
                 closing(&p, &d).await?;
                 held(&p, &d).await

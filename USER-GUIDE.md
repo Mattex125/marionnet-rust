@@ -194,7 +194,8 @@ network refuses is shown in red on its field, with the reason.
 
 The views at the top (`Alt+1` to `Alt+5`) show the whole project at once: **Interfaces**,
 **Defects**, **Snapshots** and **Documents**, editable in place, the first three with a filter by
-component.
+component. Click a cell, write, and click the next: what is in a cell is given when you leave it.
+`Escape` leaves it as it was.
 **Snapshots** are the saved disk states of the machines and routers; their menu starts a
 component in a state, exports a state as a variant, or deletes states (each component always
 keeps its first one). **Documents** are files kept in the project: import, open, remove.

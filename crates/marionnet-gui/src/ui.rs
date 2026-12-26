@@ -337,10 +337,7 @@ fn gone_when_closed(menu: &gtk::Popover) {
     menu.connect_closed(|menu| {
         let focus = menu.root().and_then(|r| r.focus());
         if focus.is_some_and(|f| f.is_ancestor(menu)) {
-            let mut to = menu.parent();
-            while let Some(w) = to.filter(|w| !w.grab_focus()) {
-                to = w.parent();
-            }
+            std::iter::successors(menu.parent(), |w| w.parent()).any(|w| w.grab_focus());
         }
         let menu = menu.clone();
         glib::idle_add_local_once(move || {
@@ -585,6 +582,7 @@ impl Ui {
         let weak = Rc::downgrade(&ui);
         ui.views.connect_visible_child_name_notify(move |_| {
             if let Some(ui) = weak.upgrade() {
+                ui.keyboard_follows();
                 if ui.table_shown() {
                     ui.refresh_tables();
                 }
@@ -754,6 +752,25 @@ impl Ui {
     /// Show a view: `topology`, `interfaces`, `defects`, `snapshots`, `documents`.
     pub fn show_view(&self, name: &str) {
         self.views.set_visible_child_name(name);
+    }
+
+    /// The view that is shown gives the keyboard back to what had it there: that may not take it
+    /// any more, or not be in sight (the text of a cell, the buttons of the page without a
+    /// project). Then it goes to what is around it, or to the drawing, or to what comes first.
+    fn keyboard_follows(&self) {
+        let (views, focus) = (&self.views, GtkWindowExt::focus(&self.window));
+        let (Some(focus), Some(page)) = (focus, views.visible_child()) else {
+            return;
+        };
+        let seen = |w: &gtk::Widget| w.is_ancestor(&page) && w.is_mapped();
+        if seen(&focus) || !focus.is_ancestor(views) {
+            return;
+        }
+        let mut around = std::iter::successors(Some(focus), |w| w.parent());
+        let drawing = self.canvas.area.upcast_ref();
+        if !around.any(|w| seen(&w) && w.grab_focus()) && !(seen(drawing) && drawing.grab_focus()) {
+            page.child_focus(gtk::DirectionType::TabForward);
+        }
     }
 
     /// A table is what the window shows.
@@ -1127,6 +1144,7 @@ impl Ui {
         });
         add("save", None, true, |ui, _| {
             glib::spawn_future_local(async move {
+                ui.cells_given().await;
                 let r = ui.link.request("save").await;
                 if ui.report(&r) {
                     ui.toast("Project saved");
@@ -1174,6 +1192,7 @@ impl Ui {
         });
         add("start-all", None, true, |ui, _| {
             glib::spawn_future_local(async move {
+                ui.cells_given().await;
                 let r = ui.link.request("start-all").await;
                 ui.report(&r);
             });
@@ -1256,9 +1275,16 @@ impl Ui {
     }
 
     async fn ask_to_save(&self) -> Option<Option<bool>> {
-        // (as the core has it: what is shown comes a moment later)
+        self.cells_given().await;
+        // as the core has it: what is shown comes a moment later. And when it has nothing to
+        // save now, what was asked just before may still be on its way
         let to_save = |st: &State| (st.active() && !st.saved()).then(|| st.what_discarding_loses());
-        let Some(lost) = self.link.read_state_now(to_save).await.flatten() else {
+        let now = self.link.read_state_now(to_save).await.flatten();
+        let lost = match now {
+            None => self.link.read_state(to_save).await.flatten(),
+            now => now,
+        };
+        let Some(lost) = lost else {
             return Some(None);
         };
         // whoever sits an exam is not asked: leaving is saving, as in the original
@@ -1550,6 +1576,7 @@ impl Ui {
     }
 
     pub async fn save_as(&self, path: &Path) {
+        self.cells_given().await;
         let p = path.to_path_buf();
         if self.report(&self.project_call(move |s| s.save_as(&p)).await) {
             self.toast("Project saved");
@@ -1557,6 +1584,7 @@ impl Ui {
     }
 
     pub async fn copy_to(&self, path: &Path) {
+        self.cells_given().await;
         let p = path.to_path_buf();
         if self.report(&self.project_call(move |s| s.copy_to(&p)).await) {
             self.toast(&format!("Project copied to {}", path.display()));

@@ -12,6 +12,8 @@
 //! selection and the keyboard's focus stay on what the user chose. And a row never goes while
 //! it has the focus: GTK (4.14) keeps it as the window's focus until the next frame, and if the
 //! window becomes the active one before that, the program dies.
+//!
+//! What is written in a cell is given when the cell is left, with Enter or in any other way.
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
@@ -44,9 +46,8 @@ pub struct Table {
     shown: Shown,
     on_edit: Rc<RefCell<Option<EditFn>>>,
     on_menu: Rc<RefCell<Option<MenuFn>>>,
-    /// A cell is being edited: a refresh is skipped (it would rebind the cell and lose the
-    /// text), and asked for again when the cell is left.
-    editing: Rc<Cell<bool>>,
+    /// A refresh was skipped, because a cell was being edited (it would rebind the cell and
+    /// lose the text): it is asked for again when the cell is left.
     missed: Rc<Cell<bool>>,
     on_missed: Rc<RefCell<Option<MissedFn>>>,
 }
@@ -71,6 +72,44 @@ fn fill(item: &gtk::ListItem, col: usize) {
     label.set_margin_start(if col == 0 { 18 * row.depth as i32 } else { 0 });
 }
 
+/// The cell that is being edited, if any.
+fn edited(shown: &Shown) -> Option<gtk::EditableLabel> {
+    shown.borrow().iter().find_map(|(item, _)| {
+        let cell = item.upgrade().and_then(|item| item.child());
+        let cell = cell.and_downcast::<gtk::EditableLabel>();
+        cell.filter(|cell| cell.is_editing())
+    })
+}
+
+/// A cell gives what is written in it as soon as the keyboard goes elsewhere. GTK (4.14 to 4.22 at
+/// least) does it a moment later, and takes the keyboard back with it: from the next cell, where
+/// one is already writing, or from another view. And when the keyboard comes back to what had it,
+/// because a dialog is closed or the view is shown again, it is for the cell: its text is not in
+/// sight any more.
+fn mind_the_keyboard(cell: &gtk::EditableLabel) {
+    let focus = gtk::EventControllerFocus::new();
+    let weak = cell.downgrade();
+    focus.connect_contains_focus_notify(move |_| {
+        let weak = weak.clone();
+        // (now it is still going, and this is before anything else happens)
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            if let Some(cell) = weak.upgrade() {
+                let focus = cell.root().and_then(|r| r.focus());
+                let in_text = focus.is_some_and(|f| f.is_ancestor(&cell));
+                if cell.is_editing() && !in_text {
+                    cell.set_can_focus(false);
+                    cell.stop_editing(true);
+                    cell.set_can_focus(true);
+                } else if in_text && !cell.is_editing() {
+                    cell.grab_focus();
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    });
+    cell.add_controller(focus);
+}
+
 impl Table {
     pub fn new(columns: &[&str]) -> Rc<Table> {
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
@@ -84,16 +123,14 @@ impl Table {
         let shown = Shown::default();
         let on_edit: Rc<RefCell<Option<EditFn>>> = Rc::default();
         let on_menu: Rc<RefCell<Option<MenuFn>>> = Rc::default();
-        let editing: Rc<Cell<bool>> = Rc::default();
         let missed: Rc<Cell<bool>> = Rc::default();
         let on_missed: Rc<RefCell<Option<MissedFn>>> = Rc::default();
         for (col, title) in columns.iter().enumerate() {
             let factory = gtk::SignalListItemFactory::new();
-            let (e2, m2, sel2, ed2, view2) = (
+            let (e2, m2, sel2, view2) = (
                 on_edit.clone(),
                 on_menu.clone(),
                 selection.clone(),
-                editing.clone(),
                 view.downgrade(),
             );
             let (missed, on_missed) = (missed.clone(), on_missed.clone());
@@ -126,27 +163,22 @@ impl Table {
                     };
                 });
                 label.add_controller(click);
+                mind_the_keyboard(&label);
                 let weak = item.downgrade();
-                let (edit, editing) = (e2.clone(), ed2.clone());
+                let edit = e2.clone();
                 let (missed, on_missed) = (missed.clone(), on_missed.clone());
                 label.connect_editing_notify(move |l| {
-                    editing.set(l.is_editing());
                     if l.is_editing() {
                         return;
                     }
+                    let row = weak.upgrade().and_then(|item| row_of(item.item()));
+                    let text = l.text().to_string();
+                    let changed = row.filter(|r| r.cells.get(col) != Some(&text));
+                    if let (Some(row), Some(f)) = (changed, &*edit.borrow()) {
+                        f(&row, col, text);
+                    }
                     if let (true, Some(f)) = (missed.take(), &*on_missed.borrow()) {
                         f();
-                    }
-                    let Some(item) = weak.upgrade() else { return };
-                    let Some(row) = row_of(item.item()) else {
-                        return;
-                    };
-                    let text = l.text().to_string();
-                    if row.cells.get(col) == Some(&text) {
-                        return;
-                    }
-                    if let Some(f) = &*edit.borrow() {
-                        f(&row, col, text);
                     }
                 });
                 item.set_child(Some(&label));
@@ -184,7 +216,6 @@ impl Table {
             shown,
             on_edit,
             on_menu,
-            editing,
             missed,
             on_missed,
         })
@@ -208,7 +239,7 @@ impl Table {
         if self.rows() == rows {
             return;
         }
-        if self.editing.get() {
+        if edited(&self.shown).is_some() {
             self.missed.set(true);
             return;
         }
@@ -290,7 +321,23 @@ impl Table {
         }
     }
 
-    /// Edit a cell as a person would (tests): the callback gets it.
+    /// Give what is being written in a cell, before something else is done with the network.
+    pub fn give(&self) {
+        if let Some(cell) = edited(&self.shown) {
+            cell.stop_editing(true);
+        }
+    }
+
+    /// The cell of a row and a column, if it is in sight (tests).
+    pub fn cell(&self, id: &str, col: usize) -> Option<gtk::EditableLabel> {
+        self.shown.borrow().iter().find_map(|(item, c)| {
+            let item = item.upgrade().filter(|_| *c == col)?;
+            let this = row_of(item.item()).is_some_and(|r| r.id == id);
+            item.child().filter(|_| this).and_downcast()
+        })
+    }
+
+    /// The edit of a cell, without a keyboard (tests): the callback gets it.
     pub fn edit(&self, row: &Row, col: usize, text: &str) {
         if let Some(f) = &*self.on_edit.borrow() {
             f(row, col, text.to_string());

@@ -62,6 +62,8 @@ pub struct Tables {
     /// The latest read of the tables: an older one still on its way, when it lands, shows
     /// nothing (it may have been read with another filter).
     generation: std::cell::Cell<u64>,
+    /// The edits of the cells that are on their way to the core: it ends when they all have.
+    edits: std::cell::RefCell<Option<glib::JoinHandle<()>>>,
 }
 
 fn page(table: &Table, top: Option<&gtk::Widget>) -> gtk::Box {
@@ -167,6 +169,7 @@ impl Tables {
             filter_name: Default::default(),
             syncing: Default::default(),
             generation: Default::default(),
+            edits: Default::default(),
         };
         actions.set_menu_model(Some(&history_menu()));
         (t, pages)
@@ -401,7 +404,7 @@ impl Ui {
                 return;
             };
             let slug = slug.to_string();
-            glib::spawn_future_local(async move {
+            ui.clone().edits(async move {
                 let restart = ui.restart_choice_if_running(&node).await;
                 let r = ui
                     .link
@@ -419,7 +422,7 @@ impl Ui {
             };
             let slug = slug.to_string();
             let key = row.key.clone();
-            glib::spawn_future_local(async move {
+            ui.clone().edits(async move {
                 let line = match key.as_slice() {
                     [node, port, dir] => {
                         let restart = ui.restart_choice_if_running(node).await;
@@ -442,7 +445,7 @@ impl Ui {
             let Some(cow) = row.cells.get(4).cloned() else {
                 return;
             };
-            glib::spawn_future_local(async move {
+            ui.clone().edits(async move {
                 let r = ui
                     .link
                     .request(format!("history-set {cow} comment -- {text}"))
@@ -457,7 +460,7 @@ impl Ui {
                 return;
             };
             let id = row.id.clone();
-            glib::spawn_future_local(async move {
+            ui.clone().edits(async move {
                 let job = move |st: &mut marionnet_core::project::State| {
                     marionnet_core::api::edit_document(st, &id, column, &text)
                 };
@@ -608,6 +611,30 @@ impl Ui {
                 });
             }
         });
+    }
+
+    /// The edit of a cell goes to the core.
+    fn edits(&self, edit: impl std::future::Future<Output = ()> + 'static) {
+        let others = self.tables.edits.take();
+        let all = glib::spawn_future_local(async move {
+            edit.await;
+            if let Some(others) = others {
+                let _ = others.await;
+            }
+        });
+        self.tables.edits.replace(Some(all));
+    }
+
+    /// What is being written in a cell is given, and the core has it, with whatever there was to
+    /// ask about it: it is a part of what is saved, left or started.
+    pub(super) async fn cells_given(&self) {
+        let t = &self.tables;
+        for table in [&t.interfaces, &t.defects, &t.history, &t.documents] {
+            table.give();
+        }
+        if let Some(edits) = t.edits.take() {
+            let _ = edits.await;
+        }
     }
 
     async fn restart_choice_if_running(&self, node: &str) -> &'static str {

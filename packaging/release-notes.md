@@ -116,6 +116,9 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
   opened ten terminals, and the key that closes the project asked twenty times whether to save,
   each question on top of the others. Now it does it once. And once the menu of a component had
   closed, `Delete` and the arrows did nothing: the keyboard was no longer on the drawing.
+- *The tables.* An address, a click on the next cell, another address: the second was often lost,
+  because the cell you had left took the keyboard back. Now both are there. And what you are still
+  writing in a cell is in the project that you save.
 - *Images.* Where an old Marionnet was installed, a new machine gets the newest kernel it can run
   on, no longer an old one that does not boot; and the kernels, images and variants you keep in
   `~/.marionnet` are seen. Their folder can have any name: with a space in it (or an `à`) no

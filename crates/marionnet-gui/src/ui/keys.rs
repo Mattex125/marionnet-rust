@@ -199,7 +199,7 @@ impl Ui {
             (false, label.selection_bounds().is_some())
         } else if let Some(view) = focus.downcast_ref::<gtk::TextView>() {
             (view.is_editable(), view.buffer().has_selection())
-        } else if let Some(text) = focus.dynamic_cast_ref::<gtk::Editable>() {
+        } else if let Some(text) = focus.downcast_ref::<gtk::Text>() {
             (written.unwrap_or(true), text.selection_bounds().is_some())
         } else {
             // (the button that gives what is written)
@@ -208,9 +208,9 @@ impl Ui {
         written || (copies && selected)
     }
 
-    /// The keyboard is in a text.
+    /// The keyboard is in a text. (A cell that is not being edited is none.)
     fn writing(&self) -> bool {
-        let text = |w: gtk::Widget| w.is::<gtk::Editable>() || w.is::<gtk::TextView>();
+        let text = |w: gtk::Widget| w.is::<gtk::Text>() || w.is::<gtk::TextView>();
         GtkWindowExt::focus(&self.window).is_some_and(text)
     }
 
