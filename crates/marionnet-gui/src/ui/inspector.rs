@@ -545,8 +545,9 @@ impl Inspector {
         let switcher = adw::ViewSwitcher::builder()
             .stack(&stack)
             .policy(adw::ViewSwitcherPolicy::Narrow)
-            .margin_start(6)
-            .margin_end(6)
+            // (with more, the names of the pages are cut)
+            .margin_start(2)
+            .margin_end(2)
             .build();
         root.append(&switcher);
         root.append(&stack);
