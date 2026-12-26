@@ -126,8 +126,12 @@ impl Loaded {
     }
 }
 
-/// `no_ipv6`: what is known of it already (to know it, a script runs).
-fn load_job(s: &Server, name: &str, no_ipv6: Option<bool>) -> Option<Loaded> {
+/// `known`: what is known already of the component of this name, which may have got another since:
+/// which one it is, and its `no_ipv6` (to know it, a script runs).
+fn load_job(s: &Server, name: &str, known: Option<(u64, bool)>) -> Option<Loaded> {
+    let now = known.and_then(|(id, _)| s.lock().net.name_of(id));
+    let name = now.as_deref().unwrap_or(name);
+    let no_ipv6 = known.map(|(_, no_ipv6)| no_ipv6);
     let get = s.dispatch(&format!("get {name}")).0.to_value();
     if get["ok"] != true {
         return None;
@@ -811,10 +815,8 @@ impl Ui {
         i.asked.set(asked);
         let known = {
             let loaded = i.loaded.borrow();
-            loaded
-                .as_ref()
-                .filter(|l| l.name == name)
-                .map(|l| l.no_ipv6)
+            let this = loaded.as_ref().filter(|l| l.name == name);
+            this.map(|l| (l.id, l.no_ipv6))
         };
         let n = name.clone();
         let loaded = self
@@ -828,13 +830,16 @@ impl Ui {
         if i.shown.get() < asked {
             i.shown.set(asked);
             match &loaded {
-                Some(l) => self.show_inspected(l),
+                Some(l) => {
+                    *i.target.borrow_mut() = Some(l.name.clone());
+                    self.show_inspected(l);
+                }
                 None => self.split.set_show_sidebar(false),
             }
             *i.loaded.borrow_mut() = loaded;
             self.read_journal();
         }
-        self.inspector_ready(&name)
+        i.target().is_some_and(|name| self.inspector_ready(&name))
     }
 
     /// Inspected, and loaded (tests).
@@ -1686,5 +1691,31 @@ impl Ui {
             row.add_css_class("error");
             i.describe(&group);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use marionnet_core::inventory::Inventory;
+    use marionnet_core::project::State;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_component_is_found_with_its_new_name() {
+        let state = State::new(Arc::new(Inventory::default()));
+        let s = Server::new(state).unwrap();
+        let file = std::env::temp_dir().join(format!("mrn-named-{}.mar", std::process::id()));
+        let does = |line: &str| assert_eq!(s.dispatch(line).0.to_value()["ok"], true, "{line}");
+        does(&format!("new {}", file.display()));
+        does("add hub H1");
+        let l = load_job(&s, "H1", None).unwrap();
+        does("set H1 name centre");
+        does("add hub H1");
+        // it is read with the name that is known, and it is not the one that has it now
+        let now = load_job(&s, "H1", Some((l.id, false))).unwrap();
+        assert_eq!((now.id, now.name.as_str()), (l.id, "centre"));
+        assert_ne!(load_job(&s, "H1", None).unwrap().id, l.id);
+        does("close --no-save");
     }
 }
