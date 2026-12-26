@@ -8,6 +8,9 @@
 //! whatever window has the keyboard, so the test has a display of its own, an `Xvfb` that ends
 //! with it. Like the other tests of the window it is skipped where there is no display; without
 //! one of the two programs too, but on GitHub that is a failure.
+//!
+//! With `MRN_SCREENSHOTS=<directory>`, as for `screenshots.rs`, it does not test: it draws a small
+//! network with the keys, for the README (`keyboard.gif`, made by ImageMagick).
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -118,6 +121,16 @@ impl Person {
         self.does(&format!("key --delay 0 {keys}")).await
     }
 
+    /// The same key, but so soon that the window has not even drawn a frame.
+    fn at_once(&self, key: &str) -> R {
+        let hands = Command::new("xdotool")
+            .args(["key", "--delay", "0", key])
+            .status();
+        check("xdotool", hands.is_ok_and(|s| s.success()))?;
+        WidgetExt::display(&self.ui.window).sync();
+        Ok(())
+    }
+
     /// The components and the cables of the network.
     async fn network(&self) -> (Vec<String>, Vec<String>) {
         let read = |st: &State| {
@@ -162,8 +175,10 @@ impl Person {
         let before = now().await;
         for (action, keys, _, _) in TOPOLOGY_SHORTCUTS {
             self.keys(&spoken(keys[0])).await?;
-            let same = now().await == before && self.ui.project().active;
-            check(&format!("{place}, {} is {action}", keys[0]), same)?;
+            let after = now().await;
+            let same = after == before && self.ui.project().active;
+            let what = format!("{place}, {} is {action}", keys[0]);
+            check(&format!("{what}: {before:?} then {after:?}"), same)?;
         }
         Ok(())
     }
@@ -225,6 +240,13 @@ impl Person {
         .await
     }
 
+    /// The button with this tooltip.
+    fn button(&self, tip: &str) -> R<gtk::Widget> {
+        let mut all = all_under(self.ui.window.upcast_ref()).into_iter();
+        let it = all.find(|w| w.tooltip_text().is_some_and(|t| t.starts_with(tip)));
+        it.ok_or_else(|| format!("no button {tip:?}"))
+    }
+
     fn selected(&self) -> Vec<String> {
         self.ui.canvas.model().selection.into_iter().collect()
     }
@@ -272,17 +294,10 @@ async fn components(p: &Person, dir: &Path) -> R {
     check("a key does something when there is no project", still)?;
     p.begins(&dir.join("kinds.mar")).await?;
 
-    let buttons = all_under(ui.window.upcast_ref());
-    let button = |tip: &str| {
-        let tip = tip.to_string();
-        let mut b = buttons.iter();
-        let b = b.find(|w| w.tooltip_text().is_some_and(|t| t.starts_with(&tip)));
-        b.cloned().ok_or_else(|| format!("no button {tip:?}"))
-    };
     let places = [
         ("the drawing", Some(ui.canvas.area.clone().upcast())),
-        ("the dock", Some(button("Add a hub")?)),
-        ("the title bar", Some(button("Main menu")?)),
+        ("the dock", Some(p.button("Add a hub")?)),
+        ("the title bar", Some(p.button("Main menu")?)),
         ("nowhere", None),
     ];
     let mut places = places.iter().cycle();
@@ -327,16 +342,59 @@ async fn components(p: &Person, dir: &Path) -> R {
     check("with Caps Lock nothing is added", capitals.len() == 1)
 }
 
+/// The drawing and the lists of the panel have a Ctrl+A of their own: with Shift it is not theirs,
+/// it arranges the network, and what is selected stays so.
+async fn arranging(p: &Person, dir: &Path) -> R {
+    let ui = &p.ui;
+    p.begins(&dir.join("arranging.mar")).await?;
+    p.adds("ctrl+h ctrl+w").await?;
+    until("the panel of the switch", || ui.inspector_ready("S1")).await?;
+    let row = all_under(ui.window.upcast_ref()).into_iter();
+    let row = row
+        .into_iter()
+        .find(|w| w.is::<adw::SwitchRow>() && w.is_mapped());
+    let places = [
+        ("the drawing", Some(ui.canvas.area.clone().upcast())),
+        ("a row of the panel", Some(row.ok_or("no row")?)),
+        ("nowhere", None),
+    ];
+    let arrange = ui.window.lookup_action("arrange");
+    let arrange = arrange.and_downcast::<gio::SimpleAction>();
+    let times = Rc::new(Cell::new(0));
+    let t = times.clone();
+    let heard = arrange.as_ref().ok_or("no action")?;
+    let heard = heard.connect_activate(move |_, _| t.set(t.get() + 1));
+    for (i, (place, w)) in places.iter().enumerate() {
+        GtkWindowExt::set_focus(&ui.window, w.as_ref());
+        p.keys("ctrl+shift+a").await?;
+        let (times, now) = (times.get(), p.selected());
+        let what = format!("from {place}: arranged {times} times, {now:?} selected");
+        check(&what, times == i + 1 && now == ["S1"])?;
+    }
+    arrange.ok_or("no action")?.disconnect(heard);
+    p.keys("ctrl+a").await?;
+    let all = p.selected() == ["S1", "m1"];
+    check("Ctrl+A does not select everything", all)
+}
+
 /// Where the keys have to do nothing, or what they do everywhere else.
 async fn elsewhere(p: &Person, dir: &Path) -> R {
     let ui = &p.ui;
     p.begins(&dir.join("elsewhere.mar")).await?;
-    let one = p.adds("ctrl+w").await?.0;
+    p.adds("ctrl+h ctrl+w").await?;
+    let one = p.selected();
+    check(&format!("{one:?} selected"), one == ["S1"])?;
     for view in ["interfaces", "defects", "snapshots", "documents"] {
+        // the drawing goes away with the next frame, in the newer libadwaita
+        let before = p.network().await;
         ui.show_view(view);
+        p.at_once("ctrl+h")?;
+        p.does("version").await?;
+        let same = p.network().await == before;
+        check(&format!("just come to the view {view}, Ctrl+H adds"), same)?;
         p.nothing(&format!("in the view {view}")).await?;
+        ui.show_view("topology");
     }
-    ui.show_view("topology");
     ui.canvas.area.grab_focus();
 
     // a dialog, with buttons only or with a text, which is copied (Ctrl+U erases it: GTK's)
@@ -385,8 +443,9 @@ async fn elsewhere(p: &Person, dir: &Path) -> R {
     p.nothing("in a field").await?;
     ui.canvas.area.grab_focus();
 
-    // a menu keeps its keys
-    p.keys("F10").await?;
+    // a menu keeps its keys (F10 opens it too, but some xdotools add an Alt to it)
+    p.button("Main menu")?.grab_focus();
+    p.keys("space").await?;
     let menu = || {
         all_under(ui.window.upcast_ref())
             .iter()
@@ -527,6 +586,121 @@ async fn closing(p: &Person, dir: &Path) -> R {
     check("the cable is not given up", off)
 }
 
+/// The README's picture that moves: a small network drawn with these keys, each written on it as
+/// it is pressed.
+struct Film<'a> {
+    p: &'a Person,
+    dir: &'a Path,
+    /// What ImageMagick makes it of.
+    frames: RefCell<Vec<String>>,
+    /// In the window's surface, as `Person::place_of`.
+    pointer: Cell<(i32, i32)>,
+}
+
+impl Film<'_> {
+    /// The window as it is now, for so many hundredths of a second, with what is said of it, and
+    /// the pointer, which is not in what `import` takes.
+    fn shot(&self, said: &str, hundredths: u32) -> R {
+        let window = &self.p.ui.window;
+        let (w, h, off) = (window.width(), window.height(), window.surface_transform());
+        let (left, top) = (off.0 as i32, off.1 as i32);
+        let mut frames = self.frames.borrow_mut();
+        let file = self.dir.join(format!("{:04}.png", frames.len()));
+        let file = file.display().to_string();
+        let inside = format!("{w}x{h}+{left}+{top}");
+        let taken = Command::new("import")
+            .args(["-window", "root", "-crop", &inside, "+repage", &file])
+            .status();
+        check("import failed", taken.is_ok_and(|s| s.success()))?;
+        let (x, y) = self.pointer.get();
+        let (x, y) = (x - left, y - top);
+        let mut draw = format!(
+            "translate {x},{y} fill black stroke white \
+             polygon 0,0 0,22 5,17 9,26 13,24 9,15 16,15 translate {},{}",
+            -x, -y
+        );
+        if !said.is_empty() {
+            let (left, right) = (w / 2 - 190, w / 2 + 190);
+            draw += &format!(
+                " stroke none fill #202020e0 roundrectangle {left},{} {right},{} 14,14 \
+                 fill white font-size 22 gravity north text 0,{} '{said}'",
+                h - 130,
+                h - 80,
+                h - 117
+            );
+        }
+        let delay = hundredths.to_string();
+        let frame = ["-delay", &delay, "(", &file, "-draw", &draw, ")"];
+        frames.extend(frame.map(String::from));
+        Ok(())
+    }
+
+    /// The same, when what was asked is done and drawn.
+    async fn after(&self, said: &str, hundredths: u32) -> R {
+        glib::timeout_future(Duration::from_millis(700)).await;
+        self.shot(said, hundredths)
+    }
+
+    /// The pointer goes there, in sight.
+    async fn goes_to(&self, to: (i32, i32), said: &str) -> R {
+        let from = self.pointer.get();
+        for i in 1..=8 {
+            let on_the_way = |a: i32, b: i32| a + (b - a) * i / 8;
+            let (x, y) = (on_the_way(from.0, to.0), on_the_way(from.1, to.1));
+            let there = format!("{THE_WINDOW} mousemove --window %1 {x} {y}");
+            self.p.does(&there).await?;
+            self.pointer.set((x, y));
+            glib::timeout_future(Duration::from_millis(60)).await;
+            self.shot(said, 5)?;
+        }
+        Ok(())
+    }
+
+    async fn clicks(&self, name: &str, said: &str) -> R {
+        self.goes_to(self.p.place_of(name)?, said).await?;
+        self.p.does("click 1").await
+    }
+}
+
+async fn film(p: &Person, dir: &Path, to: &Path) -> R {
+    let away = (420, 640);
+    let f = Film {
+        p,
+        dir,
+        frames: RefCell::default(),
+        pointer: Cell::new(away),
+    };
+    p.begins(&dir.join("lab.mar")).await?;
+    f.after("", 100).await?;
+    let hosts = ["m1", "m2", "m3"];
+    p.adds("ctrl+w").await?;
+    f.after("Ctrl + W     a switch", 90).await?;
+    for _ in hosts {
+        p.adds("ctrl+h").await?;
+        f.after("Ctrl + H     a host", 90).await?;
+    }
+    f.clicks("S1", "").await?;
+    f.after("", 50).await?;
+    for host in hosts {
+        let said = "Ctrl + C     a cable";
+        p.keys("ctrl+c").await?;
+        f.after(said, 40).await?;
+        f.clicks(host, said).await?;
+        f.after(said, 60).await?;
+    }
+    f.goes_to(away, "").await?;
+    p.keys("ctrl+shift+a").await?;
+    f.after("Ctrl + Shift + A     arranged", 350).await?;
+    // (the same colours in every frame: what does not move is written once)
+    let made = Command::new("convert")
+        .args(["-font", "Cantarell-Bold", "-loop", "0"])
+        .args(f.frames.take())
+        .args(["+dither", "+remap", "-layers", "optimize"])
+        .arg(to.join("keyboard.gif"))
+        .status();
+    check("convert failed", made.is_ok_and(|s| s.success()))
+}
+
 /// A display with nobody else at it, which ends with this program.
 fn own_display() -> R<String> {
     let mut x = Command::new("Xvfb")
@@ -588,7 +762,11 @@ fn main() {
         glib::spawn_future_local(async move {
             let r = async {
                 let p = Person::sit(ui.clone()).await?;
+                if let Some(to) = std::env::var_os("MRN_SCREENSHOTS") {
+                    return film(&p, &d, Path::new(&to)).await;
+                }
                 components(&p, &d).await?;
+                arranging(&p, &d).await?;
                 elsewhere(&p, &d).await?;
                 cables(&p, &d).await?;
                 closing(&p, &d).await

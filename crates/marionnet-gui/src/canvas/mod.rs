@@ -1056,7 +1056,8 @@ impl Canvas {
     /// A key is pressed (and the tests').
     pub fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> bool {
         let ctrl = state.contains(gdk::ModifierType::CONTROL_MASK);
-        let step = if state.contains(gdk::ModifierType::SHIFT_MASK) {
+        let shift = state.contains(gdk::ModifierType::SHIFT_MASK);
+        let step = if shift {
             10.0 * model::GRID
         } else {
             model::GRID
@@ -1071,7 +1072,7 @@ impl Canvas {
             self.show_selection();
         };
         match key {
-            gdk::Key::a | gdk::Key::A if ctrl => {
+            gdk::Key::a | gdk::Key::A if ctrl && !shift => {
                 let all: Vec<String> = self
                     .model
                     .borrow()
@@ -1106,7 +1107,7 @@ impl Canvas {
                     };
                 }
             }
-            gdk::Key::F10 if state.contains(gdk::ModifierType::SHIFT_MASK) => self.keyboard_menu(),
+            gdk::Key::F10 if shift => self.keyboard_menu(),
             gdk::Key::F2 => {
                 let _ = WidgetExt::activate_action(&self.area, "win.rename", None);
             }
