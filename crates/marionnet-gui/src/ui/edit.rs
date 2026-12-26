@@ -18,7 +18,7 @@ use crate::app;
 use crate::canvas::{draw, model, Positions, Target, Tool};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use marionnet_core::control::Server;
+use marionnet_core::control::{Reply, Server};
 use marionnet_core::model::Network;
 use marionnet_core::registry::{self, Category};
 use serde_json::Value;
@@ -153,9 +153,9 @@ fn no_free_port(name: &str) -> String {
 }
 
 /// Rename a component (`rename`), or a cable, which the channel refuses to rename.
-pub(super) fn rename_job(s: &Server, old: &str, new: &str, mut places: Positions) -> Value {
+pub(super) fn rename_job(s: &Server, old: &str, new: &str, mut places: Positions) -> Reply {
     if let Some(crossover) = kind_of_cable(s, old) {
-        return s.remake_cable(old, new, crossover).to_value();
+        return s.remake_cable(old, new, crossover);
     }
     let r = s.set_field(old, "name", new);
     if r.is_ok() {
@@ -164,7 +164,7 @@ pub(super) fn rename_job(s: &Server, old: &str, new: &str, mut places: Positions
         }
         keep(s, &places);
     }
-    r.to_value()
+    r
 }
 
 fn delete_job(s: &Server, name: &str, places: &Positions) -> Value {
@@ -543,7 +543,7 @@ impl Ui {
         let places = self.canvas.places();
         let job = self
             .link
-            .with_server(move |s| rename_job(s, &o, &n, places));
+            .with_server(move |s| rename_job(s, &o, &n, places).to_value());
         let Some(r) = job.await else {
             return;
         };

@@ -297,14 +297,11 @@ impl Canvas {
     /// Returns whether there is something for Graphviz to place.
     pub fn set_scene(&self, scene: &Scene, fresh: bool) -> bool {
         let before = self.model.borrow().selection.clone();
-        let mut names = BTreeMap::new();
+        let names = self.model.borrow().renamings(scene);
         let added = {
             let mut m = self.model.borrow_mut();
             let chosen = m.selection.iter();
             let new: Vec<String> = chosen.filter(|n| !m.shows(n)).cloned().collect();
-            let there = |n: &str| scene.nodes.iter().any(|m| m.name == n);
-            let renamed = m.renamed.iter().filter(|(new, _)| there(new));
-            names.extend(renamed.map(|(new, old)| (old.clone(), new.clone())));
             m.apply(scene, fresh);
             new.iter().any(|n| m.node(n).is_some())
         };

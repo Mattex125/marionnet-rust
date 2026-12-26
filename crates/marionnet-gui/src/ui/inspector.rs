@@ -18,7 +18,7 @@ use super::Ui;
 use crate::ui::sim::NODE_ACTIONS;
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use marionnet_core::control::Server;
+use marionnet_core::control::{Reply, Server};
 use marionnet_core::registry::{self, ChoiceSource, FieldSpec, FieldType};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -84,6 +84,8 @@ pub fn validate(kind: &str, key: &str, ty: FieldType, v: &str) -> Option<String>
 /// What the core says of the inspected component (read in one job).
 #[derive(Debug, Clone, Default)]
 struct Loaded {
+    /// Which component it is, whatever its name is by now.
+    id: u64,
     name: String,
     /// The kind, `cable` for a cable.
     kind: String,
@@ -136,7 +138,14 @@ fn load_job(s: &Server, name: &str, no_ipv6: Option<bool>) -> Option<Loaded> {
         Some(d) => d.fields.clone(),
         None => registry::cable_fields(),
     };
+    let id = {
+        let st = s.lock();
+        let (nodes, cables) = (&st.net.nodes, &st.net.cables);
+        let node = nodes.iter().find(|n| n.name == name).map(|n| n.id);
+        node.or_else(|| cables.iter().find(|c| c.name == name).map(|c| c.id))?
+    };
     let mut l = Loaded {
+        id,
         name: name.to_string(),
         kind: kind.clone(),
         fields,
@@ -639,12 +648,25 @@ impl Inspector {
         self.target.borrow().clone()
     }
 
-    /// The component shown has another name.
-    pub(super) fn renamed(&self, old: &str, new: &str) {
-        if let Some(l) = self.loaded.borrow_mut().as_mut().filter(|l| l.name == old) {
-            l.name = new.to_string();
+    /// The panel shows this component, whatever its name is by now.
+    fn shows(&self, l: &Loaded) -> bool {
+        self.loaded.borrow().as_ref().is_some_and(|x| x.id == l.id)
+    }
+
+    /// The name that is known of this component by now.
+    fn name_of(&self, l: &Loaded) -> String {
+        let loaded = self.loaded.borrow();
+        let now = loaded.as_ref().filter(|x| x.id == l.id);
+        now.unwrap_or(l).name.clone()
+    }
+
+    /// This component has another name.
+    fn renamed(&self, l: &Loaded, new: &str) {
+        let old = self.name_of(l);
+        if let Some(x) = self.loaded.borrow_mut().as_mut().filter(|x| x.id == l.id) {
+            x.name = new.to_string();
         }
-        if let Some(target) = self.target.borrow_mut().as_mut().filter(|t| *t == old) {
+        if let Some(target) = self.target.borrow_mut().as_mut().filter(|t| **t == old) {
             *target = new.to_string();
         }
     }
@@ -945,8 +967,7 @@ impl Ui {
     /// fields stay, with the keyboard's focus and what is being written in them.
     fn show_inspected(self: &Rc<Self>, l: &Loaded) {
         let i = &self.inspector;
-        let before = i.loaded.borrow().clone();
-        let before = before.filter(|b| b.name == l.name && b.kind == l.kind);
+        let before = i.loaded.borrow().clone().filter(|b| b.id == l.id);
         let ledgrid = registry::by_key(&l.kind).is_some_and(|d| d.caps.ledgrid);
         i.strip.set_visible(ledgrid);
         i.strip
@@ -1515,10 +1536,10 @@ impl Ui {
             .as_ref()
             .and_then(|f| validate(&l.kind, &key, f.ty, &value))
         {
-            self.refused(&name, &key, e);
+            self.refused(&l, &key, e);
             return;
         }
-        if self.inspector_ready(&name) {
+        if self.inspector.shows(&l) {
             self.inspector.sends(&key, &value, true);
         }
         let needs_choice = running
@@ -1528,13 +1549,14 @@ impl Ui {
         } else {
             ""
         };
+        let v = value.clone();
         let reply = if let Some(rest) = key.strip_prefix("ifconfig:") {
             let (port, slug) = rest.split_once(':').unwrap_or_default();
-            self.link
-                .request(format!(
-                    "ifconfig-set {name} {port} {slug} {value}{restart}"
-                ))
-                .await
+            let edit = format!("{port} {slug} {value}{restart}");
+            self.component_call(&l, move |s, n| {
+                s.dispatch(&format!("ifconfig-set {n} {edit}")).0
+            })
+            .await
         } else if let Some(rest) = key.strip_prefix("defects:") {
             let mut w = rest.splitn(3, ':');
             let (port, dir, slug) = (
@@ -1542,24 +1564,29 @@ impl Ui {
                 w.next().unwrap_or_default(),
                 w.next().unwrap_or_default(),
             );
-            let line = if l.kind == "cable" {
-                format!("defects-set {name} {dir} {slug} {value}")
+            let edit = if l.kind == "cable" {
+                format!("{dir} {slug} {value}")
             } else {
-                format!("defects-set {name} {port} {dir} {slug} {value}{restart}")
+                format!("{port} {dir} {slug} {value}{restart}")
             };
-            self.link.request(line).await
+            self.component_call(&l, move |s, n| {
+                s.dispatch(&format!("defects-set {n} {edit}")).0
+            })
+            .await
         } else if key == "crossover" {
-            let (n, cross) = (name.clone(), value == "true");
-            self.project_call(move |s| s.remake_cable(&n, &n, cross))
+            self.component_call(&l, move |s, n| s.remake_cable(n, n, v == "true"))
                 .await
         } else if key == "name" {
             self.canvas.expect_rename(&name, &value, true);
-            let (o, n) = (name.clone(), value.clone());
-            let places = self.canvas.places();
-            self.link
-                .with_server(move |s| super::edit::rename_job(s, &o, &n, places))
-                .await
-                .unwrap_or_else(|| json!({"ok": false}))
+            let mut places = self.canvas.places();
+            let known = name.clone();
+            let job = move |s: &Server, n: &str| {
+                for p in places.iter_mut().filter(|p| p.0 == known) {
+                    p.0 = n.to_string();
+                }
+                super::edit::rename_job(s, n, &v, places)
+            };
+            self.component_call(&l, job).await
         } else if spec.as_ref().is_some_and(|f| f.ty == FieldType::Script) {
             let enabled = self
                 .inspector
@@ -1574,17 +1601,18 @@ impl Ui {
                 .unwrap_or(true);
             // the dialog's choice when it sent this edit, else the field's
             let enabled = self.inspector.script_enabled.take().unwrap_or(enabled);
-            let (n, k, v) = (name.clone(), key.clone(), value.clone());
-            self.project_call(move |s| s.write_script(&n, Some(&k), v, enabled))
+            let k = key.clone();
+            self.component_call(&l, move |s, n| s.write_script(n, Some(&k), v, enabled))
                 .await
         } else {
             // not through the request line: an empty value, spaces, a leading `--` stay
-            let (n, k, v) = (name.clone(), key.clone(), value.clone());
-            self.project_call(move |s| s.set_field(&n, &k, &v)).await
+            let k = key.clone();
+            self.component_call(&l, move |s, n| s.set_field(n, &k, &v))
+                .await
         };
         // (the panel may show another component by now, or none, or be going to)
-        let shown = self.inspector_ready(&name);
-        let chosen = self.inspector.target().as_ref() == Some(&name);
+        let shown = self.inspector.shows(&l);
+        let chosen = self.inspector.target() == Some(self.inspector.name_of(&l));
         if shown {
             self.inspector.sends(&key, &value, false);
         }
@@ -1593,7 +1621,7 @@ impl Ui {
                 self.inspector.accepted(&key, &value);
             }
             if key == "name" {
-                self.inspector.renamed(&name, &value);
+                self.inspector.renamed(&l, &value);
                 if chosen && l.kind == "cable" {
                     self.canvas.select_cable(Some(&value));
                 } else if chosen {
@@ -1608,17 +1636,37 @@ impl Ui {
                 self.canvas.expect_rename(&name, &value, false);
             }
             let detail = reply["detail"].as_str().unwrap_or("refused");
-            self.refused(&name, &key, detail.to_string());
+            self.refused(&l, &key, detail.to_string());
+        }
+    }
+
+    /// An operation on a component, by the name that it has when its turn comes: it may be
+    /// getting another one just now.
+    async fn component_call(
+        &self,
+        l: &Loaded,
+        f: impl FnOnce(&Server, &str) -> Reply + Send + 'static,
+    ) -> Value {
+        let refusal = |why: &str| json!({"ok": false, "detail": why});
+        let id = l.id;
+        let call = move |s: &Server| {
+            let now = s.lock().net.name_of(id);
+            now.map(|name| f(s, &name).to_value())
+        };
+        match self.link.with_server(call).await {
+            Some(Some(reply)) => reply,
+            Some(None) => refusal("it is not there any more"),
+            None => refusal("the core is gone"),
         }
     }
 
     /// A value was refused: it is said on its field, and to whoever has gone on, to add another
     /// component perhaps, who does not look there.
-    fn refused(&self, name: &str, key: &str, detail: String) {
-        let shown = self.inspector_ready(name);
+    fn refused(&self, l: &Loaded, key: &str, detail: String) {
+        let shown = self.inspector.shows(l);
         let in_panel = |w: gtk::Widget| w.is_ancestor(&self.inspector.root);
         if !shown || !GtkWindowExt::focus(&self.window).is_some_and(in_panel) {
-            self.toast(&format!("{name}: {detail}"));
+            self.toast(&format!("{}: {detail}", self.inspector.name_of(l)));
         }
         if shown {
             self.show_refusal(key, detail);

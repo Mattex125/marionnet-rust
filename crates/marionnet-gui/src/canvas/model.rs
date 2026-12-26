@@ -299,6 +299,16 @@ fn joined(c: &SceneCable) -> (&str, &str) {
 }
 
 impl Model {
+    /// The renamings that this scene shows: the old names, with the new ones. (Not one that is
+    /// going to be refused, where the new name is of another.)
+    pub fn renamings(&self, scene: &Scene) -> BTreeMap<String, String> {
+        let nodes = scene.nodes.iter().map(|n| &n.name);
+        let there: BTreeSet<&String> = nodes.chain(scene.cables.iter().map(|c| &c.name)).collect();
+        let done = |(new, old): &(&String, &String)| there.contains(new) && !there.contains(old);
+        let all = self.renamed.iter().filter(done);
+        all.map(|(new, old)| (old.clone(), new.clone())).collect()
+    }
+
     /// Take a new scene: states, labels, cables and addresses are replaced. A component takes
     /// its saved position (every move is saved in the core's layout at once), else keeps the
     /// one it has on the canvas (placed by Graphviz, which is not saved until the user changes
@@ -349,6 +359,12 @@ impl Model {
         } else if fresh {
             self.labels = Labels::default();
         }
+        // what is selected has the names of this scene
+        let names = self.renamings(scene);
+        let now = |name: String| names.get(&name).cloned().unwrap_or(name);
+        let selection = std::mem::take(&mut self.selection);
+        self.selection = selection.into_iter().map(now).collect();
+        self.selected_cable = self.selected_cable.take().map(now);
         let names: BTreeSet<&str> = self.nodes.iter().map(|n| n.name.as_str()).collect();
         let cables: BTreeSet<&str> = self.cables.iter().map(|c| c.name.as_str()).collect();
         // a renaming the scene shows is done
@@ -1114,6 +1130,14 @@ mod tests {
         m.apply(&scene(&["z", "b"]), false);
         assert_eq!(m.node("z").map(|n| (n.pos, n.placed)), Some((at, true)));
         assert!(m.renamed.is_empty() && m.selection.contains("z"));
+        // one that is still selected with its old name is selected with the new one…
+        m.renamed.insert("y".into(), "z".into());
+        m.apply(&scene(&["y", "b"]), false);
+        assert!(m.selection.iter().eq(["y"]));
+        // …but not with that of another, which it is not going to have
+        m.renamed.insert("b".into(), "y".into());
+        m.apply(&scene(&["y", "b"]), false);
+        assert!(m.selection.iter().eq(["y"]) && m.renamed.is_empty());
     }
 
     #[test]

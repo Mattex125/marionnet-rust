@@ -686,16 +686,37 @@ async fn left(p: &Person, dir: &Path) -> R {
     let moved = to.0 == from.0 && to.1 > from.1 + 100.0;
     check(&format!("from {from:?} it goes to {to:?}"), moved)?;
 
+    // a name, and a number, before the core has heard of the name
+    let row = p.field("core1", "Ports").await?;
+    let number = all_under(row.upcast_ref()).into_iter();
+    let number = number.into_iter().find(|w| w.is::<gtk::Text>());
+    let number = number.ok_or("no number")?;
+    let middle = (f64::from(number.width()) / 2.0, 8.0);
+    let (x, y) = p.in_window(&number, middle)?;
+    writes("core1", "Name", "core2").await?;
+    let (pressed, busy) = std::sync::mpsc::channel::<()>();
+    let link = ui.link.clone();
+    glib::spawn_future_local(async move {
+        link.with_server(move |_| busy.recv().is_ok()).await;
+    });
+    let there = format!("mousemove --window %1 {x} {y} click 1");
+    let ten = "key ctrl+a type --args 1 --delay 0 10 key Return";
+    p.hands(&format!("{THE_WINDOW} {there} {ten}")).await?;
+    drop(pressed);
+    p.does("version").await?;
+    has("core2", "port_no", "10", "after its name").await?;
+    until("the panel of core2", || ui.inspector_ready("core2")).await?;
+
     // Escape puts back what was there, and the keys are the drawing's again
     writes("H1", "Label", "no").await?;
     p.keys("Escape").await?;
     let new = p.adds("ctrl+g").await?.0;
     check(&format!("after Escape, ctrl+g adds {new:?}"), new == ["G1"])?;
     has("H1", "label", "", "Escape").await?;
-    ports("core1", "12").await?;
+    ports("core2", "12").await?;
     p.keys("Escape").await?;
     empty().await?;
-    has("core1", "port_no", "8", "Escape").await?;
+    has("core2", "port_no", "10", "Escape").await?;
 
     // what is being written is saved
     writes("H1", "Label", "saved").await?;
@@ -719,10 +740,10 @@ async fn left(p: &Person, dir: &Path) -> R {
 
     // what is not taken is said
     let heard = ui.toasts_shown().len();
-    writes("H1", "Name", "core1").await?;
+    writes("H1", "Name", "core2").await?;
     empty().await?;
     let said = ui.toasts_shown().split_off(heard);
-    let this = |t: &String| t.starts_with("H1: ") && t.contains("core1");
+    let this = |t: &String| t.starts_with("H1: ") && t.contains("core2");
     check(
         &format!("a name that is taken: {said:?}"),
         said.iter().any(this),
