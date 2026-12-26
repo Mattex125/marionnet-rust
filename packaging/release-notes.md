@@ -57,12 +57,12 @@ machine that could not start (without Podman, or with a kernel that this compute
 "on" for ever: now it goes off, and the notice says why (for the routers on Arch Linux, a C library
 that is not installed by itself). One whose console could not open stopped halfway through its boot:
 when the terminal chosen for it is not installed, in the original too, and, with `--headless`, when
-its screen was that of an `ssh -X` that has ended. It opens in an xterm, or goes on without, and you
-are told. A switch or a router that was to show its terminal, on a computer without xterm, went off
-as soon as it was on: it does without. When a program that the networks need is not installed, the
-notice names it. A notice showed its title only: a *Details* button opens the whole text, and what a
-project loses when it is opened, because an image is not installed, is said in a dialog, before you
-save it.
+its screen was that of an `ssh -X` that has ended. Now the console opens in an xterm, or the machine
+goes on without one, and you are told. A switch or a router that was to show its terminal, on a
+computer without xterm, went off as soon as it was on: it does without. When a program that the
+networks need is not installed, the notice names it. A notice showed its title only: a *Details*
+button opens the whole text, and what a project loses when it is opened, because an image is not
+installed, is said in a dialog, before you save it.
 
 **IPv6 everywhere.** Between machines, across routers (static routes, RIPng, OSPFv3), out to the
 Internet through a NAT bridge, and in Kathará's own IPv6 lab, with both kinds of machines. A Debian
