@@ -49,6 +49,10 @@ if [[ -n "$helper" && -x "$helper" ]]; then
       *)           args+=("$a") ;;
     esac
   done
+  # A terminal that ends without opening (no screen, options that it does not take) leaves the
+  # kernel waiting for ever, halfway through the boot of its machine: somebody watches over it,
+  # until the kernel has its terminal. $$ is what this script becomes, the last word the socket.
+  ( "$helper" -watch $$ "${!#}" < /dev/null > /dev/null 2>&1 & )
 else
   args=("$@")
 fi

@@ -19,6 +19,8 @@
 
 use std::ffi::CString;
 use std::io::Write;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 fn die(what: &str) -> ! {
     let e = std::io::Error::last_os_error();
@@ -87,11 +89,60 @@ fn send_fd(fd: i32, target: i32, msg: &[u8]) -> i32 {
     }
 }
 
+/// How a process ended, if it did: with an error, as far as that is known.
+fn ended(pid: &str) -> Option<bool> {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return Some(false);
+    };
+    // (its state is after its name, its exit code is the last word)
+    let mut words = stat.rsplit_once(')')?.1.split_whitespace();
+    let is_over = matches!(words.next(), Some("Z" | "X"));
+    is_over.then(|| words.next_back().is_some_and(|code| code != "0"))
+}
+
+/// How long the window of a terminal may take: of one that has ended, and well (it opens its
+/// windows in a process of its own), and of any other one.
+const WINDOWS: [Duration; 2] = [Duration::from_secs(20), Duration::from_secs(60)];
+
+/// `-watch <pid> <socket>`: the terminal `pid` was started for the kernel that listens to
+/// `socket`, and to run the helper. One that does not (there is nobody at this screen, it does
+/// not take its options…) leaves the kernel waiting for ever, halfway through the boot of its
+/// machine. What it is given here is no terminal, and it goes on without a console.
+fn watch(pid: &str, socket: &str, [of_an_ended_one, of_any]: [Duration; 2]) {
+    let begun = Instant::now();
+    let mut its_end = None;
+    // (the kernel takes its socket away as soon as it has its terminal)
+    while Path::new(socket).exists() {
+        let in_vain = match ended(pid) {
+            Some(badly) => {
+                let since = its_end.get_or_insert_with(Instant::now).elapsed();
+                badly || since > of_an_ended_one
+            }
+            None => begun.elapsed() > of_any,
+        };
+        if in_vain {
+            let me = std::process::id().to_ne_bytes();
+            send_fd(0, open_socket(socket), &me);
+            // (it leaves the file there, when what it is given is no terminal)
+            let _ = std::fs::remove_file(socket);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// The helper's whole job, then wait to be killed: never returns. The same program guards a
-/// kernel (`remains`).
+/// kernel (`remains`), and watches over the terminal that is to run it ([`watch`]).
 pub fn run(args: &[String]) -> ! {
-    if args.get(1).is_some_and(|a| a == crate::remains::GUARD) {
-        crate::remains::guard(args)
+    match args.get(1).map(String::as_str) {
+        Some(crate::remains::GUARD) => crate::remains::guard(args),
+        Some(WATCH) => {
+            if let [_, _, pid, socket] = args {
+                watch(pid, socket, WINDOWS);
+            }
+            std::process::exit(0)
+        }
+        _ => {}
     }
     let fd = if args.len() > 2 && args[1] == "-uml-socket" {
         // inherited a file name, not an open descriptor
@@ -116,6 +167,9 @@ pub fn run(args: &[String]) -> ! {
     std::process::exit(0)
 }
 
+/// The word of `marionnet-uml-xterm` for a helper that is to [`watch`].
+const WATCH: &str = "-watch";
+
 /// The argv shapes of a port helper: UML runs `port-helper -uml-socket <socket>`, which the
 /// xterm wrapper rewrites to our executable; an executable *named* after the helper is one too.
 pub fn is_port_helper_call(args: &[String]) -> bool {
@@ -124,7 +178,8 @@ pub fn is_port_helper_call(args: &[String]) -> bool {
         .and_then(|a| std::path::Path::new(a).file_name())
         .map(|n| n == "marionnet_uml_port_helper")
         .unwrap_or(false);
-    named || (args.len() > 2 && ["-uml-socket", crate::remains::GUARD].contains(&&*args[1]))
+    let ours = ["-uml-socket", crate::remains::GUARD, WATCH];
+    named || (args.len() > 2 && ours.contains(&&*args[1]))
 }
 
 /// To be called first in `main`, before any thread, logging or use of stdout (fd 0 is the
@@ -160,7 +215,26 @@ mod tests {
             "/tmp/s"
         ])));
         assert!(is_port_helper_call(&v(&["marionnet", "-guard", "7", "a"])));
+        assert!(is_port_helper_call(&v(&["marionnet", "-watch", "7", "a"])));
         assert!(!is_port_helper_call(&v(&["marionnet-rs", "-uml-socket"])));
         assert!(!is_port_helper_call(&v(&["marionnet"])));
+    }
+
+    /// The others are in tests/terminals.rs: this one waits for a screen that does not answer.
+    #[test]
+    fn a_kernel_does_not_wait_for_ever_for_a_terminal_that_goes_on() {
+        let socket = std::env::temp_dir().join(format!("mrn-watch-{}", std::process::id()));
+        let kernel = std::os::unix::net::UnixDatagram::bind(&socket).unwrap();
+        let mut terminal = std::process::Command::new("sleep");
+        let mut terminal = terminal.arg("30").spawn().unwrap();
+        let [now, later] = [300, 60_000].map(Duration::from_millis);
+        let pid = terminal.id().to_string();
+        watch(&pid, socket.to_str().unwrap(), [later, now]);
+        kernel.set_nonblocking(true).unwrap();
+        assert_eq!(kernel.recv(&mut [0; 8]).unwrap(), 4);
+        assert_eq!(terminal.try_wait().unwrap(), None);
+        assert!(!socket.exists());
+        terminal.kill().unwrap();
+        terminal.wait().unwrap();
     }
 }

@@ -49,8 +49,9 @@ corner case of the original is reproduced. There the port may improve on the ori
   is renamed; a guest whose clock stays at UTC where the computer has its time zone in
   `/etc/localtime` only, as on the newest distributions; a machine that ends as soon as it starts
   where the folder of its memory (`/dev/shm`) is mounted `noexec`, one that stops halfway through
-  its boot where the terminal chosen for its console is not installed, and one that never starts
-  again once it was started on half an image, which was still being installed (its disk is made
+  its boot where the terminal chosen for its console does not open (it is not installed, or does
+  not take the options written for it: here it goes on without), and one that never starts again
+  once it was started on half an image, which was still being installed (its disk is made
   for that half: here it does not start before the image is whole); a project whose file
   could not be read, which still takes components, that can then be neither started nor saved; on
   a busy computer, a hub or a switch with two ports that never hear each other (`vde_switch`

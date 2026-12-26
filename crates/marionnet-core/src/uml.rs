@@ -674,7 +674,10 @@ impl Uml {
             } else {
                 " 1>/dev/null 2>/dev/null"
             };
-            system(&format!("xhost +{}{redirection}", self.ip42));
+            // (it would wait for ever for a screen that does not answer)
+            if crate::screen::closed().is_none() {
+                system(&format!("xhost +{}{redirection}", self.ip42));
+            }
             let swap = self.swap.display().to_string();
             system(&format!(
                 "dd if=/dev/zero bs=1024 seek={} count=1 of={}",

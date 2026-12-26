@@ -24,6 +24,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
@@ -41,6 +42,30 @@ const LOOK: Duration = Duration::from_secs(2);
 
 /// The programs shown at once: as many as an X server takes.
 const PROGRAMS: usize = 256;
+
+/// How long an X server may take to answer: some are started by the first who asks.
+const ANSWER: Duration = Duration::from_secs(5);
+
+/// Why no window opens on the screen that `$DISPLAY` names, if that is so: its X server is no more
+/// (the end of an `ssh -X`), or does not let this user in. One that opened is not asked again.
+pub fn closed() -> Option<String> {
+    static OPENS: AtomicBool = AtomicBool::new(false);
+    let variable = |name: &str| std::env::var_os(name);
+    let name = variable("DISPLAY").filter(|name| !name.is_empty())?;
+    if OPENS.load(Ordering::Relaxed) {
+        return None;
+    }
+    let why = match Display::of(variable).map(|display| display.refusal()) {
+        Some(Ok(None)) => {
+            OPENS.store(true, Ordering::Relaxed);
+            return None;
+        }
+        Some(Ok(Some(reason))) => format!("does not let Marionnet in ({reason})"),
+        _ => "does not answer".into(),
+    };
+    let name = name.to_string_lossy();
+    Some(format!("the screen {name}, which DISPLAY names, {why}"))
+}
 
 /// `x11_display_number`: the X server as a guest has to call it, a number and a screen. The first
 /// time that it is asked, the relay begins.
@@ -118,12 +143,42 @@ impl Display {
         })
     }
 
+    /// (One of this computer may listen to the network alone.)
     fn connect(&self) -> std::io::Result<UnixStream> {
-        let Some(host) = &self.host else {
-            return UnixStream::connect(format!("/tmp/.X11-unix/X{}", self.number));
-        };
+        if self.host.is_none() {
+            let socket = UnixStream::connect(format!("/tmp/.X11-unix/X{}", self.number));
+            if socket.is_ok() {
+                return socket;
+            }
+        }
+        let host = self.host.as_deref().unwrap_or("localhost");
         let port = FIRST_PORT.saturating_add(self.number);
-        as_a_stream(TcpStream::connect((host.as_str(), port))?)
+        let mut fault = std::io::ErrorKind::NotFound.into();
+        for address in (host, port).to_socket_addrs()? {
+            match TcpStream::connect_timeout(&address, ANSWER) {
+                Ok(connection) => return as_a_stream(connection),
+                Err(e) => fault = e,
+            }
+        }
+        Err(fault)
+    }
+
+    /// Say what a program says first: why it lets none in, if it does not.
+    fn refusal(&self) -> std::io::Result<Option<String>> {
+        let mut program = &b"l\0\x0b\0\0\0\0\0\0\0\0\0"[..];
+        let words = first_words(&mut program, self.key().as_deref())?;
+        let mut server = self.connect()?;
+        server.set_read_timeout(Some(ANSWER))?;
+        server.write_all(&words)?;
+        let mut answer = [0; 8];
+        server.read_exact(&mut answer)?;
+        if answer[0] == 1 {
+            return Ok(None);
+        }
+        let mut reason = vec![0; answer[1].into()];
+        server.read_exact(&mut reason)?;
+        let reason = String::from_utf8_lossy(&reason);
+        Ok(Some(reason.trim().to_string()))
     }
 
     /// The user's key to it, if there is one.
@@ -473,6 +528,35 @@ mod tests {
             }
         }
         assert!(first_words(&mut &b"GET / HTTP/1.1\r\n\r\n"[..], None).is_err());
+    }
+
+    /// (Here there is no socket of the usual place: it is asked through the network.)
+    #[test]
+    fn a_screen_lets_in_or_says_why_not() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let display = Display {
+            host: None,
+            number: server.local_addr().unwrap().port() - FIRST_PORT,
+            screen: 0,
+            keys: None,
+        };
+        let who_is_told = |answer: &[u8]| {
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    let (mut program, _) = server.accept().unwrap();
+                    program.read_exact(&mut [0; 12]).unwrap();
+                    program.write_all(answer).unwrap();
+                });
+                display.refusal()
+            })
+        };
+        let yes = b"\x01\0\x0b\0\0\0\x02\0and the rest";
+        assert_eq!(who_is_told(yes).unwrap(), None);
+        let no = b"\0\x0b\x0b\0\0\0\x03\0Not today.\n\0";
+        assert_eq!(who_is_told(no).unwrap().as_deref(), Some("Not today."));
+        assert!(who_is_told(b"").is_err());
+        drop(server);
+        assert!(display.refusal().is_err());
     }
 
     #[cfg(target_endian = "little")]

@@ -1085,7 +1085,10 @@ fn check_terminal() -> Option<Check> {
 
 fn check_display() -> Check {
     match crate::config::x11() {
-        Some(true) => Check::ok("Display", "X11 available (the consoles need it)"),
+        Some(true) => match crate::screen::closed() {
+            None => Check::ok("Display", "X11 available (the consoles need it)"),
+            Some(why) => Check::bad(Level::Warn, "Display", why, None),
+        },
         Some(false) => Check::bad(
             Level::Warn,
             "Display",

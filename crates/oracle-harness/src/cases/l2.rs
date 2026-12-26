@@ -3774,7 +3774,8 @@ fn programs_without(ctx: &Ctx, one: &str) -> Result<String, Fault> {
 // L2-53 — the terminal that was chosen for the consoles is not installed. A kernel waits for its
 // window for ever, halfway through the boot of its machine: an xterm takes its place, and that is
 // said, once. Without an xterm either, a kernel is not given our script, which could open nothing:
-// it finds that out by itself, and goes on. So it does where there is no X11.
+// it finds that out by itself, and goes on. So it does where there is no X11. Where nobody answers
+// at the screen, the terminal is begun in vain (what the kernel is told then: tests/terminals.rs).
 fn l2_53(ctx: &mut Ctx) -> R {
     if matches!(ctx.backend, Backend::Oracle) {
         return Ok(());
@@ -3788,10 +3789,14 @@ fn l2_53(ctx: &mut Ctx) -> R {
     let closed = |whose: &str, why: &str| format!("The {whose} do not open: {why}.");
     let of_switches = "terminals of the switches and of the routers";
     let no_x11 = "this desktop has no X11. Enable XWayland in your compositor";
+    let nobody = "the screen :1077, which DISPLAY names, does not answer";
     let no_xterm = "xterm is not installed on this computer";
     let nothing = [nothing, closed(of_switches, no_xterm)];
-    let no_x11 = ["consoles of the machines", of_switches].map(|whose| closed(whose, no_x11));
+    let all_closed =
+        |why| ["consoles of the machines", of_switches].map(|whose| closed(whose, why));
+    let [no_x11, nobody] = [no_x11, nobody].map(all_closed);
     let wayland = [("DISPLAY", ""), ("WAYLAND_DISPLAY", "wayland-1")];
+    let elsewhere = [("DISPLAY", ":1077"), ("WAYLAND_DISPLAY", "")];
     let hidden = [("PATH", without.as_str())];
     for (asked, variables, options, opened, said) in [
         ("sleep", &[][..], ",-T,-e", Some("sleep"), &[][..]),
@@ -3799,6 +3804,7 @@ fn l2_53(ctx: &mut Ctx) -> R {
         ("mrn-none,-t,-x", &[], ",-T,-e", Some("xterm"), &[xterm]),
         ("mrn-none,-t,-x", &hidden, "=xterm,-T,-e", None, &nothing),
         ("sleep,-t,-x", &wayland, ",-t,-x", Some("sleep"), &no_x11),
+        ("sleep,-t,-x", &elsewhere, ",-t,-x", Some("sleep"), &nobody),
     ] {
         // where /usr/sbin is /usr/bin, no program can be hidden; and a window needs its screen
         let is = |v: &str| variables.iter().any(|(name, _)| *name == v);

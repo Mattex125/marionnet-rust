@@ -398,35 +398,43 @@ pub fn terminal_at_fault() -> Option<String> {
     ))
 }
 
-/// Whether windows of X11 open on this desktop. There is no answer without any screen, where
-/// nobody expects one.
+fn has_a_screen(variable: &str) -> bool {
+    std::env::var_os(variable).is_some_and(|v| !v.is_empty())
+}
+
+/// Whether this desktop has X11. There is no answer without any screen, where nobody expects a
+/// window.
 pub fn x11() -> Option<bool> {
-    let is_set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-    let x11 = is_set("DISPLAY");
-    (x11 || is_set("WAYLAND_DISPLAY")).then_some(x11)
+    let x11 = has_a_screen("DISPLAY");
+    (x11 || has_a_screen("WAYLAND_DISPLAY")).then_some(x11)
 }
 
 pub const NO_X11: &str = "this desktop has no X11. Enable XWayland in your compositor";
 
-fn why_none(opens: bool, installed: bool) -> Option<&'static str> {
-    match (opens, installed) {
-        (true, true) => None,
-        (true, false) => Some("xterm is not installed on this computer"),
-        (false, _) => Some(NO_X11),
-    }
+fn why_none(opens: bool, installed: bool) -> Option<String> {
+    let why = match (opens, installed) {
+        (true, true) => return None,
+        (true, false) => "xterm is not installed on this computer",
+        (false, _) => NO_X11,
+    };
+    Some(why.into())
 }
 
 /// Why no xterm opens, when none does: the terminals of switches and routers are xterms.
-pub fn no_xterm() -> Option<&'static str> {
-    why_none(x11()?, crate::doctor::which(XTERM[0]).is_some())
+pub fn no_xterm() -> Option<String> {
+    let installed = crate::doctor::which(XTERM[0]).is_some();
+    why_none(x11()?, installed).or_else(crate::screen::closed)
 }
 
 /// Why no console of a machine does. A kernel opens none without X11, a container those that
 /// do without it.
-pub fn no_console(container: bool) -> Option<&'static str> {
+pub fn no_console(container: bool) -> Option<String> {
     let terminal = marionnet_terminal();
-    let own = container && terminal.as_ref().is_some_and(|t| t[0] != XTERM[0]);
-    why_none(x11()? || own, terminal.is_some())
+    let own = terminal.as_ref().is_some_and(|t| t[0] != XTERM[0]);
+    let why = why_none(x11()? || container && own, terminal.is_some());
+    // (one that may do without it is not asked for)
+    let of_x11 = || !(own && has_a_screen("WAYLAND_DISPLAY"));
+    why.or_else(|| of_x11().then(crate::screen::closed)?)
 }
 
 pub fn keyboard_layout() -> Option<String> {

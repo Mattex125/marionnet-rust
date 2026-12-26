@@ -138,33 +138,38 @@ fn tell_of_ipv6_at_fault(st: &mut State, g: &Guest) {
 
 /// The consoles do not open, or not in the terminal that was chosen: said once.
 fn tell_of_the_terminal(st: &mut State, g: &Guest) {
-    use crate::config::{no_console, terminal_at_fault, x11, NO_X11};
+    use crate::config::{marionnet_terminal, no_console, terminal_at_fault, x11};
     // (a router has a console where it was asked for)
     if x11().is_none() || g.console != "xterm" && !g.show_unix_terminal {
         return;
     }
-    let fault = match no_console(g.container) {
-        Some(NO_X11) => Some(format!(
-            "The consoles of the machines do not open: {NO_X11}"
-        )),
+    let fault = || match no_console(g.container) {
+        Some(why) if marionnet_terminal().is_some() => {
+            Some(format!("The consoles of the machines do not open: {why}"))
+        }
         _ => terminal_at_fault(),
     };
-    if let Some(fault) = fault {
-        tell_once(st, "The terminal of the consoles", &fault);
-    }
+    tell_once(st, "The terminal of the consoles", fault);
 }
 
 /// So of the terminals of switches and routers.
 pub fn tell_of_no_xterm(st: &mut State) {
-    if let Some(why) = crate::config::no_xterm() {
-        let fault = format!("The terminals of the switches and of the routers do not open: {why}");
-        tell_once(st, "The terminals of switches and routers", &fault);
-    }
+    let whose = "The terminals of the switches and of the routers";
+    let fault = || {
+        Some(format!(
+            "{whose} do not open: {}",
+            crate::config::no_xterm()?
+        ))
+    };
+    tell_once(st, "The terminals of switches and routers", fault);
 }
 
-fn tell_once(st: &mut State, title: &str, fault: &str) {
-    if st.notes.list.iter().all(|n| n.title != title) {
-        let body = format!("{}.", crate::host::markup_escape(fault));
+fn tell_once(st: &mut State, title: &str, fault: impl FnOnce() -> Option<String>) {
+    if st.notes.list.iter().any(|n| n.title == title) {
+        return;
+    }
+    if let Some(fault) = fault() {
+        let body = format!("{}.", crate::host::markup_escape(&fault));
         st.notes.push("warning", title, &body, vec![]);
     }
 }
