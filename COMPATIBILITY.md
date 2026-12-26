@@ -93,6 +93,11 @@ corner case of the original is reproduced. There the port may improve on the ori
   says that too. An IPv6 address that the tables take and a guest does not (`2001:db8:1:10/64`,
   a `::` forgotten) leaves its card without one in both: the port says it, on the card and when
   the machine starts;
+- the window, which is another one, its keys included. The original's, which it does not show, open
+  the dialog of a component (`Ctrl+M` a machine, `Ctrl+S` a switch, `Ctrl+H` a hub...) or close the
+  project (`Ctrl+W`). Here each is written beside what it adds, adds it at once, and most of the
+  letters are others: `Ctrl+H` is a machine (a host), `Ctrl+W` a switch, `Ctrl+U` a hub, `Ctrl+C` a
+  cable of the right kind; `Ctrl+S` saves, and the project is closed with `Ctrl+Shift+W`;
 - features the original does not have. The Kathará import is one, but it is not free: its
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.
@@ -102,19 +107,19 @@ Each such difference is an entry of
 the observation, the reason, and optionally the parts of the observation that may differ. The
 suite then reports the case as `DIVERGED` (listed in the report, not failing). An undeclared
 difference fails as before. The original itself is never excused by a declared divergence: it
-plays every case against its own expected results, which is what proves them stable. In the
-CI, where each job runs on whatever CPU GitHub assigns, a few of those results turn out to
-record the original's timings on the host where they were taken (a half-second window,
-Q-22; a stop answered 1.5 s late, Q-27): when the original differs from its own goldens
-there, the run shows a warning naming the cases, rather than failing. What blocks is what the
-port and the GUI do against those goldens, and the interoperability cases, which run the
-original live. One tolerance for the original's own behaviour under load, never for the
-port's: when its GTK thread is slow to answer, or it leaves a request without a reply while its
-process runs on (a lock its garbage collector takes twice; seen four times in all the runs so
-far), the case is played once more, from the start. And a reply that the original sends twice is
-read once: it copies itself at each connection to the port it keeps for the X clients of its
-guests, another original that starts tries that port, and the copy, as it ends, writes again
-what it found on its way out (seen twice). The case says so in its result.
+plays every case against its own expected results, which is what proves them stable. In the CI,
+where each job runs on whatever CPU GitHub assigns, a few of those results turn out to record
+the original's timings on the host where they were taken (a half-second window; a stop answered
+1.5 s late): when the original differs from its own goldens there, the run shows a warning
+naming the cases, rather than failing. What blocks is what the port and the GUI do against those
+goldens, and the interoperability cases, which run the original live. One tolerance for the
+original's own behaviour under load, never for the port's: when its GTK thread is slow to
+answer, or it leaves a request without a reply while its process runs on (a lock its garbage
+collector takes twice; seen four times in all the runs so far), the case is played once more,
+from the start. And a reply that the original sends twice is read once: it copies itself at each
+connection to the port it keeps for the X clients of its guests, another original that starts
+tries that port, and the copy, as it ends, writes again what it found on its way out (seen
+twice). The case says so in its result.
 
 A feature the original lacks, with no other reference either, would be tested by a **native**
 case, whose expected results are recorded from the port (`mrn-suite record --backend rust

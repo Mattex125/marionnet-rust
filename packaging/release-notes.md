@@ -51,6 +51,13 @@ classic router waited two seconds for each of its Quagga terminals before it beg
 more. And the window answers all the time, also while a NAT bridge, whose commands take seconds,
 starts or stops.
 
+**The network is drawn with the keyboard too.** Each component has a key, written beside it in the
+window: `Ctrl+H` adds a machine (a host), `Ctrl+R` a router, `Ctrl+W` a switch, and so on. `Ctrl+C`
+makes a cable, and chooses its kind and its ports: between the two components that are selected, or
+from the selected one to the next you click. These keys act in the *Topology* view only, and never
+while you write: in a text `Ctrl+C` still copies. The project, which `Ctrl+W` closed, is closed with
+`Ctrl+Shift+W` now. The cable tool (`Ctrl+K`) also takes two clicks, not only a drag.
+
 **What failed in silence is said.** A project that could not be written (a full disk) was called
 "saved", and its file was lost: now the file stays what it was, and the window says why. A
 machine that could not start (without Podman, or with a kernel that this computer refuses) stayed

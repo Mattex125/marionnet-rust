@@ -110,9 +110,9 @@ can be on a stick, in a folder with any name: opened, saved, started from there.
   pointer or selected.
 - **View**: the mouse wheel moves, `Ctrl`+wheel or a pinch zooms, `Ctrl+0` shows everything,
   `Ctrl+1` is 100 %. The toolbar at the top right also **arranges** everything automatically
-  (with the direction and spacing of Marionnet's classic drawing), shows **port names** and
-  **IP addresses** on the cables, and **exports** the drawing as PNG, SVG or the Graphviz
-  source.
+  (`Ctrl+Shift+A` does too; with the direction and spacing of Marionnet's classic drawing), shows
+  **port names** and **IP addresses** on the cables, and **exports** the drawing as PNG, SVG or the
+  Graphviz source.
 
 Positions are saved in the project (`netmodel/layout.json`). A project made by the original
 Marionnet has none, nor has a network that a script builds while you watch
@@ -285,5 +285,6 @@ while open. **Keyboard Shortcuts** (`Ctrl+?`) lists every key.
 
 Those that [draw the network](#drawing-the-network) act in the **Topology** view only, and not while
 you write in a field or a question is open: there `Ctrl+C` copies the text, as everywhere. A key
-held down adds one component, not many. The project is closed with `Ctrl+Shift+W` (`Ctrl+W`, in the
-original Marionnet).
+held down adds one component, not many. The original Marionnet has other letters, which it does not
+show: there `Ctrl+M` is a machine, `Ctrl+H` a hub, and `Ctrl+W` closes the project, as `Ctrl+Shift+W`
+does here.

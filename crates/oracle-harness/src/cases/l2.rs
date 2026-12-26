@@ -1233,8 +1233,8 @@ fn l2_21(ctx: &mut Ctx) -> R {
 // `dot`), compared with the port of its generator (`marionnet_core::dot`) on the archive the
 // session saved. Every kind, labels (node, cable, a gateway's and a NAT bridge's address),
 // straight, crossover and incorrect cables, and tuned drawing options (direction, curves,
-// spacing, label distance, icon size, a shuffled order, a reversed cable). Added for Phase 4
-// (docs/FASE4-PLAN.md, B5): the GUI places the components of an oracle project with it.
+// spacing, label distance, icon size, a shuffled order, a reversed cable). The GUI places the
+// components of an oracle project with it.
 const DOT_TOPOLOGY: &str = "add machine m1 --label=web
 add machine m2
 add router r1

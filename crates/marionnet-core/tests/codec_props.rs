@@ -1,4 +1,4 @@
-// Property tests of the `.mar` v3 codecs (planned in Step 3.1 of docs/FASE3-PLAN.md).
+// Property tests of the `.mar` v3 codecs.
 // Copyright (C) 2026  marionnet-rs contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 //

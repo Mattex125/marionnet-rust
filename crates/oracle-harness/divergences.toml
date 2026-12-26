@@ -19,7 +19,7 @@
 #   case = "L2-01"                   # a behaviour case
 #   observation = "start"            # the golden's file name without .json, or "*"
 #   reason = "why the port differs, in a sentence a reviewer can judge"
-#   quirk = "Q-07"                   # the matching entry of docs/QUIRKS.md, if any
+#   quirk = "Q-07"                   # the original's quirk behind it, if any (DEVELOPMENT.md)
 #   ignore = ["/argv/4"]             # JSON pointers left out of the comparison;
 #                                    # without it the whole observation may differ
 #   backends = ["rust", "gui"]       # the default; the oracle is never excused

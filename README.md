@@ -52,8 +52,9 @@ curl -fsSL https://github.com/Mattex125/marionnet-rust/releases/latest/download/
 - **Components**: machines and routers (real Linux guests: Debian machines, Quagga routers),
   switches, hubs, clouds, a world gateway (the guests' way to the Internet, no privilege
   needed), NAT and LAN bridges to the host.
-- **Drawing**: drag components and cables on a canvas; each end of a cable says which card or
-  port it is plugged into, and the addresses can be shown too; one click arranges everything.
+- **Drawing**: drag components and cables on a canvas, or press [a key for
+  each](USER-GUIDE.md#drawing-the-network); each end of a cable says which card or port it is
+  plugged into, and the addresses can be shown too; one click arranges everything.
 - **Running**: start, stop, suspend, power off; LEDs show each link's state and flash with the
   traffic; every machine has its console, every switch and router its terminal; Wireshark and the
   other graphical programs of the Debian machines
@@ -357,8 +358,14 @@ project).
 
 **1. Draw the network.** Pick components in the left column and click or drag them onto
 the canvas; draw a cable from one component to another (the right kind of cable is chosen
-for you). Each end of a cable says which card or port it is plugged into (`eth0`, `port1`...),
-and the addresses can be shown too; Graphviz arranges everything in one click.
+for you). Or do it with the keyboard: `Ctrl+H` adds a host, `Ctrl+W` a switch, `Ctrl+R` a router,
+and `Ctrl+C` makes a cable from the component that is selected to the next one you click, or
+between the two that are selected.
+
+![A network drawn with the keyboard: a switch, three machines and their cables](assets/screenshots/keyboard.gif)
+
+Each end of a cable says which card or port it is plugged into (`eth0`, `port1`...), and the
+addresses can be shown too; Graphviz arranges everything in one click.
 
 ![Designing: two subnets joined by a router](assets/screenshots/design.png)
 

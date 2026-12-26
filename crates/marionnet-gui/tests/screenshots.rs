@@ -57,26 +57,14 @@ async fn settle(ms: u64) {
 async fn shot(ui: &Ui, dir: &Path, name: &str) -> R {
     settle(700).await;
     let (w, h) = (ui.window.width(), ui.window.height());
-    let out = dir.join(format!("{name}.png"));
-    let st = std::process::Command::new("import")
-        .args([
-            "-window",
-            "root",
-            "-crop",
-            &format!("{w}x{h}+0+0"),
-            "+repage",
-        ])
-        .arg(&out)
-        .status()
-        .map_err(|e| format!("import: {e}"))?;
-    if !st.success() {
-        return Err(format!("import failed for {name}"));
-    }
-    eprintln!("screenshots: {}", out.display());
+    // (what is around it, on a display without a compositor, is a border)
+    let (x, y) = ui.window.surface_transform();
+    grab(dir, name, &format!("{w}x{h}+{x}+{y}"))?;
+    eprintln!("screenshots: {name}");
     Ok(())
 }
 
-/// A region of the screen (the first console).
+/// A region of the screen, in `<dir>/<name>.png`.
 fn grab(dir: &Path, name: &str, geometry: &str) -> R {
     let out = dir.join(format!("{name}.png"));
     let st = std::process::Command::new("import")
@@ -149,7 +137,7 @@ async fn scenario(ui: Rc<Ui>, work: PathBuf, dir: PathBuf) -> R {
     settle(200).await;
     ok(&ui, "save").await?;
     until("saved", 10, || ui.project().saved).await?;
-    shot(&ui, &dir, "1-design").await?;
+    shot(&ui, &dir, "design").await?;
 
     // run it
     act("win.start-all", None);
@@ -182,7 +170,7 @@ async fn scenario(ui: Rc<Ui>, work: PathBuf, dir: PathBuf) -> R {
             .await;
     });
     settle(2500).await;
-    shot(&ui, &dir, "2-running").await?;
+    shot(&ui, &dir, "running").await?;
     grab(&dir, "console", "720x420+1240+0")?;
 
     // a defect on the cable to the server: its LEDs turn amber
@@ -200,33 +188,22 @@ async fn scenario(ui: Rc<Ui>, work: PathBuf, dir: PathBuf) -> R {
     .await?;
     ui.canvas.select(&["server"]);
     until("the server inspected", 10, || ui.inspector_ready("server")).await?;
-    shot(&ui, &dir, "3-inspector").await?;
+    shot(&ui, &dir, "inspector").await?;
 
     ui.canvas.select(&[]);
     ui.show_view("interfaces");
-    shot(&ui, &dir, "4-interfaces").await?;
+    shot(&ui, &dir, "interfaces").await?;
     ui.tables.select_filter("server");
     ui.refresh_tables();
     ui.show_view("defects");
-    shot(&ui, &dir, "5-defects").await?;
+    shot(&ui, &dir, "defects").await?;
     ui.tables.select_filter("");
     ui.refresh_tables();
 
     ui.show_view("topology");
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
     settle(800).await;
-    shot(&ui, &dir, "6-dark").await?;
-    // a terminal opened now takes the dark colours: the switch's console
-    ui.open_console("S1").await;
-    settle(2000).await;
-    let st = std::process::Command::new("import")
-        .args(["-window", "S1 terminal"])
-        .arg(dir.join("console-dark.png"))
-        .status()
-        .map_err(|e| format!("import: {e}"))?;
-    if !st.success() {
-        return Err("no screenshot of the switch's terminal".into());
-    }
+    shot(&ui, &dir, "dark").await?;
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::Default);
 
     ok(&ui, "poweroff-all").await?;

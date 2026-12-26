@@ -110,8 +110,8 @@ fn main() {
         }
         return;
     }
-    // The host settings a reboot resets, and on which the goldens of L2 and L3 depend
-    // (docs/ORACLE.md, findings 4 and 7): refuse to run rather than fail confusingly.
+    // The host settings a reboot resets, and on which the goldens of L2 and L3 depend: refuse to
+    // run rather than fail confusingly.
     if preflight
         && selected
             .iter()

@@ -104,7 +104,7 @@ pub struct Divergence {
     pub observation: String,
     /// Why the port differs, in a sentence a reviewer can judge.
     pub reason: String,
-    /// The entry of docs/QUIRKS.md it corresponds to, if any (Q-xx).
+    /// The original's quirk behind it, if any (Q-xx).
     #[serde(default)]
     pub quirk: Option<String>,
     /// JSON pointers ignored in the comparison. Empty: the observation may differ entirely.

@@ -1250,7 +1250,7 @@ fn l1_20(ctx: &mut Ctx) -> R {
 
 // L1-21 — the GUI's positions: `<root>/netmodel/layout.json` goes through an open and a save
 // untouched, on either backend; at the root level the project is refused (as any unexpected
-// entry, L1-12). Added for Phase 4 (docs/FASE4-PLAN.md, B5).
+// entry, L1-12).
 const LAYOUT_BYTES: &str = "{\n  \"format\": \"marionnet-rs/layout\",\n  \"version\": 1,\n  \"nodes\": {\"s1\": {\"x\": 120.5, \"y\": 80}, \"h1\": {\"x\": 300, \"y\": 80}, \"ghost\": {\"x\": 1, \"y\": 2}},\n  \"labels\": {\"ports\": true, \"ip\": false}\n}\n";
 
 fn l1_21(ctx: &mut Ctx) -> R {
@@ -1958,7 +1958,7 @@ pub static CASES: &[Case] = &[
 // L1-23 — projects in the formats before v3 (`Marshal` files, fixtures/legacy): opened with
 // the warning that they will be converted, read into the same model as the oracle reads
 // (components and their fields, startup scripts, interfaces, defects, history, documents),
-// saved as v3 without the old files. Added for Phase 5 (docs/FASE5-PLAN.md, step 5.6).
+// saved as v3 without the old files.
 const LEGACY_FIXTURES: &[&str] = &["v2-empty", "v2-lab", "v2-history"];
 
 fn l1_23(ctx: &mut Ctx) -> R {
