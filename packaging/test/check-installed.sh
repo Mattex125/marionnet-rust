@@ -3,9 +3,10 @@
 # has just been installed (packaging/test/run-in-container.sh): what a student's machine would
 # see. It checks the executables, the gates, `marionnet doctor`, the image installer (kernels
 # only: the filesystems are a gigabyte), the real UML kernels (the i386 one needs the 32-bit C
-# library the package recommends), a headless session that runs a switch with the
-# distribution's VDE, a machine that is a container run by the distribution's Podman (all there
-# is on ARM), the window under Xvfb, and an upgrade from the first release.
+# library: the .deb depends on it, on Arch run-in-container.sh installs it), a headless session
+# that runs a switch with the distribution's VDE, a machine that is a container run by the
+# distribution's Podman (all there is on ARM), the window under Xvfb, and an upgrade from the first
+# release.
 # Copyright (C) 2026  marionnet-rs contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 set -euo pipefail

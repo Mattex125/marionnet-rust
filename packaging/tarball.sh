@@ -22,6 +22,17 @@ done
 cp -r "$here/scripts" "$here/data" "$here/host" "$d/"
 mkdir -p "$d/packaging" && cp -r "$here/packaging/vde2" "$d/packaging/"
 cp "$here/LICENSE" "$here/NOTICE" "$here/README.md" "$here/USER-GUIDE.md" "$d/"
+# what they lead to and is not in here (a picture, a document of who develops) is read where this
+# version is published
+at=https://github.com/Mattex125/marionnet-rust
+for doc in README.md USER-GUIDE.md; do
+  while read -r link; do
+    [[ ! -e $d/$link ]] || continue
+    [[ -e $here/$link ]] || { echo "tarball.sh: $doc leads to $link, which is nowhere" >&2; exit 1; }
+    case $link in *.png | *.gif | *.svg) how=raw ;; *) how=blob ;; esac
+    sed -Ei "s,(\]\(|src=\")$link([)\"#]),\1$at/$how/v$version/$link\2,g" "$d/$doc"
+  done < <(grep -oE '(\]\(|src=")[^)"#]+' "$here/$doc" | sed -E 's/^(\]\(|src=")//' | grep -v : | sort -u)
+done
 mkdir -p "$out"
 tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz" "$name"
 echo "$out/$name.tar.gz"

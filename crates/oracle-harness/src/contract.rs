@@ -7,7 +7,8 @@
 //
 //  - a CONTRACT case (project files both ways, the control channel, what the guests see,
 //    the calls to the privileged helpers) must reproduce its goldens exactly, on every
-//    backend: a difference is a FAIL, and declaring one is refused;
+//    backend: a difference is a FAIL, and declaring one is refused, but for the few
+//    observations named in WAIVABLE;
 //  - a BEHAVIOUR case (the exact processes spawned, timings, the original's bugs) may differ
 //    from its goldens when `divergences.toml` declares the difference: the outcome is then
 //    DIVERGED, reported but not failing. Undeclared differences still FAIL;
@@ -98,7 +99,7 @@ pub fn strip_extension_verbs(reply: &mut Value) {
 pub struct Divergence {
     /// D-01, D-02...
     pub id: String,
-    /// The case it concerns (must be a Behaviour case).
+    /// The case it concerns: a Behaviour case, or one of [`WAIVABLE`].
     pub case: String,
     /// The golden it concerns (its file name without `.json`), or "*" for any of the case.
     pub observation: String,

@@ -21,6 +21,15 @@ pub struct Options {
     pub terminal_log: bool,
 }
 
+/// The options that a command line can have, of the window or without one.
+pub const SWITCHES: [&str; 5] = [
+    "--exam",
+    "--exam-allow-delete",
+    "--debug",
+    "--console-log",
+    "--terminal-log",
+];
+
 impl Options {
     pub fn from_args(args: &[String]) -> Options {
         let has = |f: &str| args.iter().any(|a| a == f);

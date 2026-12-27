@@ -4,7 +4,7 @@
 # v<version>, published as a GitHub release with the AUR recipes, once the whole compatibility
 # suite (compat.yml, called here: the real original, Kathará, real guests) is green on the
 # tagged commit. Without a tag the release job runs all the same, up to the publication, and
-# without that suite: the path a tag takes is checked at every push.
+# without that suite: the path a tag takes is checked at every push to main and pull request.
 name: packages
 
 on:

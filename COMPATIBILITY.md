@@ -46,17 +46,19 @@ corner case of the original is reproduced. There the port may improve on the ori
   component that does not start when one of its defects is written `5%` or `0,5`, which the table
   takes, or, a switch, when it has 9 ports, or 11, 13, 15; a NAT bridge that, once a script has
   given it a network that is none, refuses every right one; a cable that loses its defects when it
-  is renamed; a guest whose clock stays at UTC where the computer has its time zone in
-  `/etc/localtime` only, as on the newest distributions; a machine that ends as soon as it starts
-  where the folder of its memory (`/dev/shm`) is mounted `noexec`, one that stops halfway through
-  its boot where the terminal chosen for its console does not open (it is not installed, or does
-  not take the options written for it: here it goes on without), and one that never starts again
-  once it was started on half an image, which was still being installed (its disk is made
-  for that half: here it does not start before the image is whole); a project whose file
-  could not be read, which still takes components, that can then be neither started nor saved; on
-  a busy computer, a hub or a switch with two ports that never hear each other (`vde_switch`
-  mistakes one program for another when several plug in at the same time, as the cables inside a
-  hub do in the original: here each one waits until the switch has done with the one before);
+  is renamed; a machine that a script cannot add, because its image suggests more memory than a
+  machine can have (here it gets the most, 1024 MiB); a guest whose clock stays at UTC where the
+  computer has its time zone in `/etc/localtime` only, as on the newest distributions; a machine
+  that ends as soon as it starts where the folder of its memory (`/dev/shm`) is mounted `noexec`,
+  one that stops halfway through its boot where the terminal chosen for its console does not open
+  (it is not installed, or does not take the options written for it: here it goes on without), and
+  one that never starts again once it was started on half an image, which was still being installed
+  (its disk is made for that half: here it does not start before the image is whole); a project
+  whose file could not be read, which still takes components, that can then be neither started nor
+  saved; on a busy computer, a hub or a switch with two ports that never hear each other
+  (`vde_switch` mistakes one program for another when several plug in at the same time, as the
+  cables inside a hub do in the original: here each one waits until the switch has done with the one
+  before);
 - a project that cannot be saved (a full disk, a folder that is not there): the original answers
   "saved" all the same. The port says that it is not saved, and why, and the file stays what it
   was. What is not a file (a pipe, a device) is neither opened nor written. A project called
@@ -102,11 +104,13 @@ corner case of the original is reproduced. There the port may improve on the ori
   reference is Kathará itself (below), and its projects are bound by the contract like any
   other.
 
-Each such difference is an entry of
+A difference that a case of the suite sees is also an entry of
 [`crates/oracle-harness/divergences.toml`](crates/oracle-harness/divergences.toml): the case,
 the observation, the reason, and optionally the parts of the observation that may differ. The
 suite then reports the case as `DIVERGED` (listed in the report, not failing). An undeclared
-difference fails as before. The original itself is never excused by a declared divergence: it
+difference fails as before. The entries are [few](#divergences-declared-so-far): most of the list
+above is what no case compares with the original, and is declared here only. The original itself is
+never excused by a declared divergence: it
 plays every case against its own expected results, which is what proves them stable. In the CI,
 where each job runs on whatever CPU GitHub assigns, a few of those results turn out to record
 the original's timings on the host where they were taken (a half-second window; a stop answered
@@ -196,9 +200,9 @@ What differs from a User-Mode Linux guest is in the
 
 The reference is the original at commit `a13af26` (`git.launchpad.net/marionnet`, version
 1.0.485). It is built by [`oracle/setup-native.sh`](oracle/setup-native.sh), in the CI as
-on a developer's machine. When the original moves, a weekly CI run plays the contract cases on its
-latest commit, so that a change on its side is seen; moving the reference is a deliberate
-commit.
+on a developer's machine. When the original moves, a weekly CI run plays L1, L2 and L3 on its
+latest commit, against the same expected results, so that a change on its side is seen; moving the
+reference is a deliberate commit.
 
 ## Divergences declared so far
 

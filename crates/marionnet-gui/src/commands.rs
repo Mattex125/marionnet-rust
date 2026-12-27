@@ -54,6 +54,26 @@ const IMAGES_HELP: &str = "marionnet images: the UML kernels and guest filesyste
   fetch IMAGE...       any container image that has bash, by its name (kathara/bind,
                        debian:13): one more kind of machine";
 
+const IMPORT_HELP: &str = "\
+marionnet import-kathara LAB_FOLDER|LAB.zip [-o PROJECT.mar] [--force-lab] [--force]
+
+A Kathará lab as a Marionnet project: every device a machine, every collision
+domain a cable or a hub, the lab's files and scripts run at boot as Kathará runs
+them. What does not translate is listed, never dropped silently.
+
+  -o PROJECT.mar  where to write it (default: the lab's name, here)
+  --force-lab     a lab without lab.conf: one device per folder (kathara lstart -F)
+  --force         replace PROJECT.mar if it exists
+
+Images: the lab's own, if `marionnet images fetch IMAGE` installed them; else
+kathara/base, frr, core, bind and apache run on the Debian trixie guest,
+kathara/quagga on guignol. ~/.config/marionnet/kathara-images.conf (lines
+`image = epithet`) chooses otherwise.";
+
+const DOCTOR_HELP: &str = "\
+marionnet doctor: checks this computer for Marionnet (guest images, programs, \
+/dev/net/tun, the privileged helpers, the display) and says how to fix what is missing";
+
 /// The subcommand in `args`, run; `None` when `args` are the GUI's.
 pub fn dispatch(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
@@ -86,19 +106,7 @@ fn import_kathara(args: &[String]) -> i32 {
             "--force-lab" => opts.force_lab = true,
             "--force" => force = true,
             "-h" | "--help" => {
-                println!(
-                    "marionnet import-kathara LAB_FOLDER|LAB.zip [-o PROJECT.mar] [--force-lab] [--force]\n\n\
-                     A Kathará lab as a Marionnet project: every device a machine, every collision\n\
-                     domain a cable or a hub, the lab's files and scripts run at boot as Kathará runs\n\
-                     them. What does not translate is listed, never dropped silently.\n\n\
-                     \x20 -o PROJECT.mar  where to write it (default: the lab's name, here)\n\
-                     \x20 --force-lab     a lab without lab.conf: one device per folder (kathara lstart -F)\n\
-                     \x20 --force         replace PROJECT.mar if it exists\n\n\
-                     Images: the lab's own, if `marionnet images fetch IMAGE` installed them; else\n\
-                     kathara/base, frr and core run on the Debian trixie guest, kathara/quagga on\n\
-                     guignol. ~/.config/marionnet/kathara-images.conf (lines `image = epithet`)\n\
-                     chooses otherwise."
-                );
+                println!("{IMPORT_HELP}");
                 return 0;
             }
             x if !x.starts_with('-') && src.is_none() => src = Some(PathBuf::from(x)),
@@ -169,10 +177,7 @@ fn import_kathara(args: &[String]) -> i32 {
 
 fn run_doctor(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!(
-            "marionnet doctor: checks this computer for Marionnet (guest images, programs, \
-             /dev/tun, the privileged helpers, the display) and says how to fix what is missing"
-        );
+        println!("{DOCTOR_HELP}");
         return 0;
     }
     if !args.is_empty() {
@@ -380,6 +385,22 @@ mod tests {
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The help of the import names each image that a guest stands for, on the guest that does.
+    #[test]
+    fn the_guests_that_stand_for_the_images() {
+        let help = IMPORT_HELP
+            .split_once("else\n")
+            .unwrap()
+            .1
+            .replace('\n', " ");
+        let (trixie, guignol) = help.split_once("trixie guest,").unwrap();
+        for (image, guest, _) in marionnet_core::kathara::import::DEFAULT_IMAGES {
+            let text = if *guest == "trixie" { trixie } else { guignol };
+            let name = image.trim_start_matches("kathara/");
+            assert!(text.contains(name) && help.contains(guest), "{image}");
+        }
     }
 
     #[test]

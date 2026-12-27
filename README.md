@@ -279,8 +279,10 @@ marionnet images fetch --from https://example.org/my-images/
 ```
 
 Then `marionnet doctor` lists what it finds, and the distribution and kernel choices of a
-machine offer the new image. New machines get the first image in alphabetical order; another one,
-with a line in `~/.marionnet/marionnet.conf` (for every account, `/etc/marionnet/marionnet.conf`):
+machine offer the new image. New machines get the image called `default`, if there is one, else the
+first in alphabetical order (a [container](#machines-that-are-containers) only where there is
+nothing else, Kathará's before yours). To choose another, write a line in
+`~/.marionnet/marionnet.conf` (for every account, `/etc/marionnet/marionnet.conf`):
 `MARIONNET_MACHINE_FILESYSTEM=mylab`, and `MARIONNET_ROUTER_FILESYSTEM` for the routers.
 
 ### Machines that are containers
@@ -509,11 +511,12 @@ listed in [COMPATIBILITY.md](COMPATIBILITY.md); how to run the suite yourself is
 | `crates/marionnet-gui/` | the application `marionnet`: the GTK 4 / libadwaita window, the canvas, the inspector and the tables; its `doctor` and `images` commands; GUI tests under Xvfb |
 | `crates/oracle-harness/` | the differential test suite (`mrn-suite`) that compares the port with the original Marionnet and the Kathará import with Kathará: cases, goldens, fixtures |
 | `host/` | the original Marionnet's privileged helpers and image installer, unmodified (provenance and digests in `host/README.md`) |
-| `scripts/` | `install.sh` (installs a build), `marionnet_telnet.sh` (the routers' terminals) |
-| `packaging/` | the `.deb`, the tarball, the Arch PKGBUILDs, the `slirpvde` build, Podman's AppArmor profile, and the install test run in containers |
-| `data/` | the desktop entry, the `.mar` file type, the icons |
+| `scripts/` | `install.sh` (installs a build), `marionnet_telnet.sh` (the routers' terminals), `compat-local.sh` (the suite on your own computer) |
+| `packaging/` | the `.deb`, the tarball, the Arch PKGBUILDs, the `slirpvde` build, the installer and the notes of a release, and the install test run in containers |
+| `data/` | the desktop entry, the `.mar` file type, the icons, the AppArmor profile of the machines that are containers |
 | `assets/` | the README's pictures |
 | `oracle/` | how to build the original Marionnet used as the test oracle |
+| `ci/` | what the jobs of the CI run: the suite, the tests of the window, the original, the images and Kathará to compare with |
 | `.github/workflows/` | CI (lint, tests, the suite's first level, the GUI), compatibility (against the original Marionnet and against Kathará, see [COMPATIBILITY.md](COMPATIBILITY.md)) and packages (build, install checks on four distributions, releases); each on PCs and on ARM computers |
 
 Building, testing and releasing are described in [DEVELOPMENT.md](DEVELOPMENT.md).

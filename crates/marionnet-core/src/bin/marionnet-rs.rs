@@ -6,10 +6,12 @@
 //! socket (see `marionnet_core::serve`). The GTK-free build, for servers, CI and the
 //! differential suite; the end-user executable is the GUI, `marionnet`.
 
-use marionnet_core::serve;
+use marionnet_core::{config, recovery, serve};
 
 fn usage() -> ! {
-    eprintln!("usage: marionnet-rs --control-socket <path> [--exam] [--debug] [--console-log] [--terminal-log]\n       {}", marionnet_core::recovery::USAGE.replacen("marionnet", "marionnet-rs", 1));
+    let options = config::SWITCHES.map(|s| format!("[{s}]")).join(" ");
+    let recover = recovery::USAGE.replacen("marionnet", "marionnet-rs", 1);
+    eprintln!("usage: marionnet-rs --control-socket <path> {options}\n       {recover}");
     std::process::exit(2)
 }
 
@@ -25,7 +27,7 @@ fn main() {
         return;
     }
     if args.first().map(String::as_str) == Some("recover") {
-        std::process::exit(marionnet_core::recovery::command(&args[1..]));
+        std::process::exit(recovery::command(&args[1..]));
     }
     let Some(path) = serve::socket_path_of(&args) else {
         usage()

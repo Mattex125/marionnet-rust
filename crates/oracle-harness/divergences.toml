@@ -2,7 +2,8 @@
 #
 # The compatibility contract (COMPATIBILITY.md) splits the suite in two:
 #   - contract cases (L1, L3, and the privileged-helper cases L2-14, L2-15, L2-21) must
-#     reproduce the original's goldens exactly; they cannot be listed here;
+#     reproduce the original's goldens exactly; they cannot be listed here, but for the two
+#     observations named below;
 #   - behaviour cases (the rest of L2) may differ, but only as declared below. A declared
 #     difference makes the case DIVERGED (reported, not failing); any other one FAILs.
 # The live Kathará cases (K3, K4) compare with Kathará, not the original. They are contract

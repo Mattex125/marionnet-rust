@@ -162,8 +162,9 @@ Continuous integration (`.github/workflows/`):
   Ubuntu 26.04 and Arch, each with the GTK it has (`ci/window-tests.sh`);
 - `compat.yml`, the compatibility contract ([COMPATIBILITY.md](COMPATIBILITY.md)) on GitHub's
   own runners:
-  - K1 and K2 on every push and pull request (Kathará's lab reader and the import, against
-    Kathará; a few minutes); with `ci.yml` and `packages.yml`, what a push must pass;
+  - K1 and K2 on every push, to any branch, and every pull request (Kathará's lab reader and the
+    import, against Kathará; a few minutes), but not for a push of documents, pictures or packaging
+    alone; with `ci.yml` and `packages.yml`, what a push to `main` must pass;
   - the heavy jobs nightly, on demand (Actions → compat → Run workflow, any branch), and for
     every release: the original built from Launchpad at the pinned commit, then L1, L2 and L3
     (twice) on the oracle, `marionnet-rs` and the GUI, one job each; K2-03 (the imported
@@ -180,7 +181,8 @@ Continuous integration (`.github/workflows/`):
     anything that touches the core, the harness or the CI scripts;
   - weekly, when the original is no longer at the pinned commit, its latest one against the
     goldens (L1, L2, L3), to see a change on its side (it warns, never blocks);
-- `packages.yml`: the packages, installed and checked in fresh containers (see Releasing).
+- `packages.yml`, every push to `main` and every pull request (by hand on any other branch): the
+  packages, installed and checked in fresh containers (see Releasing).
 
 Every job calls a script of `ci/`. A red job of `compat.yml` says on the page of its run which
 cases failed and why, a green one which cases it could not play. `scripts/compat-local.sh` runs
@@ -194,10 +196,10 @@ scripts/compat-local.sh --levels K1,K2 --backends rust
 
 It needs Linux x86_64, sudo, `/dev/net/tun`, about 15 GB free, Python 3.12+ for K1 to K4 and a
 Docker daemon for K3 and K4 (Kathará goes into a venv under `~/.cache/marionnet-ci`), and a CPU
-without AMX for L3-18, L3-22 and K4. With containers for guests, on ARM too, it is two commands,
-on a computer that can be thrown away (a virtual machine: the first changes its system, installs
-the package, and creates the user `mrn` with its images; with `--switches` also those of the P4
-and SDN labs, 1 GB more, or C-13 is skipped):
+without AMX for L3-18, L3-22, L3-26 and K4. With containers for guests, on ARM too, it is two
+commands, on a computer that can be thrown away (a virtual machine: the first changes its system,
+installs the package, and creates the user `mrn` with its images; with `--switches` also those of
+the P4 and SDN labs, 1 GB more, or C-13 is skipped):
 
 ```bash
 sudo ci/setup-containers.sh dist/marionnet-rs_*.deb
@@ -229,7 +231,8 @@ of native cases, when there are any, are recorded from the port (`mrn-suite reco
 rust --native`) under `crates/oracle-harness/golden-native/`. The few verdicts that containers
 give better than the original's guests are under `crates/oracle-harness/golden-containers/`.
 Outcomes: `PASS`, `DIVERGED` (a difference declared in `divergences.toml`, allowed on
-non-contract cases, and on the routes and pings of K3/K4), `FAIL`, `SKIP`.
+non-contract cases; of the contract's, on the routes and pings of K3/K4 and on one observation
+each of L3-12 and L3-17: `WAIVABLE`, in `contract.rs`), `FAIL`, `SKIP`.
 
 Two tests of the window take the pictures of the README when they are told where to put them: the
 first runs a lab of real guests, as root, the second makes the animated one (`keyboard.gif`).
@@ -243,7 +246,7 @@ xvfb-run -a cargo test --release -p marionnet-gui --test keyboard
 
 On hosts whose CPU has AMX (Intel Sapphire Rapids and later), the published x86_64 UML kernel
 cannot run guests; the i386 guest images cover the L3 topologies, and the cases that need the
-x86_64 image (L3-18, L3-22, K4) are reported as SKIP with the reason.
+x86_64 image (L3-18, L3-22, L3-26, K4) are reported as SKIP with the reason.
 
 ## Releasing
 
@@ -258,12 +261,12 @@ tagged commit, then publishes the GitHub release: the packages, their version-le
 when one of its jobs fails for a reason outside the code (a runner, a cache, a download),
 "Re-run failed jobs" on that run tries it again, and the release follows.
 
-Without a tag the same job runs as a rehearsal on every push, without the suite, and stops
-just before publishing. To release, in one commit: the new `version` in the root `Cargo.toml`, the
-`Cargo.lock` that goes with it (any plain `cargo build`, or `cargo update -w`, rewrites the
-workspace crates' versions there; the release builds with `--locked` and fails without it),
-the `pkgver` of the two recipes in `packaging/arch/` (`ci.yml` checks that it is the same), and
-`packaging/release-notes.md`. Once that commit is green on `main`:
+Without a tag (a push to `main`, a pull request, by hand) the same job runs as a rehearsal, without
+the suite unless it is asked for, and stops just before publishing. To release, in one commit: the
+new `version` in the root `Cargo.toml`, the `Cargo.lock` that goes with it (any plain `cargo build`,
+or `cargo update -w`, rewrites the workspace crates' versions there; the release builds with
+`--locked` and fails without it), the `pkgver` of the two recipes in `packaging/arch/` (`ci.yml`
+checks that it is the same), and `packaging/release-notes.md`. Once that commit is green on `main`:
 
 ```bash
 git tag v1.0.0 && git push origin v1.0.0

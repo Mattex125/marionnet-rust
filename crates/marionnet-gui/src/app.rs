@@ -215,15 +215,6 @@ pub struct Cli {
     pub project: Option<PathBuf>,
 }
 
-const SWITCHES: &[&str] = &[
-    "--exam",
-    "--exam-allow-delete",
-    "--debug",
-    "--console-log",
-    "--terminal-log",
-    "--headless",
-];
-
 /// A path of the command line, made absolute (the core's `open` takes only absolute paths).
 fn absolute(p: &str) -> PathBuf {
     let p = PathBuf::from(p);
@@ -247,7 +238,10 @@ impl Cli {
                 if it.next().is_none() {
                     return Err("--control-socket needs a path".into());
                 }
-            } else if a.starts_with("--control-socket=") || SWITCHES.contains(&a.as_str()) {
+            } else if a.starts_with("--control-socket=")
+                || a == "--headless"
+                || config::SWITCHES.contains(&a.as_str())
+            {
             } else if a.starts_with('-') {
                 return Err(format!("unknown option {a}"));
             } else if cli.project.replace(absolute(a)).is_some() {
@@ -526,6 +520,11 @@ fn app_icon() -> &'static str {
     }
 }
 
+/// As NOTICE has it.
+const COPYRIGHT: &str = "Rust port © 2026 the marionnet-rs contributors
+Marionnet © 2007-2026 Jean-Vincent Loddo, Luca Saiu, Université Sorbonne Paris Nord and the \
+Marionnet contributors";
+
 pub fn about_dialog() -> adw::AboutDialog {
     adw::AboutDialog::builder()
         .application_name("Marionnet")
@@ -535,7 +534,7 @@ pub fn about_dialog() -> adw::AboutDialog {
         .website("https://github.com/Mattex125/marionnet-rust")
         .license_type(gtk::License::Gpl20)
         .developers(["The marionnet-rs contributors"])
-        .copyright("Rust port © 2026 the marionnet-rs contributors\nMarionnet © 2007-2023 Jean-Vincent Loddo, Luca Saiu and the Marionnet contributors")
+        .copyright(COPYRIGHT)
         .build()
 }
 
@@ -695,6 +694,25 @@ mod tests {
 
     fn v(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn what_is_said_here_and_what_is_so() {
+        for switch in config::SWITCHES {
+            assert!(USAGE.contains(&format!("[{switch}]")), "{switch}");
+            assert!(Cli::parse(&v(&[switch])).is_ok(), "{switch}");
+        }
+        // Copyright (C) 2007-2026  Somebody
+        let notice = include_str!("../../../NOTICE");
+        let of = |l: &'static str| l.trim().strip_prefix("Copyright (C) ")?.split_once("  ");
+        let theirs: Vec<_> = notice.lines().filter_map(of).collect();
+        assert_eq!(theirs.len(), 3, "{theirs:?}");
+        let years = theirs.iter().flat_map(|(years, _)| years.split('-'));
+        let (first, last) = (years.clone().min().unwrap(), years.max().unwrap());
+        assert!(COPYRIGHT.contains(&format!("Marionnet © {first}-{last} ")));
+        for (_, name) in theirs {
+            assert!(COPYRIGHT.contains(name), "{name}");
+        }
     }
 
     /// Each kind of component has its key, in its name (a machine is a host), no key does two

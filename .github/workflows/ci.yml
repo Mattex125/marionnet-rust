@@ -1,4 +1,5 @@
-# Tier 1, on every push and pull request: what needs neither the oracle nor real guests.
+# Tier 1, on every push to main and every pull request (by hand on any other branch): what needs
+# neither the oracle nor real guests.
 # The differential L1 runs against the recorded goldens with the Rust backend; the three cases
 # that drive the oracle itself (L1-16, L1-19, L1-20) report SKIP here and run in tier 2.
 name: ci
