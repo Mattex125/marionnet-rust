@@ -123,7 +123,9 @@ async fn one_kind(ui: &Rc<Ui>, kind: &str) -> R {
             ));
         }
     }
-    for f in &d.fields {
+    // (the distribution first: by hand it brings the memory that it suggests)
+    let (first, others): (Vec<_>, _) = d.fields.iter().partition(|f| f.key == "distrib");
+    for f in first.into_iter().chain::<Vec<_>>(others) {
         let current = ui.inspector_value(&f.key).unwrap_or_default();
         let (good, bad) = values(f, &current, &ui.inspector_choices(&f.key));
         if let Some(v) = bad {
@@ -350,6 +352,45 @@ async fn a_script_and_a_person(ui: &Rc<Ui>) -> R {
     Ok(())
 }
 
+/// Another distribution brings the memory that it suggests, where the machine has less; and it is
+/// said.
+async fn a_distribution_brings_its_memory(ui: &Rc<Ui>) -> R {
+    ok(ui, "add machine D").await?;
+    until("D on the canvas", || ui.canvas.model().node("D").is_some()).await?;
+    inspect(ui, "D", false).await?;
+    let inv = ui.link.server().installed();
+    let suggests = |d: &str| inv.machine.memory_suggested_of(d).unwrap_or(0);
+    let mut all = inv.machine.epithets();
+    all.sort_by_key(|d| suggests(d));
+    let (Some(least), Some(most)) = (all.first(), all.last()) else {
+        return Err("no distribution".into());
+    };
+    let (low, high) = (suggests(least), suggests(most));
+    if low >= high {
+        return Err(format!("the distributions suggest the same: {all:?}"));
+    }
+    let now = || ui.inspector_value("memory").unwrap_or_default();
+    ui.inspector_edit("distrib", least).await;
+    ui.inspector_edit("memory", &low.max(8).to_string()).await;
+    let said = ui.toasts_shown().len();
+    ui.inspector_edit("distrib", most).await;
+    let toasts = ui.toasts_shown().split_off(said);
+    if now() != high.to_string() || !toasts.iter().any(|t| t.contains(&format!("{high} MiB"))) {
+        return Err(format!("{least} to {most}: {} MiB, {toasts:?}", now()));
+    }
+    // it does not go back down, and what a person writes stays
+    ui.inspector_edit("distrib", least).await;
+    if now() != high.to_string() {
+        return Err(format!("{most} to {least}: {} MiB", now()));
+    }
+    ui.inspector_edit("memory", "8").await;
+    if now() != "8" || ui.toasts_shown().len() != said + 1 {
+        return Err(format!("8 MiB written: {}, {:?}", now(), ui.toasts_shown()));
+    }
+    ok(ui, "del D").await?;
+    Ok(())
+}
+
 /// Another name, or the other kind: the cable keeps the rest, and stays unplugged if it was.
 async fn a_cable_keeps_what_it_has(ui: &Rc<Ui>) -> R {
     for l in [
@@ -478,6 +519,8 @@ async fn scenario(ui: Rc<Ui>, dir: PathBuf) -> R {
     eprintln!("inspector: a cable under another name, or of the other kind, keeps the rest");
     a_script_and_a_person(&ui).await?;
     eprintln!("inspector: what a script changes is shown, what is being written stays");
+    a_distribution_brings_its_memory(&ui).await?;
+    eprintln!("inspector: another distribution brings the memory that it suggests");
     if let Ok(path) = std::env::var("MRN_GUI_SHOT") {
         inspect(&ui, "M", false).await?;
         glib::timeout_future(Duration::from_millis(500)).await;

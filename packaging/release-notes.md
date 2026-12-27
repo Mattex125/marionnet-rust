@@ -95,7 +95,9 @@ ordinary shutdown of a machine as well. Now all of a machine ends with it.
   does not want to shut down kept you waiting for more than a minute, in silence, also when you
   closed the project: now you are told, and *Power Off* ends it at once. When the kernel of one
   ended by itself, whatever you asked waited three seconds. With the temporary folder on a USB
-  stick none started: another is used, and the notice says why.
+  stick none started: another is used, and the notice says why. One to which you gave another
+  distribution in the window kept its memory, too little perhaps to start: it gets what the new
+  image suggests, as in the original.
 - *Projects.* None is copied elsewhere while it runs, nor a running machine's disk exported, as in
   the original: the copy would have been half written. Ctrl+C in the terminal, while a project was
   being written for the first time, left nothing of it: what was asked before is now done before

@@ -797,10 +797,21 @@ impl Server {
     /// `set` without the request line: any value, the empty one and spaces included (a
     /// front-end's field), with the same validation and the same answers.
     pub fn set_field(&self, name: &str, field: &str, value: &str) -> Reply {
-        self.cmd_set(name, field, value)
+        self.change(name, field, value, false)
+    }
+
+    /// The same, by the hand of a person: as in the dialog of the original, another distribution
+    /// brings the memory that it suggests, if the machine has less (it is among what is
+    /// `adjusted`). Who sets it in a script has the memory written there, in the original too.
+    pub fn set_by_hand(&self, name: &str, field: &str, value: &str) -> Reply {
+        self.change(name, field, value, true)
     }
 
     fn cmd_set(&self, name: &str, field: &str, value: &str) -> Reply {
+        self.change(name, field, value, false)
+    }
+
+    fn change(&self, name: &str, field: &str, value: &str, by_hand: bool) -> Reply {
         let mut st = up_to_date(self.st());
         if !st.active() {
             return no_project();
@@ -863,6 +874,9 @@ impl Server {
         if field == "distrib" {
             if let Some(i) = node {
                 adjusted = st.net.adjust_kernel_after_distrib_change(i);
+                if by_hand {
+                    adjusted.extend(st.net.raise_memory_to_distrib(i));
+                }
             }
         }
         let new_name = if field == "name" { value } else { name };
@@ -3836,6 +3850,18 @@ mod tests {
         assert_eq!(ask("add machine m1"), "96");
         assert_eq!(ask("add machine m2 --distrib=large"), "1024");
         assert_eq!(ask("add machine m3 --distrib=large --memory=64"), "64");
+        // another one, by a script or a template, and by hand: up to what it suggests, never down
+        let memory = || ask("get m1 memory");
+        ask("set m1 distrib large");
+        assert_eq!(memory(), "96");
+        assert!(s.set_field("m1", "distrib", "small").is_ok());
+        assert!(s.set_field("m1", "distrib", "large").is_ok());
+        assert_eq!(memory(), "96");
+        for (distribution, has, adjusted) in [("large", "1024", 1), ("small", "1024", 0)] {
+            let reply = s.set_by_hand("m1", "distrib", distribution).to_value();
+            assert_eq!(reply["adjusted"].as_array().map(Vec::len), Some(adjusted));
+            assert_eq!(memory(), has);
+        }
         ask("close --no-save");
     }
 

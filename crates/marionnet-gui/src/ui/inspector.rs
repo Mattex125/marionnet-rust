@@ -1619,7 +1619,7 @@ impl Ui {
         } else {
             // not through the request line: an empty value, spaces, a leading `--` stay
             let k = key.clone();
-            self.component_call(&l, move |s, n| s.set_field(n, &k, &v))
+            self.component_call(&l, move |s, n| s.set_by_hand(n, &k, &v))
                 .await
         };
         // (the panel may show another component by now, or none, or be going to)
@@ -1641,6 +1641,14 @@ impl Ui {
                 }
             } else if key == "crossover" && chosen {
                 self.canvas.select_cable(Some(&name));
+            }
+            let adjusted = reply["adjusted"].as_array();
+            let memory = adjusted.and_then(|all| all.iter().find(|a| a["field"] == "memory"));
+            if let Some(now) = memory.and_then(|a| a["new"].as_str()) {
+                let name = self.inspector.name_of(&l);
+                self.toast(&format!(
+                    "{name}: {now} MiB of memory, as its image suggests"
+                ));
             }
             self.read_inspected().await;
         } else {

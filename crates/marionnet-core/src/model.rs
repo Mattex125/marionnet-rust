@@ -1721,19 +1721,29 @@ impl Network {
         vec![("kernel".into(), old, self.nodes[i].kernel.clone())]
     }
 
-    pub fn adjust_memory_to_distrib(&mut self, i: usize) -> Vec<(String, String, String)> {
+    /// The memory that the image of a machine suggests: it may be more than a machine can have.
+    fn memory_suggested(&self, i: usize) -> Option<i64> {
         let n = &self.nodes[i];
-        if n.kind != Kind::Machine {
-            return vec![];
-        }
-        let suggested = self.installations(n.kind).memory_suggested_of(&n.epithet);
-        // (an image may suggest more than a machine can have)
-        match suggested.map(|s| s.clamp(*MEMORY.start(), *MEMORY.end())) {
-            Some(s) if s != n.memory => {
-                let old = n.memory.to_string();
+        let image = (n.kind == Kind::Machine).then(|| self.installations(n.kind))?;
+        let suggested = image.memory_suggested_of(&n.epithet)?;
+        Some(suggested.clamp(*MEMORY.start(), *MEMORY.end()))
+    }
+
+    pub fn adjust_memory_to_distrib(&mut self, i: usize) -> Vec<(String, String, String)> {
+        match self.memory_suggested(i) {
+            Some(s) if s != self.nodes[i].memory => {
+                let old = self.nodes[i].memory.to_string();
                 let _ = self.eval_vm_attr(i, "memory", &s.to_string());
                 vec![("memory".into(), old, self.nodes[i].memory.to_string())]
             }
+            _ => vec![],
+        }
+    }
+
+    /// The same, for a machine that has less.
+    pub fn raise_memory_to_distrib(&mut self, i: usize) -> Vec<(String, String, String)> {
+        match self.memory_suggested(i) {
+            Some(s) if s > self.nodes[i].memory => self.adjust_memory_to_distrib(i),
             _ => vec![],
         }
     }

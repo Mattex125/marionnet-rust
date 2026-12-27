@@ -189,7 +189,8 @@ Selecting one component or one cable opens the panel on the right:
 
 What you write in a field is given when you leave it, with `Enter`, with the check mark beside it
 or by going elsewhere; `Escape` puts back what was there. A value the network refuses is shown in
-red on its field, with the reason.
+red on its field, with the reason. Another distribution brings the memory that it suggests, if the
+machine has less.
 
 ## The tables
 
