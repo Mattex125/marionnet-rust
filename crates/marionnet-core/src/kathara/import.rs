@@ -15,7 +15,7 @@
 use super::{files, script, Lab};
 use crate::container::{image_of_file, images};
 use crate::inventory::Inventory;
-use crate::model::Kind;
+use crate::model::{Kind, MEMORY};
 use base64::Engine;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -109,7 +109,7 @@ impl Report {
 /// is not installed as a container: a User-Mode Linux filesystem, by a word of its name, then a
 /// container of the catalogue ([`images::CATALOGUE`]: base has bind and apache too). A user's
 /// table (`~/.config/marionnet/kathara-images.conf`, lines `image = epithet`) comes first.
-const DEFAULT_IMAGES: &[(&str, &str, &str)] = &[
+pub const DEFAULT_IMAGES: &[(&str, &str, &str)] = &[
     ("kathara/base", "trixie", "kathara-base"),
     ("kathara/frr", "trixie", "kathara-frr"),
     ("kathara/core", "trixie", "kathara-base"),
@@ -364,6 +364,7 @@ pub fn plan(lab: &Lab, source: &Source, inv: &Inventory, opts: &Options) -> Resu
         )
     };
     let mut kernels_of_its_own = false;
+    let (min, max) = (*MEMORY.start(), *MEMORY.end());
 
     // devices first: their names are the ones a student types. A name Marionnet accepts is
     // kept; the others are renamed after, so a renamed device never takes a kept one's name
@@ -469,6 +470,8 @@ pub fn plan(lab: &Lab, source: &Source, inv: &Inventory, opts: &Options) -> Resu
             .as_deref()
             .and_then(|e| inv.machine.memory_suggested_of(e))
             .unwrap_or(0);
+        // (an image may suggest more than a machine can have)
+        let least = suggested.clamp(min, max);
         let mem = match d.meta.other.get("mem").and_then(|v| v.as_str()) {
             None => None,
             Some(v) => match mem_mib(v) {
@@ -479,16 +482,22 @@ pub fn plan(lab: &Lab, source: &Source, inv: &Inventory, opts: &Options) -> Resu
                         "mem",
                         format!("{v}: a machine that is a container takes the memory it needs, without a limit"),
                     );
-                    Some(x.clamp(8, 1024))
+                    Some(x.clamp(min, max))
                 }
-                Some(x) if x >= suggested.max(8) && x <= 1024 => Some(x),
+                Some(x) if (least..=max).contains(&x) => Some(x),
                 Some(x) => {
-                    let y = x.clamp(suggested.max(8), 1024);
+                    let y = x.clamp(least, max);
+                    let image = match suggested {
+                        ..=0 => String::new(),
+                        s => format!(", and this image suggests {s}"),
+                    };
                     p.report.add(
                         Level::Approximated,
                         Some(&d.name),
                         "mem",
-                        format!("{v} ({x} MiB) is {y} MiB: a guest boots with 8 to 1024 MiB, this image with at least {suggested}"),
+                        format!(
+                            "{v} ({x} MiB) is {y} MiB: a machine has {min} to {max} MiB{image}"
+                        ),
                     );
                     Some(y)
                 }
@@ -1103,6 +1112,15 @@ mod tests {
             found("kathara/frr", &inv),
             Some(Guest::Version("kathara-frr".into(), "kathara/frr:9".into()))
         );
+        // (once it is fetched, as the report says)
+        let latest = guest("kathara-frr-latest", Some("docker.io/kathara/frr:latest"));
+        let both = inventory(containers().into_iter().chain([latest]).collect());
+        for (image, epithet) in [
+            ("kathara/frr:9", "kathara-frr"),
+            ("kathara/frr", "kathara-frr-latest"),
+        ] {
+            assert_eq!(found(image, &both), Some(Guest::Same(epithet.into())));
+        }
         assert_eq!(
             found("kathara/p4", &inv),
             Some(Guest::Same("kathara-p4".into()))
@@ -1224,6 +1242,54 @@ mod tests {
         assert_eq!(mem_mib("99999999999999999999999999999g"), Some(i64::MAX));
         assert_eq!(mem_mib("9".repeat(60).as_str()), None);
         assert_eq!(mem_mib("1b"), Some(1));
+    }
+
+    #[test]
+    fn the_memory_is_what_a_machine_can_have_whatever_its_image_suggests() {
+        let d = tempfile::tempdir().unwrap();
+        let here = Source {
+            lab: d.path().into(),
+            unpacked_in: None,
+        };
+        for (asked, suggested, given, told) in [
+            ("256m", 192, 256, None),
+            (
+                "64m",
+                192,
+                192,
+                Some("8 to 1024 MiB, and this image suggests 192"),
+            ),
+            ("2g", 192, 1024, Some("2g (2048 MiB) is 1024 MiB")),
+            ("4m", 0, 8, Some("a machine has 8 to 1024 MiB")),
+            ("64m", 2048, 1024, Some("this image suggests 2048")),
+            ("4g", 2048, 1024, Some("this image suggests 2048")),
+            ("1g", 2048, 1024, None),
+        ] {
+            let conf = format!("pc1[0]=\"A\"\npc1[mem]=\"{asked}\"\n");
+            std::fs::write(d.path().join("lab.conf"), conf).unwrap();
+            let mut inv = Inventory::default();
+            inv.machine.filesystems = vec![crate::inventory::Filesystem {
+                epithet: "debian-trixie-1".into(),
+                supported_kernels: vec!["6.12.95".into()],
+                memory_suggested: Some(suggested),
+                ..Default::default()
+            }];
+            let lab = super::super::load(d.path(), false).lab.unwrap();
+            let p = plan(&lab, &here, &inv, &Options::default()).unwrap();
+            let add = format!("add machine pc1 --ports=1 --memory={given}");
+            assert!(
+                p.verbs.contains(&add),
+                "{asked}, {suggested}: {:?}",
+                p.verbs
+            );
+            let mut items = p.report.items.iter().filter(|i| i.what == "mem");
+            let said = items.next().map(|i| i.detail.as_str());
+            assert_eq!(said.is_some(), told.is_some(), "{said:?}");
+            assert!(
+                said.unwrap_or_default().contains(told.unwrap_or_default()),
+                "{said:?}"
+            );
+        }
     }
 
     #[test]

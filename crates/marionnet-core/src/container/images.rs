@@ -16,7 +16,7 @@
 //! tested with. Should a registry no longer have that very version, the current one of the
 //! same name is taken: an old release of this program still finds its machines.
 
-use super::{has_image, podman};
+use super::{has_image, image_of_file, podman};
 use crate::{serve, uml};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -100,19 +100,21 @@ pub fn repository(reference: &str) -> &str {
 }
 
 /// The epithet of an image's machine: `kathara/base` → `kathara-base`, `debian:13` →
-/// `debian-13`. The catalogue's have no version in theirs.
+/// `debian-13`. The catalogue's have no version in theirs, which are theirs alone: beside
+/// `kathara/frr:9`, that is `kathara-frr`, `kathara/frr` is `kathara-frr-latest`.
 fn epithet(image: &str) -> String {
-    let short = short_name(&full_reference(image));
-    let known = CATALOGUE.iter().any(|k| k.image == short);
-    let name = if known {
-        short.split(':').next().unwrap_or(&short)
-    } else {
-        &short
+    let full = full_reference(image);
+    let short = short_name(&full);
+    let same = |k: &&Known| repository(k.image) == repository(&short);
+    let name = match CATALOGUE.iter().find(same) {
+        Some(k) if k.image == short => repository(&short).to_string(),
+        Some(_) if full.ends_with(":latest") => format!("{short}-latest"),
+        _ => short,
     };
     // a registry's own name says nothing of the machine
     let name = match name.split_once('/') {
         Some((r, rest)) if r.contains(['.', ':']) || r == "localhost" => rest,
-        _ => name,
+        _ => &name,
     };
     name.chars()
         .map(|c| match c {
@@ -293,14 +295,34 @@ fn obtain(image: &str) -> Result<(), String> {
     }
 }
 
+/// What an image is for.
+fn kinds_of(image: &str) -> &'static [&'static str] {
+    known(image).map_or(&["machine"], |k| k.kinds)
+}
+
+/// The file by which the inventory finds `image`, for a kind of component.
+fn file_of(kind: &str, image: &str) -> Option<PathBuf> {
+    Some(directory()?.join(format!("{kind}-{}", epithet(image))))
+}
+
+/// The image that has the name of this one's machine, when it is another; and the file that says
+/// so.
+fn namesake(image: &str) -> Option<(String, PathBuf)> {
+    let full = full_reference(image);
+    kinds_of(image).iter().find_map(|kind| {
+        let file = file_of(kind, image)?;
+        let there = image_of_file(&file)?;
+        (full_reference(&there) != full).then_some((there, file))
+    })
+}
+
 /// Write the files by which the inventory finds `image`; the names of its machines.
 fn install(image: &str) -> Result<Vec<String>, String> {
     let dir = directory().ok_or("HOME is not set")?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let kinds = known(image).map_or(&["machine"][..], |k| k.kinds);
     let mut names = vec![];
-    for kind in kinds {
-        let file = dir.join(format!("{kind}-{}", epithet(image)));
+    for kind in kinds_of(image) {
+        let file = file_of(kind, image).unwrap_or_default();
         std::fs::write(&file, format!("{}\n", full_reference(image)))
             .map_err(|e| format!("{}: {e}", file.display()))?;
         names.push(format!("{kind} {}", epithet(image)));
@@ -326,13 +348,30 @@ pub fn fetch(wanted: &[String], only: &[String], dry_run: bool) -> bool {
     }
     let mut ok = true;
     for image in &list {
+        // a name is of one image: what is not of the catalogue leaves it to who has it already
+        let before = namesake(image);
+        if let (Some((other, file)), None) = (&before, known(image)) {
+            eprintln!(
+                "marionnet images: {image} is not installed: its machine would be called {}, \
+                 which is the name of {other}. To have it in its place, first remove {}",
+                epithet(image),
+                file.display()
+            );
+            ok = false;
+            continue;
+        }
         if dry_run {
             println!("{}: would be downloaded with podman", full_reference(image));
             continue;
         }
         println!("{image}...");
         match obtain(image).and_then(|_| install(image)) {
-            Ok(names) => println!("{image}: installed ({})", names.join(", ")),
+            Ok(names) => {
+                println!("{image}: installed ({})", names.join(", "));
+                if let Some((other, _)) = before {
+                    println!("{image}: {} was {other} until now", epithet(image));
+                }
+            }
             Err(e) => {
                 eprintln!("marionnet images: {e}");
                 ok = false;
@@ -348,7 +387,8 @@ pub fn fetch(wanted: &[String], only: &[String], dry_run: bool) -> bool {
 /// The catalogue and the user's own images, each with its state, for `images list`.
 pub fn list() -> String {
     let installed = |kind: &str, image: &str| {
-        directory().is_some_and(|d| d.join(format!("{kind}-{}", epithet(image))).is_file())
+        let there = file_of(kind, image).and_then(|file| image_of_file(&file));
+        there.is_some_and(|there| full_reference(&there) == full_reference(image))
     };
     let mut out = String::from("Container images (Podman, for you alone):\n");
     let mut works = true;
@@ -372,7 +412,7 @@ pub fn list() -> String {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| super::image_of_file(&e.path()))
+        .filter_map(|e| image_of_file(&e.path()))
         .filter(|i| known(i).is_none())
         .map(|i| short_name(&i))
         .collect();
@@ -487,9 +527,68 @@ mod tests {
         // the catalogue's has no version; another version has
         assert_eq!(epithet("kathara/frr:9"), "kathara-frr");
         assert_eq!(epithet("kathara/frr:10"), "kathara-frr-10");
+        assert_eq!(epithet("kathara/frr"), "kathara-frr-latest");
+        assert_eq!(
+            epithet("docker.io/kathara/frr:latest"),
+            "kathara-frr-latest"
+        );
+        assert_eq!(epithet("kathara/base:bookworm"), "kathara-base-bookworm");
+        assert_eq!(epithet("kathara/bind"), "kathara-bind");
         assert_eq!(epithet("debian:13"), "debian-13");
         assert_eq!(epithet("quay.io/frrouting/frr:10.2"), "frrouting-frr-10.2");
         assert_eq!(epithet("localhost/course"), "course");
+    }
+
+    /// With a Podman that only takes note.
+    #[test]
+    fn an_image_does_not_take_the_name_of_another() {
+        let code = alone(|| {
+            use std::os::unix::fs::PermissionsExt;
+            let tmp = tempfile::tempdir().unwrap();
+            let at = |name: &str| tmp.path().join(name);
+            let script = "#!/bin/sh\n\
+                          case $1 in\n\
+                          image) exec grep -qxF -- \"$3\" \"$HOME/images\" ;;\n\
+                          pull | tag) echo \"$3\" >> \"$HOME/images\" ;;\n\
+                          esac\n";
+            std::fs::write(at("images"), "").unwrap();
+            std::fs::write(at("podman"), script).unwrap();
+            let runs = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(at("podman"), runs).unwrap();
+            let path = std::env::var("PATH").unwrap();
+            std::env::set_var("PATH", format!("{}:{path}", tmp.path().display()));
+            std::env::set_var("HOME", tmp.path());
+            let fetched = |image: &str| fetch(&[image.to_string()], &[], false);
+            let file = |name: &str| directory().unwrap().join(format!("machine-{name}"));
+            let machine = |name: &str| image_of_file(&file(name)).unwrap_or_default();
+            // the version that was tested, and the latest: one beside the other
+            for image in ["kathara/frr:9", "kathara/frr", "kathara/frr:9"] {
+                assert!(fetched(image));
+                assert_eq!(machine("kathara-frr"), "docker.io/kathara/frr:9");
+            }
+            assert_eq!(
+                machine("kathara-frr-latest"),
+                "docker.io/kathara/frr:latest"
+            );
+            // two images that would have one name: the second is not even downloaded
+            let theirs = "example.org/course";
+            assert!(fetched("localhost/course") && !fetched(theirs) && !fetched(theirs));
+            assert_eq!(machine("course"), "localhost/course:latest");
+            let images = || std::fs::read_to_string(at("images")).unwrap();
+            assert!(!images().contains(theirs));
+            assert!(list().contains("  localhost/course added by you\n"));
+            std::fs::remove_file(file("course")).unwrap();
+            assert!(fetched(theirs) && images().contains(theirs));
+            // the names of the catalogue are its own
+            std::fs::write(file("kathara-frr"), "localhost/mine:1\n").unwrap();
+            let state = |said: &str| list().contains(&format!("daemons ({said})\n"));
+            assert!(state("not installed") && list().contains("  localhost/mine:1 added by you\n"));
+            assert!(fetched("kathara/frr:9") && state("installed"));
+            assert_eq!(machine("kathara-frr"), "docker.io/kathara/frr:9");
+            drop(tmp);
+            std::process::exit(42);
+        });
+        assert_eq!(code, Some(42));
     }
 
     #[test]

@@ -252,10 +252,13 @@ marionnet images fetch kathara/bind debian:13      # from Docker Hub, or any reg
 podman build -t course . && marionnet images fetch localhost/course     # your own
 ```
 
-Each becomes a distribution (`kathara-bind`, `debian-13`, `course`). It is a line of text in
+Each becomes a distribution (`kathara-bind`, `debian-13`, `course`). The names of the three that
+`--containers` downloads are theirs alone: beside `kathara-frr`, which is `kathara/frr:9`, the image
+`kathara/frr` is `kathara-frr-latest`. A distribution is a line of text in
 `~/.local/share/marionnet/containers/machine-<name>`: remove that file to take it off the list,
-and `podman rmi` the image to free the disk. A file called `router-<name>` does the same for a
-router, whose image must have Quagga.
+and `podman rmi` the image to free the disk. An image whose name is already another's is not
+installed: you are told which file to remove first. A file called `router-<name>` does the same for
+a router, whose image must have Quagga.
 
 **A classroom without a network.** On a computer that has the images, then on each account of
 the others:

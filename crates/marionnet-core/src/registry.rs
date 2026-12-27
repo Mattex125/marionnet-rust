@@ -263,8 +263,8 @@ fn vm_fields(router: bool) -> Vec<FieldSpec> {
                 "Memory (MiB)",
                 "Amount of RAM to be reserved for this machine.",
                 FieldType::Int {
-                    min: 8,
-                    max: 1024,
+                    min: *crate::model::MEMORY.start(),
+                    max: *crate::model::MEMORY.end(),
                     step: 8,
                 },
                 "System",

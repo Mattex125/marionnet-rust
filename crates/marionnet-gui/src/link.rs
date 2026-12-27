@@ -21,6 +21,10 @@ use std::sync::{Arc, OnceLock};
 
 type Job = Box<dyn FnOnce(&Server) + Send>;
 
+/// What is said of a job that has no answer: it stopped halfway (`worker`).
+pub const FAILED: &str =
+    "an internal error stopped this halfway: the terminal that started Marionnet says more";
+
 /// An in-process core.
 #[derive(Clone)]
 pub struct CoreLink {
@@ -39,9 +43,9 @@ fn worker(name: &str, server: Arc<Server>, rx: async_channel::Receiver<Job>) {
         .name(name.into())
         .spawn(move || {
             while let Ok(job) = rx.recv_blocking() {
-                // a job that panics loses its answer (its caller gets `None`, or "the core is
-                // gone"), not the queue: the next jobs still run (the state guard has marked
-                // what was published as stale, events.rs)
+                // a job that panics loses its answer (its caller gets `None`, or `FAILED`), not
+                // the queue: the next jobs still run (the state guard has marked what was
+                // published as stale, events.rs)
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&server)));
             }
         });
@@ -114,15 +118,16 @@ impl CoreLink {
         answer
     }
 
-    /// A request of the control protocol; its JSON reply (`{"ok":false,…}` when the core is
-    /// gone).
+    /// A request of the control protocol; its JSON reply (`{"ok":false,…}` when there is none).
     pub async fn request(&self, line: impl Into<String>) -> Value {
         let line = line.into();
         self.requests
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.run(queue_of(&line), move |s| s.dispatch(&line).0.to_value())
             .await
-            .unwrap_or_else(|| serde_json::json!({"ok": false, "error": "internal", "detail": "the core is gone"}))
+            .unwrap_or_else(
+                || serde_json::json!({"ok": false, "error": "internal", "detail": FAILED}),
+            )
     }
 
     /// A read-only verb (`ifconfig`, `history`…) for a view that follows the events: not
@@ -131,7 +136,7 @@ impl CoreLink {
         let line = line.into();
         self.run(Queue::Ordered, move |s| s.dispatch(&line).0.to_value())
             .await
-            .unwrap_or_else(|| serde_json::json!({"ok": false, "detail": "the core is gone"}))
+            .unwrap_or_else(|| serde_json::json!({"ok": false, "detail": FAILED}))
     }
 
     /// A typed operation on the locked state (`marionnet_core::api`), in the ordered queue.

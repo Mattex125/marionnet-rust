@@ -140,6 +140,18 @@ fn err(code: &str, detail: impl Into<String>) -> Reply {
     err_with(code, detail, vec![])
 }
 
+/// The reply of a request, or why it has none (it panicked): `internal`, as for what the original
+/// did not foresee.
+fn answered(request: impl FnOnce() -> (Reply, After)) -> (Reply, After) {
+    let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(request));
+    played.unwrap_or_else(|why| {
+        let text = why.downcast_ref::<String>().map(String::as_str);
+        let text = text.or_else(|| why.downcast_ref::<&str>().copied());
+        let text = text.unwrap_or("the request failed");
+        (err("internal", text), After::Continue)
+    })
+}
+
 fn bad(detail: impl Into<String>) -> Reply {
     err("bad_argument", detail)
 }
@@ -495,7 +507,14 @@ impl Server {
         g.mark_published_stale();
     }
 
+    /// The reply to a request, and what its session does then. One that fails in here, where
+    /// nothing should, has a reply too, and the state can be used all the same
+    /// ([`crate::events::StateGuard`]).
     pub fn dispatch(&self, line: &str) -> (Reply, After) {
+        answered(|| self.play(line))
+    }
+
+    fn play(&self, line: &str) -> (Reply, After) {
         let r = match parse_request(line) {
             None => return (err("unknown_command", "empty request"), After::Continue),
             Some(Err(d)) => return (bad(d), After::Continue),
@@ -3790,6 +3809,49 @@ mod tests {
             .unwrap();
         assert_eq!(r.args, vec!["m1", "ls --all --timeout=3"]);
         assert!(parse_request("   ").is_none());
+    }
+
+    /// A machine gets what its image suggests, as far as a machine can.
+    #[test]
+    fn an_image_that_suggests_too_much_memory_gets_the_most() {
+        let mut inv = Inventory::default();
+        inv.machine.filesystems = [("large", 2048), ("small", 96)]
+            .map(|(epithet, suggested)| crate::inventory::Filesystem {
+                epithet: epithet.into(),
+                supported_kernels: vec!["k".into()],
+                memory_suggested: Some(suggested),
+                ..Default::default()
+            })
+            .into();
+        inv.machine.kernels = vec!["k".into()];
+        inv.machine.default_filesystem = Some("small".into());
+        let s = Server::new(State::new(Arc::new(inv))).unwrap();
+        let ask = |line: &str| {
+            let reply = s.dispatch(line).0.to_value();
+            assert_eq!(reply["ok"], true, "{line}: {reply}");
+            reply["fields"]["memory"].clone()
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        ask(&format!("new {}", tmp.path().join("p.mar").display()));
+        assert_eq!(ask("add machine m1"), "96");
+        assert_eq!(ask("add machine m2 --distrib=large"), "1024");
+        assert_eq!(ask("add machine m3 --distrib=large --memory=64"), "64");
+        ask("close --no-save");
+    }
+
+    #[test]
+    fn a_request_that_fails_in_here_has_a_reply() {
+        let of = |request: fn() -> (Reply, After)| {
+            let (reply, after) = answered(request);
+            assert!(matches!(after, After::Continue));
+            reply.to_value()
+        };
+        let reply = of(|| panic!("no {}", "way"));
+        assert_eq!(reply["ok"], false);
+        assert_eq!(reply["error"], "internal");
+        assert_eq!(reply["detail"], "no way");
+        assert_eq!(of(|| panic!("never"))["detail"], "never");
+        assert_eq!(of(|| (bad("no"), After::Continue))["error"], "bad_argument");
     }
 
     #[test]

@@ -1668,7 +1668,7 @@ impl Ui {
         match self.link.with_server(call).await {
             Some(Some(reply)) => reply,
             Some(None) => refusal("it is not there any more"),
-            None => refusal("the core is gone"),
+            None => refusal(crate::link::FAILED),
         }
     }
 

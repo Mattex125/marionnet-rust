@@ -235,6 +235,9 @@ pub struct Cable {
     pub reconnect_at: Option<f64>,
 }
 
+/// The memory that a machine can have, in MiB.
+pub const MEMORY: std::ops::RangeInclusive<i64> = 8..=1024;
+
 /// How long the oracle's asynchronous reconnection of a cable lasts, as observed.
 pub const RECONNECTION_DELAY: f64 = 0.5;
 
@@ -1533,7 +1536,7 @@ impl Network {
         match k {
             "memory" if kind == Kind::Machine => {
                 let m = int_of_string(x)?;
-                if !(8..=1024).contains(&m) {
+                if !MEMORY.contains(&m) {
                     return self.vm_fail(i, format!("value {m} not in the memory range [8,1024]"));
                 }
                 self.nodes[i].memory = m;
@@ -1723,7 +1726,9 @@ impl Network {
         if n.kind != Kind::Machine {
             return vec![];
         }
-        match self.installations(n.kind).memory_suggested_of(&n.epithet) {
+        let suggested = self.installations(n.kind).memory_suggested_of(&n.epithet);
+        // (an image may suggest more than a machine can have)
+        match suggested.map(|s| s.clamp(*MEMORY.start(), *MEMORY.end())) {
             Some(s) if s != n.memory => {
                 let old = n.memory.to_string();
                 let _ = self.eval_vm_attr(i, "memory", &s.to_string());

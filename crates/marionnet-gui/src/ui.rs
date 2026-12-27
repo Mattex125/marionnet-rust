@@ -1491,9 +1491,9 @@ impl Ui {
 
     /// An operation on the project, as the verb of its name; the paths go as they are.
     async fn project_call(&self, f: impl FnOnce(&Server) -> Reply + Send + 'static) -> Value {
-        let gone = || serde_json::json!({"ok": false, "detail": "the core is gone"});
+        let failed = || serde_json::json!({"ok": false, "detail": crate::link::FAILED});
         let r = self.link.with_server(move |s| f(s).to_value()).await;
-        r.unwrap_or_else(gone)
+        r.unwrap_or_else(failed)
     }
 
     /// Project → Import Kathará Lab: the lab (a folder or a .zip), the project to make of it, then
@@ -1571,7 +1571,7 @@ impl Ui {
                 d.set_default_response(Some("ok"));
                 let _ = self.tell(d).await;
             }
-            None => self.toast("the core is gone"),
+            None => self.toast(crate::link::FAILED),
         }
     }
 

@@ -247,10 +247,19 @@ pub fn at_exit() {
     }
 }
 
+/// The slot of a session, given back however the session ends.
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// A session slot, if one is free or frees itself within `grace`: a client that sends its
 /// requests one connection after the other has closed the previous ones, but their threads
 /// may not have seen it yet on a loaded host; those slots are about to be given back.
-fn enter(sessions: &AtomicUsize, grace: std::time::Duration) -> bool {
+fn enter(sessions: &Arc<AtomicUsize>, grace: std::time::Duration) -> Option<Slot> {
     let t0 = std::time::Instant::now();
     loop {
         let n = sessions.load(Ordering::SeqCst);
@@ -259,12 +268,12 @@ fn enter(sessions: &AtomicUsize, grace: std::time::Duration) -> bool {
                 .compare_exchange(n, n + 1, Ordering::SeqCst, Ordering::SeqCst)
                 .is_ok()
             {
-                return true;
+                return Some(Slot(sessions.clone()));
             }
             continue;
         }
         if t0.elapsed() >= grace {
-            return false;
+            return None;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -273,12 +282,16 @@ fn enter(sessions: &AtomicUsize, grace: std::time::Duration) -> bool {
 /// Accept connections for ever (each in its own thread). At most 8 sessions at a time, as
 /// the oracle; a ninth gets its refusal (after a short grace for a slot being given back).
 pub fn serve(server: Arc<Server>, listener: UnixListener) {
-    let sessions = Arc::new(AtomicUsize::new(0));
+    accept(listener, move |stream| session(server.clone(), stream));
+}
+
+fn accept(listener: UnixListener, session: impl Fn(UnixStream) + Send + Sync + 'static) {
+    let (session, sessions) = (Arc::new(session), Arc::new(AtomicUsize::new(0)));
     for conn in listener.incoming() {
         let Ok(mut stream) = conn else { continue };
-        let (server, sessions) = (server.clone(), sessions.clone());
+        let (session, sessions) = (session.clone(), sessions.clone());
         std::thread::spawn(move || {
-            if !enter(&sessions, std::time::Duration::from_secs(2)) {
+            let Some(_slot) = enter(&sessions, std::time::Duration::from_secs(2)) else {
                 let _ = stream.write_all(
                     format!(
                         "{{\"ok\":false,\"error\":\"internal\",\"detail\":\"too many concurrent control sessions (max {MAX_SESSIONS})\"}}\n"
@@ -286,9 +299,8 @@ pub fn serve(server: Arc<Server>, listener: UnixListener) {
                     .as_bytes(),
                 );
                 return;
-            }
-            session(server, stream);
-            sessions.fetch_sub(1, Ordering::SeqCst);
+            };
+            session(stream);
         });
     }
 }
@@ -496,11 +508,32 @@ pub(crate) mod tests {
             std::thread::sleep(Duration::from_millis(100));
             n2.fetch_sub(1, Ordering::SeqCst);
         });
-        assert!(enter(&n, Duration::from_secs(2)));
+        let slot = enter(&n, Duration::from_secs(2));
         t.join().unwrap();
         assert_eq!(n.load(Ordering::SeqCst), MAX_SESSIONS);
         let t0 = Instant::now();
-        assert!(!enter(&n, Duration::from_millis(200)));
+        assert!(enter(&n, Duration::from_millis(200)).is_none());
         assert!(t0.elapsed() >= Duration::from_millis(200));
+        drop(slot);
+        assert!(enter(&n, Duration::ZERO).is_some());
+    }
+
+    #[test]
+    fn a_session_that_fails_gives_its_slot_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("socket");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            accept(listener, |mut stream| {
+                stream.write_all(b"heard").unwrap();
+                panic!("a session that fails, for the test");
+            })
+        });
+        for n in 0..3 * MAX_SESSIONS {
+            let mut said = String::new();
+            let mut client = UnixStream::connect(&path).unwrap();
+            client.read_to_string(&mut said).unwrap();
+            assert_eq!(said, "heard", "after {n} sessions");
+        }
     }
 }
