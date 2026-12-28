@@ -73,6 +73,10 @@ corner case of the original is reproduced. There the port may improve on the ori
 - projects that name files outside their own folder (a startup script or a disk state called
   `../x` or `/home/…`) are refused at opening, where the original would read, write or delete
   those files;
+- a project whose file has a name that is not UTF-8, with the accents as an old system wrote them (it
+  comes out of some archives): the original opens it, the port does not, and the file that a script
+  asks for with such a name gets another one. Rename it first: accents as every system writes them
+  today are letters like the others;
 - a cable whose program ends as soon as it is started (a vde2 that is broken or half installed):
   the original starts it again every two seconds, for ever, with a notice each time. The port
   tries three times, then says that the cable carries nothing;
